@@ -176,7 +176,7 @@ class TestNamesAreUsedAsGiven:
             assert sheet.table("PY_T_顧客").read().to_rows() == [{"ID": "001", "名前": "山田"}]
 
     def test_create_data_sheet_uses_the_name_as_given(self, tmp_path) -> None:
-        """``create_data_sheet`` は渡した名前 그대로のシートを作る（重ねない）。"""
+        """``create_data_sheet`` は渡した名前そのままのシートを作る（重ねない）。"""
         path = tmp_path / "book.xlsx"
         with Excel(path) as excel:
             excel.create_data_sheet("PY_顧客")
@@ -185,7 +185,7 @@ class TestNamesAreUsedAsGiven:
             assert excel.list_sheets() == ["Sheet", "PY_顧客"]
 
     def test_create_table_uses_the_name_as_given(self, tmp_path) -> None:
-        """``create_table`` は渡した名前 그대로のテーブルを作る（重ねない）。"""
+        """``create_table`` は渡した名前そのままのテーブルを作る（重ねない）。"""
         path = tmp_path / "book.xlsx"
         with Excel(path) as excel:
             sheet = excel.create_data_sheet("PY_顧客")
