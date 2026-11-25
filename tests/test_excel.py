@@ -24,39 +24,39 @@ from comken.toolbox.excel import Excel
 def test_excel_creates_and_reads_python_table(tmp_path) -> None:
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
-        sheet = excel.create_data_sheet("顧客")
-        sheet.create_table("顧客", Table(["ID", "名前"], [{"ID": "001", "名前": "山田"}]))
+        sheet = excel.create_data_sheet("PY_顧客")
+        sheet.create_table("PY_T_顧客", Table(["ID", "名前"], [{"ID": "001", "名前": "山田"}]))
     with Excel(path, read_only=True) as excel:
-        assert excel.data_sheet("顧客").table().read() == [{"ID": "001", "名前": "山田"}]
+        assert excel.data_sheet("PY_顧客").table().read() == [{"ID": "001", "名前": "山田"}]
 
 
 def test_excel_replaces_table_without_saving_until_context_exit(tmp_path) -> None:
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
-        excel.create_data_sheet("顧客").create_table("顧客", Table(["ID"], [{"ID": "001"}]))
+        excel.create_data_sheet("PY_顧客").create_table("PY_T_顧客", Table(["ID"], [{"ID": "001"}]))
     with Excel(path) as excel:
-        table = excel.data_sheet("顧客").table()
+        table = excel.data_sheet("PY_顧客").table()
         table.replace([{"ID": "002"}])
         assert table.read() == [{"ID": "002"}]
     with Excel(path, read_only=True) as excel:
-        assert excel.data_sheet("顧客").table().read() == [{"ID": "002"}]
+        assert excel.data_sheet("PY_顧客").table().read() == [{"ID": "002"}]
 
 
 def test_excel_rejects_ambiguous_table_name(tmp_path) -> None:
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
-        sheet = excel.create_data_sheet("顧客")
-        sheet.create_table("基本", Table(["ID"], [{"ID": "001"}]), "A1")
-        sheet.create_table("連絡", Table(["電話"], [{"電話": "000"}]), "D1")
+        sheet = excel.create_data_sheet("PY_顧客")
+        sheet.create_table("PY_T_基本", Table(["ID"], [{"ID": "001"}]), "A1")
+        sheet.create_table("PY_T_連絡", Table(["電話"], [{"電話": "000"}]), "D1")
         with pytest.raises(TableError):
             sheet.table().read()
 
 
 def test_excel_rejects_duplicate_data_sheet(tmp_path) -> None:
     with Excel(tmp_path / "book.xlsx") as excel:
-        excel.create_data_sheet("顧客")
+        excel.create_data_sheet("PY_顧客")
         with pytest.raises(ExcelError):
-            excel.create_data_sheet("顧客")
+            excel.create_data_sheet("PY_顧客")
 
 
 def test_excel_duplicate_data_sheet_message_shows_four_options(tmp_path) -> None:
@@ -67,40 +67,42 @@ def test_excel_duplicate_data_sheet_message_shows_four_options(tmp_path) -> None
     選べばよいかを示す。
     """
     with Excel(tmp_path / "book.xlsx") as excel:
-        excel.create_data_sheet("顧客")
+        excel.create_data_sheet("PY_顧客")
         with pytest.raises(ExcelError) as caught:
-            excel.create_data_sheet("顧客")
+            excel.create_data_sheet("PY_顧客")
 
     message = str(caught.value)
     assert "シート「PY_顧客」は既に存在します。" in message
     assert "ファイルを消してから実行" in message
-    assert 'data_sheet("顧客")' in message
-    assert 'write("顧客", table)' in message
+    assert 'data_sheet("PY_顧客")' in message
+    assert 'write("PY_顧客", "PY_T_顧客", table)' in message
 
 
 def test_excel_duplicate_table_message_shows_ways_to_replace(tmp_path) -> None:
     """既にテーブルがあるときのメッセージに、置き換える2つの方法を示す。"""
     with Excel(tmp_path / "book.xlsx") as excel:
-        sheet = excel.create_data_sheet("顧客")
-        sheet.create_table("顧客", Table(["ID"], [{"ID": "001"}]))
+        sheet = excel.create_data_sheet("PY_顧客")
+        sheet.create_table("PY_T_顧客", Table(["ID"], [{"ID": "001"}]))
         with pytest.raises(ExcelError) as caught:
-            sheet.create_table("顧客", Table(["ID"], [{"ID": "002"}]))
+            sheet.create_table("PY_T_顧客", Table(["ID"], [{"ID": "002"}]))
 
     message = str(caught.value)
     assert "テーブル「PY_T_顧客」は既に存在します。" in message
-    assert 'write("顧客", table)' in message
-    assert 'table("顧客").replace(table)' in message
+    assert 'write("PY_顧客", "PY_T_顧客", table)' in message
+    assert 'table("PY_T_顧客").replace(table)' in message
 
 
 def test_excel_write_creates_data_sheet_and_table(tmp_path) -> None:
     """新規ファイルへ write すると、PY_ シートとテーブルができ、読み戻すと同じ行。"""
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
-        excel.write("結果", Table(["ID", "名前"], [{"ID": "001", "名前": "山田"}]))
+        excel.write("PY_結果", "PY_T_結果", Table(["ID", "名前"], [{"ID": "001", "名前": "山田"}]))
 
     with Excel(path, read_only=True) as excel:
         assert excel.list_data_sheets() == ["PY_結果"]
-        assert excel.data_sheet("結果").table("結果").read() == [{"ID": "001", "名前": "山田"}]
+        assert excel.data_sheet("PY_結果").table("PY_T_結果").read() == [
+            {"ID": "001", "名前": "山田"}
+        ]
 
 
 def test_excel_write_replaces_table_on_second_run(tmp_path) -> None:
@@ -110,19 +112,21 @@ def test_excel_write_replaces_table_on_second_run(tmp_path) -> None:
     """
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
-        excel.write("結果", Table(["ID"], [{"ID": "001"}, {"ID": "002"}, {"ID": "003"}]))
+        excel.write(
+            "PY_結果", "PY_T_結果", Table(["ID"], [{"ID": "001"}, {"ID": "002"}, {"ID": "003"}])
+        )
 
     # 行が減る場合
     with Excel(path) as excel:
-        excel.write("結果", Table(["ID"], [{"ID": "010"}]))
+        excel.write("PY_結果", "PY_T_結果", Table(["ID"], [{"ID": "010"}]))
     with Excel(path, read_only=True) as excel:
-        assert excel.data_sheet("結果").table("結果").read() == [{"ID": "010"}]
+        assert excel.data_sheet("PY_結果").table("PY_T_結果").read() == [{"ID": "010"}]
 
     # 行が増える場合
     with Excel(path) as excel:
-        excel.write("結果", Table(["ID"], [{"ID": "010"}, {"ID": "011"}]))
+        excel.write("PY_結果", "PY_T_結果", Table(["ID"], [{"ID": "010"}, {"ID": "011"}]))
     with Excel(path, read_only=True) as excel:
-        assert excel.data_sheet("結果").table("結果").read() == [
+        assert excel.data_sheet("PY_結果").table("PY_T_結果").read() == [
             {"ID": "010"},
             {"ID": "011"},
         ]
@@ -132,43 +136,45 @@ def test_excel_write_keeps_other_table_in_same_sheet(tmp_path) -> None:
     """同じシートの別のテーブルは、write の後も中身が変わらない。"""
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
-        sheet = excel.create_data_sheet("結果")
-        sheet.create_table("控え", Table(["ID"], [{"ID": "控え-1"}]), "D1")
-        excel.write("結果", Table(["ID"], [{"ID": "001"}]))
+        sheet = excel.create_data_sheet("PY_結果")
+        sheet.create_table("PY_T_控え", Table(["ID"], [{"ID": "控え-1"}]), "D1")
+        excel.write("PY_結果", "PY_T_結果", Table(["ID"], [{"ID": "001"}]))
 
     with Excel(path, read_only=True) as excel:
-        sheet = excel.data_sheet("結果")
-        assert sheet.table("控え").read() == [{"ID": "控え-1"}]
-        assert sheet.table("結果").read() == [{"ID": "001"}]
+        sheet = excel.data_sheet("PY_結果")
+        assert sheet.table("PY_T_控え").read() == [{"ID": "控え-1"}]
+        assert sheet.table("PY_T_結果").read() == [{"ID": "001"}]
 
 
 def test_excel_write_rejects_column_missing_from_existing_headers(tmp_path) -> None:
     """既存の見出しに無い列は ExcelError。ファイルの中身は変わらない。"""
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
-        excel.write("結果", Table(["ID"], [{"ID": "001"}]))
+        excel.write("PY_結果", "PY_T_結果", Table(["ID"], [{"ID": "001"}]))
 
     def write_extra_column() -> None:
         # 例外が with を抜けて「保存しない」経路を通すよう、内側の with を残す。
         with Excel(path) as excel:
-            excel.write("結果", Table(["ID", "追加"], [{"ID": "002", "追加": "003"}]))
+            excel.write(
+                "PY_結果", "PY_T_結果", Table(["ID", "追加"], [{"ID": "002", "追加": "003"}])
+            )
 
     with pytest.raises(ExcelError):
         write_extra_column()
 
     with Excel(path, read_only=True) as excel:
-        assert excel.data_sheet("結果").table("結果").read() == [{"ID": "001"}]
+        assert excel.data_sheet("PY_結果").table("PY_T_結果").read() == [{"ID": "001"}]
 
 
 def test_excel_write_rejects_read_only_excel(tmp_path) -> None:
     """read_only=True では、既存の書き込み系と同じ例外で止まる。"""
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
-        excel.write("結果", Table(["ID"], [{"ID": "001"}]))
+        excel.write("PY_結果", "PY_T_結果", Table(["ID"], [{"ID": "001"}]))
 
     def write_in_read_only() -> None:
         with Excel(path, read_only=True) as excel:
-            excel.write("結果", Table(["ID"], [{"ID": "002"}]))
+            excel.write("PY_結果", "PY_T_結果", Table(["ID"], [{"ID": "002"}]))
 
     with pytest.raises(ExcelError) as caught:
         write_in_read_only()
@@ -179,12 +185,14 @@ def test_excel_write_rejects_read_only_excel(tmp_path) -> None:
 def test_excel_table_append_accepts_row_list_and_table(tmp_path) -> None:
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
-        table = excel.create_data_sheet("顧客").create_table("顧客", Table(["ID"], [{"ID": "001"}]))
+        table = excel.create_data_sheet("PY_顧客").create_table(
+            "PY_T_顧客", Table(["ID"], [{"ID": "001"}])
+        )
         table.append({"ID": "002"})
         table.append([{"ID": "003"}])
         table.append(Table(["ID"], [{"ID": "004"}]))
     with Excel(path, read_only=True) as excel:
-        assert excel.data_sheet("顧客").table().read().column("ID") == [
+        assert excel.data_sheet("PY_顧客").table().read().column("ID") == [
             "001",
             "002",
             "003",
@@ -217,7 +225,7 @@ def test_create_sheet_uses_name_as_is_and_supports_layout_api(tmp_path) -> None:
 def test_create_sheet_does_not_appear_in_list_data_sheets(tmp_path) -> None:
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
-        excel.create_data_sheet("顧客").create_table("顧客", Table(["ID"], [{"ID": "001"}]))
+        excel.create_data_sheet("PY_顧客").create_table("PY_T_顧客", Table(["ID"], [{"ID": "001"}]))
         excel.create_sheet("集計")
         assert excel.list_data_sheets() == ["PY_顧客"]
 
@@ -256,9 +264,11 @@ def test_create_sheet_returns_sheet_that_supports_layout_api(tmp_path) -> None:
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
         sheet = excel.create_sheet("集計")
-        # 表示用シートでは table() は ExcelError
-        with pytest.raises(ExcelError):
-            sheet.table()
+        # 表示用シートの table() は「読むだけ」なら使える。
+        # テーブルが1つも無いので read() は「対象が1つに決められない」で止まる。
+        table = sheet.table()
+        with pytest.raises(TableError):
+            table.read()
 
 
 def test_excel_outside_with_block_raises_table_not_open_error(tmp_path) -> None:
@@ -267,7 +277,7 @@ def test_excel_outside_with_block_raises_table_not_open_error(tmp_path) -> None:
     with pytest.raises(TableError, match="Excel"):
         excel.list_data_sheets()
     with pytest.raises(TableError, match="Excel"):
-        excel.data_sheet("顧客")
+        excel.data_sheet("PY_顧客")
     with pytest.raises(TableError, match="Excel"):
         excel.create_sheet("集計")
     with pytest.raises(TableError, match="Excel"):
@@ -275,32 +285,36 @@ def test_excel_outside_with_block_raises_table_not_open_error(tmp_path) -> None:
 
 
 class TestCreateTableNameValidation:
-    """``Sheet.create_table`` は Excel が受け付けない名前を ``ExcelError`` で止める。"""
+    """``Sheet.create_table`` は Excel が受け付けない名前を ``ExcelError`` で止める。
+
+    接頭辞（``PY_T_``）の確認が先なので、ここでは接頭辞ありの名前を対象にする。
+    接頭辞無しで Excel が受け付けない名前（数字始まり・セル参照など）は
+    ``convert_range_to_table`` のテストが確かめている。
+    """
 
     @pytest.mark.parametrize(
         "invalid_name",
         [
             pytest.param("", id="empty"),
-            pytest.param("結 果", id="contains-half-width-space"),
-            pytest.param("結　果", id="contains-full-width-space"),
-            pytest.param("1結果", id="starts-with-digit"),
-            pytest.param("A1", id="cell-reference-A1"),
-            pytest.param("R1C1", id="cell-reference-R1C1"),
-            pytest.param("Bad/Name", id="forbidden-slash"),
-            pytest.param("Bad*Name", id="forbidden-asterisk"),
-            pytest.param("Bad[Name", id="forbidden-bracket"),
-            pytest.param("Bad]Name", id="forbidden-close-bracket"),
+            pytest.param("PY_T_結 果", id="contains-half-width-space"),
+            pytest.param("PY_T_結　果", id="contains-full-width-space"),
+            pytest.param("PY_T_Bad/Name", id="forbidden-slash"),
+            pytest.param("PY_T_Bad*Name", id="forbidden-asterisk"),
+            pytest.param("PY_T_Bad[Name", id="forbidden-bracket"),
+            pytest.param("PY_T_Bad]Name", id="forbidden-close-bracket"),
         ],
     )
     def test_invalid_names_raise(self, tmp_path, invalid_name: str) -> None:
         path = tmp_path / "book.xlsx"
         with Excel(path) as excel, pytest.raises(ExcelError):
-            excel.create_data_sheet("S").create_table(invalid_name, Table(["a"], [{"a": "1"}]))
+            excel.create_data_sheet("PY_S").create_table(invalid_name, Table(["a"], [{"a": "1"}]))
 
     def test_valid_japanese_name_is_accepted(self, tmp_path) -> None:
         path = tmp_path / "book.xlsx"
         with Excel(path) as excel:
-            table = excel.create_data_sheet("S").create_table("顧客", Table(["ID"], [{"ID": "1"}]))
+            table = excel.create_data_sheet("PY_S").create_table(
+                "PY_T_顧客", Table(["ID"], [{"ID": "1"}])
+            )
             rows = table.read()
         assert rows == [{"ID": "1"}]
 
@@ -500,11 +514,13 @@ class TestFindSheet:
         """
         path = tmp_path / "book.xlsx"
         with Excel(path) as excel:
-            excel.create_data_sheet("顧客").create_table("顧客", Table(["ID"], [{"ID": "1"}]))
+            excel.create_data_sheet("PY_顧客").create_table(
+                "PY_T_顧客", Table(["ID"], [{"ID": "1"}])
+            )
 
         with Excel(path, read_only=True) as excel:
             # ``PY_顧客`` は sheetnames に含まれるので「見つかった」と判定される
-            # （=この API はプレフィックスによる区別をしない）。
+            # （=この API は接頭辞による区別をしない）。
             assert excel.find_sheet("PY_顧客") == "PY_顧客"
             # 表示用シート名を候補にしても見つからない。
             with pytest.raises(SheetNotFoundError):

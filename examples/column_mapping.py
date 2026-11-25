@@ -42,7 +42,7 @@ def main() -> None:
     )
     working = result.table
     with Excel(OUTPUT_PATH) as destination:
-        destination.create_data_sheet("請求一覧").create_table("請求一覧", working)
+        destination.create_data_sheet("PY_請求一覧").create_table("PY_T_請求一覧", working)
 
     logger.info("列の対応: %s（左: 転記元 → 右: 転記先）", TRANSFER_MAPPING)
     logger.info("Excel 転記: %s（%d 件）", OUTPUT_PATH, len(working))

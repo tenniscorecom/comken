@@ -122,7 +122,7 @@ def main() -> None:
     working = working.filter(lambda row: row["備考"] != "")
 
     with Excel(OUTPUT_PATH) as destination:
-        destination.create_data_sheet("請求一覧").create_table("請求一覧", working)
+        destination.create_data_sheet("PY_請求一覧").create_table("PY_T_請求一覧", working)
 
     logger.info("Excel 転記: %s（%d 件）", OUTPUT_PATH, len(working))
 

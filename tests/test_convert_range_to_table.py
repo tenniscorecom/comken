@@ -167,9 +167,14 @@ class TestConvertRangeToTableErrors:
         [
             pytest.param("", id="empty"),
             pytest.param("1結果", id="starts-with-digit"),
-            pytest.param("A1", id="cell-reference"),
+            pytest.param("A1", id="cell-reference-A1"),
+            pytest.param("R1C1", id="cell-reference-R1C1"),
             pytest.param("Bad/Name", id="forbidden-slash"),
+            pytest.param("Bad*Name", id="forbidden-asterisk"),
+            pytest.param("Bad[Name", id="forbidden-bracket"),
+            pytest.param("Bad]Name", id="forbidden-close-bracket"),
             pytest.param("結 果", id="contains-half-width-space"),
+            pytest.param("結　果", id="contains-full-width-space"),
         ],
     )
     def test_invalid_table_names_raise(self, tmp_path, invalid_name: str) -> None:

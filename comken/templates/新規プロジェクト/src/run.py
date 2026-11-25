@@ -11,8 +11,10 @@ from comken import config
 
 logger = logging.getLogger(__name__)
 
-# データシート名とテーブル名を兼ねる。Sheet1 のようにセル参照に見える名前は使えない
-SHEET = "レポート"
+# Python が書き換えるデータシートとテーブルの名前。接頭辞は自分で付ける
+# （comken は接頭辞の有無を確かめて、無ければ止まる）
+SHEET = "PY_レポート"
+TABLE = "PY_T_レポート"
 
 
 def run() -> None:
@@ -32,7 +34,7 @@ def run() -> None:
     #       table = csv_file.read()
     #   out = config.FILES.OUTPUT_FOLDER / f"レポート_{today():%Y%m%d}.xlsx"
     #   with Excel(out) as excel:
-    #       excel.write(SHEET, table)
+    #       excel.write(SHEET, TABLE, table)
     #   logger.info("出力しました: %s", out)
     # ──────────────────────────────────────────────────────────────────
     logger.info("run() を実装してください（出力先: %s）", config.FILES.OUTPUT_FOLDER)

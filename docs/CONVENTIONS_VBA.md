@@ -82,7 +82,7 @@ If isDone And hasAmount And isInPeriod Then
 
 シートとテーブルの接頭辞は、Python（comken）の `PY_` / `PY_T_` と対になる決まりです
 （理由と「相手の接頭辞のシートは読むだけ」のルールは [共通規約 4 章](CONVENTIONS_COMMON.md#プログラムが管理するシートテーブルの名前)）。
-comken と違って自動では付かないので、名前は定数にして必ず接頭辞込みで書きます。
+接頭辞は Python と同じく自分で付けます。名前は定数にして必ず接頭辞込みで書いてください。
 
 ```vba
 Private Const SHEET_CUSTOMER As String = "VBA_顧客"

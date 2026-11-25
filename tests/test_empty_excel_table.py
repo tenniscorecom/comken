@@ -16,12 +16,14 @@ def test_read_raises_when_range_read_returns_no_rows(tmp_path) -> None:
     """COM 等でテーブル範囲の読み取りが 0 行のときに例外を投げる。"""
     path = tmp_path / "no_data.xlsx"
     with Excel(path) as excel:
-        table = excel.create_data_sheet("Users").create_table("Users", Table(["id"], [{"id": 1}]))
+        table = excel.create_data_sheet("PY_Users").create_table(
+            "PY_T_Users", Table(["id"], [{"id": 1}])
+        )
         # 数式を入れて COM 経路を強制する
         table._worksheet["B2"] = "=A2*2"
 
     with Excel(path) as excel:
-        table = excel.data_sheet("Users").table()
+        table = excel.data_sheet("PY_Users").table()
         # COM 読み込みを空結果にして rows が空になるシナリオを作る
         with (
             patch.object(excel, "_read_range_with_com", return_value=[]),
@@ -37,7 +39,9 @@ def test_read_uses_header_error_when_header_row_is_empty(tmp_path) -> None:
     """読み取り結果にヘッダ行があれば、空見出しとして検証する。"""
     path = tmp_path / "no_header.xlsx"
     with Excel(path) as excel:
-        table = excel.create_data_sheet("Users").create_table("Users", Table(["id"], [{"id": 1}]))
+        table = excel.create_data_sheet("PY_Users").create_table(
+            "PY_T_Users", Table(["id"], [{"id": 1}])
+        )
 
         with (
             patch.object(excel, "_read_range_with_com", return_value=[(None,)]),
@@ -52,7 +56,9 @@ def test_replace_on_empty_table_adds_first_data_row(tmp_path) -> None:
     """データ行が 0 個の既存テーブルへ ``replace()`` しても例外が出ず、ref が縮む。"""
     path = tmp_path / "empty.xlsx"
     with Excel(path) as excel:
-        table = excel.create_data_sheet("Users").create_table("Users", Table(["id", "name"], []))
+        table = excel.create_data_sheet("PY_Users").create_table(
+            "PY_T_Users", Table(["id", "name"], [])
+        )
         assert table.count() == 0
         # 既存テストでカバー済みの「後から 0 行で置換」とは別に、最初に 0 行の
         # テーブルへ ``replace()`` する場合の経路を検証する。 ``new_max_row`` が
@@ -61,7 +67,7 @@ def test_replace_on_empty_table_adds_first_data_row(tmp_path) -> None:
         assert table.read() == [{"id": "1", "name": "A"}]
         # ref は A1:B2（ヘッダ + 1 行）に収まる。assert 経路を通っていないことを
         # 副次的に確かめるため、openpyxl の ref 文字列で ref の形を見る
-        excel_table = excel.data_sheet("Users").table()._worksheet.tables["PY_T_Users"]
+        excel_table = excel.data_sheet("PY_Users").table()._worksheet.tables["PY_T_Users"]
         assert excel_table.ref == "A1:B2"
 
 
@@ -71,8 +77,8 @@ def test_replace_with_empty_rows_raises_when_omitting_non_formula_column(
     """``replace()`` で 0 行にしたとき、非数式列を省くと ``ExcelError``。"""
     path = tmp_path / "shrink.xlsx"
     with Excel(path) as excel:
-        table = excel.create_data_sheet("Users").create_table(
-            "Users",
+        table = excel.create_data_sheet("PY_Users").create_table(
+            "PY_T_Users",
             Table(["id", "name"], [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]),
         )
         # 旧 ref は A1:B3。非数式列「name」を省いて 0 行で置換しようとすると
@@ -91,8 +97,8 @@ def test_replace_with_empty_list_raises(tmp_path) -> None:
     """``replace([])`` で空リストを渡したときは列無しの Table として例外。"""
     path = tmp_path / "keep_headers.xlsx"
     with Excel(path) as excel:
-        table = excel.create_data_sheet("Users").create_table(
-            "Users",
+        table = excel.create_data_sheet("PY_Users").create_table(
+            "PY_T_Users",
             Table(["id", "name"], [{"id": 1, "name": "A"}]),
         )
         with pytest.raises(TableError) as exc_info:

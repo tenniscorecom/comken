@@ -171,8 +171,8 @@ def test_replace_with_formula_raises_default(tmp_path: Path) -> None:
     """人が入れた数式を含むテーブルへの replace() は既定で例外を出す。"""
     path = tmp_path / "formula-table.xlsx"
     with Excel(path) as excel:
-        table = excel.create_data_sheet("顧客").create_table(
-            "顧客", Table(["ID", "合計"], [{"ID": "001", "合計": 100}])
+        table = excel.create_data_sheet("PY_顧客").create_table(
+            "PY_T_顧客", Table(["ID", "合計"], [{"ID": "001", "合計": 100}])
         )
         # 人が「合計」列へ入れた数式
         table._worksheet["B2"] = "=SUM(B2:B3)"
@@ -189,8 +189,8 @@ def test_replace_with_formula_overwrites_when_allowed(tmp_path: Path) -> None:
     """allow_formula_overwrite=True のときは従来どおり値で上書きする。"""
     path = tmp_path / "formula-overwrite.xlsx"
     with Excel(path) as excel:
-        table = excel.create_data_sheet("顧客").create_table(
-            "顧客", Table(["ID", "合計"], [{"ID": "001", "合計": 100}])
+        table = excel.create_data_sheet("PY_顧客").create_table(
+            "PY_T_顧客", Table(["ID", "合計"], [{"ID": "001", "合計": 100}])
         )
         table._worksheet["B2"] = "=SUM(B2:B3)"
         table.replace(
@@ -204,7 +204,9 @@ def test_replace_without_formula_succeeds(tmp_path: Path) -> None:
     """数式が無いテーブルへの replace() は従来どおり通る。"""
     path = tmp_path / "no-formula.xlsx"
     with Excel(path) as excel:
-        table = excel.create_data_sheet("顧客").create_table("顧客", Table(["ID"], [{"ID": "001"}]))
+        table = excel.create_data_sheet("PY_顧客").create_table(
+            "PY_T_顧客", Table(["ID"], [{"ID": "001"}])
+        )
         table.replace([{"ID": "002"}])
         assert table.read() == [{"ID": "002"}]
 
@@ -220,11 +222,11 @@ def test_replace_only_checks_data_rows_not_header(tmp_path: Path) -> None:
     with Excel(path) as excel:
         # 見出し行に ``=`` 始まりの文字列を入れる異常系。通常起こらないが、
         # replace() の検査範囲がデータ部に限定されていることを確認する。
-        excel.create_data_sheet("顧客").create_table("顧客", Table(["ID"], [{"ID": "001"}]))
+        excel.create_data_sheet("PY_顧客").create_table("PY_T_顧客", Table(["ID"], [{"ID": "001"}]))
         excel._workbook["PY_顧客"]["A1"] = "=壊れ見出し"
         # 既存の見出しと渡された Table の列名が一致しないため例外。
         with pytest.raises(ExcelError) as exc_info:
-            excel.data_sheet("顧客").table().replace([{"ID": "002"}])
+            excel.data_sheet("PY_顧客").table().replace([{"ID": "002"}])
         assert "ID" in str(exc_info.value)
 
 
@@ -234,9 +236,9 @@ class TestFormulaColumnPreservation:
     def _make_order_table(self, path: Path) -> None:
         """``| 顧客ID | 数量 | 単価 | 金額 |`` のテーブルを作る（D 列が数式）。"""
         with Excel(path) as excel:
-            sheet = excel.create_data_sheet("注文")
+            sheet = excel.create_data_sheet("PY_注文")
             table = sheet.create_table(
-                "注文",
+                "PY_T_注文",
                 Table(
                     ["顧客ID", "数量", "単価", "金額"],
                     [
@@ -254,7 +256,7 @@ class TestFormulaColumnPreservation:
         path = tmp_path / "formula-keep.xlsx"
         self._make_order_table(path)
         with Excel(path) as excel:
-            table = excel.data_sheet("注文").table()
+            table = excel.data_sheet("PY_注文").table()
             table.replace(
                 Table(
                     ["顧客ID", "数量", "単価"],
@@ -276,7 +278,7 @@ class TestFormulaColumnPreservation:
         path = tmp_path / "formula-extend.xlsx"
         self._make_order_table(path)
         with Excel(path) as excel:
-            table = excel.data_sheet("注文").table()
+            table = excel.data_sheet("PY_注文").table()
             # 既存 2 行 → 5 行へ拡張（D 列は渡さない → 保持される）
             table.replace(
                 Table(
@@ -303,7 +305,7 @@ class TestFormulaColumnPreservation:
         path = tmp_path / "formula-shrink.xlsx"
         self._make_order_table(path)
         with Excel(path) as excel:
-            table = excel.data_sheet("注文").table()
+            table = excel.data_sheet("PY_注文").table()
             # 既存 2 行 → 1 行に減らす
             table.replace(
                 Table(
@@ -324,7 +326,7 @@ class TestFormulaColumnPreservation:
         path = tmp_path / "formula-included.xlsx"
         self._make_order_table(path)
         with Excel(path) as excel:
-            table = excel.data_sheet("注文").table()
+            table = excel.data_sheet("PY_注文").table()
             with pytest.raises(ExcelError) as exc_info:
                 table.replace(
                     Table(
@@ -342,7 +344,7 @@ class TestFormulaColumnPreservation:
         path = tmp_path / "formula-overwrite-allowed.xlsx"
         self._make_order_table(path)
         with Excel(path) as excel:
-            table = excel.data_sheet("注文").table()
+            table = excel.data_sheet("PY_注文").table()
             table.replace(
                 Table(
                     ["顧客ID", "数量", "単価", "金額"],
@@ -357,7 +359,7 @@ class TestFormulaColumnPreservation:
         path = tmp_path / "unknown-column.xlsx"
         self._make_order_table(path)
         with Excel(path) as excel:
-            table = excel.data_sheet("注文").table()
+            table = excel.data_sheet("PY_注文").table()
             with pytest.raises(ExcelError) as exc_info:
                 table.replace(
                     Table(
@@ -374,7 +376,7 @@ class TestFormulaColumnPreservation:
         path = tmp_path / "omit-non-formula.xlsx"
         self._make_order_table(path)
         with Excel(path) as excel:
-            table = excel.data_sheet("注文").table()
+            table = excel.data_sheet("PY_注文").table()
             with pytest.raises(ExcelError) as exc_info:
                 # 「数量」を省いて渡すと、非数式列を落とす形になる
                 table.replace(
@@ -390,7 +392,7 @@ class TestFormulaColumnPreservation:
         path = tmp_path / "formula-append.xlsx"
         self._make_order_table(path)
         with Excel(path) as excel:
-            table = excel.data_sheet("注文").table()
+            table = excel.data_sheet("PY_注文").table()
             table.append(
                 Table(
                     ["顧客ID", "数量", "単価"],
@@ -408,7 +410,7 @@ class TestFormulaColumnPreservation:
         path = tmp_path / "formula-append-error.xlsx"
         self._make_order_table(path)
         with Excel(path) as excel:
-            table = excel.data_sheet("注文").table()
+            table = excel.data_sheet("PY_注文").table()
             with pytest.raises(ExcelError):
                 table.append(
                     Table(
@@ -421,8 +423,8 @@ class TestFormulaColumnPreservation:
         """数式が無いテーブルは従来どおり動く。"""
         path = tmp_path / "no-formula-preserve.xlsx"
         with Excel(path) as excel:
-            table = excel.create_data_sheet("顧客").create_table(
-                "顧客", Table(["ID", "名前"], [{"ID": "001", "名前": "旧"}])
+            table = excel.create_data_sheet("PY_顧客").create_table(
+                "PY_T_顧客", Table(["ID", "名前"], [{"ID": "001", "名前": "旧"}])
             )
             table.replace(Table(["ID", "名前"], [{"ID": "002", "名前": "新"}]))
             assert table._worksheet["A2"].value == "002"

@@ -201,9 +201,9 @@ def test_csv_reads_pending_table_and_does_not_save_after_exception(tmp_path) -> 
 def test_excel_create_table_uses_start_cell_and_its_actual_ref(tmp_path) -> None:
     path = tmp_path / "data.xlsx"
     with Excel(path) as excel:
-        sheet = excel.create_data_sheet("data")
+        sheet = excel.create_data_sheet("PY_data")
         sheet._worksheet["A1"] = "unrelated"
-        table = sheet.create_table("items", Table(["id"], [{"id": 1}]), "C3")
+        table = sheet.create_table("PY_T_items", Table(["id"], [{"id": 1}]), "C3")
         assert sheet._worksheet.tables["PY_T_items"].ref == "C3:C4"
         assert table.read() == [{"id": "1"}]
 
@@ -675,8 +675,9 @@ class TestEmptyValueIsEmptyString:
 
         path = tmp_path / "book.xlsx"
         with Excel(path) as excel:
-            excel.create_data_sheet("T").create_table(
-                "T", Table(["id", "備考"], [{"id": "1", "備考": ""}, {"id": "2", "備考": None}])
+            excel.create_data_sheet("PY_T").create_table(
+                "PY_T_T",
+                Table(["id", "備考"], [{"id": "1", "備考": ""}, {"id": "2", "備考": None}]),
             )
         with Excel(path, read_only=True) as excel:
             rows = excel.read("PY_T").to_rows()

@@ -98,10 +98,11 @@ def _table_column_mismatch_error(table_name: str, missing: list[str]) -> ExcelEr
 
 
 class ExcelTable:
-    """データシート全体を1つのテーブルとして操作する。
+    """Excel のテーブルを1つの表として操作する。
 
     Sheet の表示操作と分けることで、表データの読み書きがレイアウト変更へ
-    意図せず影響されないようにしている。
+    意図せず影響されないようにしている。読み取りはどのシートの表でもできるが、
+    書き込みは Python 管理の表（``PY_`` シートの ``PY_T_`` テーブル）だけ。
     """
 
     def __init__(self, excel: Excel, worksheet: Worksheet, name: str | None = None) -> None:
@@ -220,6 +221,10 @@ class ExcelTable:
 
         見出しの列は **既存の見出しと名前で対応付ける**。既存の見出しに無い
         列名が含まれていた場合は ``ExcelError``。
+
+        書き込み先は Python 管理のシート・テーブルに限る。シートが ``PY_``、
+        テーブルが ``PY_T_`` で始まらなければ ``ExcelError``（他の仕組みが
+        作った表へ Python が書き込まないため）。読むだけなら接頭辞はなくてよい。
         """
         self._excel._ensure_writable("replace")
         if self._name is None:
@@ -227,6 +232,9 @@ class ExcelTable:
             if len(names) != 1:
                 raise _table_not_unique_error("replace")
             self._name = names[0]
+        # 他の仕組み（ODBC・人・VBA）が作った表へ Python が書き込まないよう、
+        # 書き込み前に接頭辞を確かめる。読むだけなら接頭辞はなくてよい。
+        self._excel._ensure_python_table_target(self._worksheet.title, self._name)
         excel_table = self._worksheet.tables[self._name]
         min_col, min_row, max_col, max_row = _table_boundaries(excel_table.ref)
 
@@ -320,6 +328,8 @@ class ExcelTable:
         既存テーブルに数式列があっても、その列は保持される。渡された行に
         数式列が含まれている場合は ``ExcelError``
         （``allow_formula_overwrite=True`` で上書き可能）。
+
+        書き込み先は Python 管理のシート・テーブルに限る（``replace`` と同じ）。
         """
         self._excel._ensure_writable("append")
         if self._name is None:
@@ -327,6 +337,8 @@ class ExcelTable:
             if len(names) != 1:
                 raise _table_not_unique_error("append")
             self._name = names[0]
+        # ``replace`` と同じ安全装置。接頭辞が無い表へ追記しない。
+        self._excel._ensure_python_table_target(self._worksheet.title, self._name)
         excel_table = self._worksheet.tables[self._name]
         min_col, min_row, max_col, max_row = _table_boundaries(excel_table.ref)
 

@@ -42,14 +42,14 @@ def test_excel_save_reports_file_not_writable(tmp_path: Path) -> None:
     """Excel の保存先が他で開かれていると FileNotWritableError になる。"""
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
-        excel.create_data_sheet("顧客")
+        excel.create_data_sheet("PY_顧客")
 
     with (
         _hold_open(path),
         pytest.raises(FileNotWritableError),
         Excel(path) as excel,
     ):
-        excel.create_data_sheet("得意先")
+        excel.create_data_sheet("PY_得意先")
 
 
 def test_message_shows_target_path_not_temp_file(tmp_path: Path) -> None:

@@ -26,10 +26,10 @@ with CSV(r"C:\作業\data.csv", read_only=True) as csv_file:
     table = csv_file.read()
 
 with Excel(r"C:\作業\report.xlsx") as excel:
-    excel.write("結果", table)
+    excel.write("PY_結果", "PY_T_結果", table)
 ```
 
-- シート名は `PY_結果` になる（`PY_` は comken が読み書きするデータシートの印）
+- シート名は `PY_結果`、テーブル名は `PY_T_結果` になる（`PY_` / `PY_T_` は comken が読み書きするデータシート・テーブルの印。**接頭辞は自分で書く**）
 - 新しく作ったファイルには、空の `Sheet` も一緒に残る
 - 何回実行しても同じコードで動く（2回目からは中身を全部置き換える）
 

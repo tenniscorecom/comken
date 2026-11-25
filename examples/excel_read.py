@@ -16,7 +16,9 @@ from comken.toolbox.excel import Excel
 
 HERE = Path(__file__).parent
 EXCEL_PATH = HERE / "output" / "在庫一覧.xlsx"
-SHEET_NAME = "在庫"
+# Python が書き換えるデータシートとテーブルには、接頭辞を自分で付ける
+SHEET_NAME = "PY_在庫"
+TABLE_NAME = "PY_T_在庫"
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +26,7 @@ logger = logging.getLogger(__name__)
 def main() -> None:
     with Excel(EXCEL_PATH) as excel:
         excel.create_data_sheet(SHEET_NAME).create_table(
-            SHEET_NAME,
+            TABLE_NAME,
             Table(
                 ["商品コード", "商品名", "在庫数"],
                 [

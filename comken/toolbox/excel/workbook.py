@@ -394,53 +394,62 @@ class Excel:
         raise last_error
 
     def data_sheet(self, name: str | None = None) -> Sheet:
-        """データシートを取得する。名前を省略できるのは1枚のときだけ。"""
+        """データシートを取得する。名前を省略できるのは1枚のときだけ。
+
+        ``name`` を指定するときは ``PY_`` で始まる名前だけを受け付ける。
+        接頭辞は comken が補わないので、呼び出し側が接頭辞込みで書く。
+        """
         if self._engine == "com":
             self._ensure_open()
             raise _engine_not_supported_error("data_sheet")
         self._ensure_normal_workbook()
+        if name is not None:
+            self._ensure_python_sheet_name(name, f'data_sheet("{self.PY_PREFIX}{name}")')
         names = self.list_data_sheets()
         if name is None:
             if len(names) != 1:
                 raise SheetNotFoundError("データシート省略", names)
             name = names[0]
-        return self.sheet(self._with_python_prefix(name))
+        return self.sheet(name)
 
     def create_data_sheet(self, name: str) -> Sheet:
-        """指定名の空のデータシートを作成する。"""
+        """指定名の空のデータシートを作成する。
+
+        ``name`` は ``PY_`` で始まる名前だけを受け付ける。接頭辞は comken が
+        補わないので、呼び出し側が接頭辞込みで書く。
+        """
         if self._engine == "com":
             self._ensure_open()
             raise _engine_not_supported_error("create_data_sheet")
         self._ensure_writable("create_data_sheet")
         assert self._workbook is not None
-        full_name = self._with_python_prefix(name)
-        if full_name in self._workbook.sheetnames:
+        self._ensure_python_sheet_name(name, f'create_data_sheet("{self.PY_PREFIX}{name}")')
+        if name in self._workbook.sheetnames:
             # 上書きはしない（止まるのは今までどおり）。作り直したい人へ
             # 選択肢を4つ示す（消す / 別の名前 / 既にあるシートを使う / write で置き換える）。
-            short_name = full_name.removeprefix(self.PY_PREFIX)
             raise ExcelError(
-                f"シート「{full_name}」は既に存在します。\n"
+                f"シート「{name}」は既に存在します。\n"
                 "作り直す場合は、ファイルを消してから実行するか、"
                 "別のシート名を指定してください。\n"
-                f'既にあるシートを使う場合は data_sheet("{short_name}") で取得できます。\n'
+                f'既にあるシートを使う場合は data_sheet("{name}") で取得できます。\n'
                 f"無ければ作り、あれば置き換える場合は "
-                f'write("{short_name}", table) を使ってください。'
+                f'write("{name}", "{self._table_name_for(name)}", table) を使ってください。'
             )
-        return self._new_data_sheet(full_name)
+        return self._new_data_sheet(name)
 
-    def _new_data_sheet(self, full_name: str) -> Sheet:
+    def _new_data_sheet(self, name: str) -> Sheet:
         """名前付きのデータシートを新規作成して ``Sheet`` を返す。
 
-        ``full_name`` は ``PY_`` プレフィックス付きの名前。``create_data_sheet``
-        と ``write`` の両方から使う。
+        ``name`` は ``PY_`` で始まる名前。``create_data_sheet`` と ``write`` の
+        両方から使う。
         """
         assert self._workbook is not None
-        worksheet = self._workbook.create_sheet(full_name)
+        worksheet = self._workbook.create_sheet(name)
         self._mark_dirty()
-        logger.debug("データシートを作成しました: name=%s", full_name)
+        logger.debug("データシートを作成しました: name=%s", name)
         return Sheet(self, worksheet)
 
-    def write(self, name: str, table: Table) -> None:
+    def write(self, sheet_name: str, table_name: str, table: Table) -> None:
         """データシートのテーブルへ表を書く。無ければ作り、あれば中身を全部置き換える。
 
         **同じコードを何回実行しても止まらない。** 1回目はデータシートと
@@ -450,27 +459,36 @@ class Excel:
         置き換えは ``ExcelTable.replace`` と同じ安全装置が効く。既存の見出しに
         無い列は ``ExcelError``、人が入れた数式は既定でエラーになる。
 
+        シート名は ``PY_``、テーブル名は ``PY_T_`` で始まらなければ ``ExcelError``。
+        接頭辞は comken が補わないので、呼び出し側が接頭辞込みで書く。
+
         Args:
-            name: データシート名とテーブル名。どちらにも同じ名前を使う。
+            sheet_name: データシート名（``PY_`` 始まり）。
+            table_name: テーブル名（``PY_T_`` 始まり）。
             table: 書き込む ``Table``。
 
         Raises:
             TableError: ``engine='com'`` で開いたインスタンスで呼ばれたとき。
-            ExcelError: 読み取り専用のとき、既存テーブルの見出しに無い列が
-                含まれるとき、既存テーブルに人が入れた数式があるとき。
+            ExcelError: 読み取り専用のとき、接頭辞が無いとき、既存テーブルの
+                見出しに無い列が含まれるとき、既存テーブルに人が入れた数式があるとき。
         """
         if self._engine == "com":
             self._ensure_open()
             raise _engine_not_supported_error("write")
         self._ensure_writable("write")
-        sheet = self._ensure_data_sheet(name)
-        existing = sheet._find_table(name)
+        self._ensure_python_names_for_write(sheet_name, table_name)
+        sheet = self._ensure_data_sheet(sheet_name)
+        existing = sheet._find_table(table_name)
         if existing is None:
-            sheet.create_table(name, table)
-            logger.debug("write: テーブルを新規作成しました: name=%s", name)
+            sheet.create_table(table_name, table)
+            logger.debug(
+                "write: テーブルを新規作成しました: sheet=%s table=%s", sheet_name, table_name
+            )
             return
         existing.replace(table)
-        logger.debug("write: 既存テーブルを置き換えました: name=%s", name)
+        logger.debug(
+            "write: 既存テーブルを置き換えました: sheet=%s table=%s", sheet_name, table_name
+        )
 
     def _ensure_data_sheet(self, name: str) -> Sheet:
         """``write`` 用にデータシートを用意する。無ければ作り、あればそのまま返す。
@@ -480,17 +498,69 @@ class Excel:
         あるときは、シート内の他のテーブルや書式に触れずにそのまま使う。
         """
         assert self._workbook is not None
-        full_name = self._with_python_prefix(name)
-        if full_name in self._workbook.sheetnames:
-            logger.debug("既存のデータシートを使います: name=%s", full_name)
-            return Sheet(self, self._workbook[full_name])
-        return self._new_data_sheet(full_name)
+        if name in self._workbook.sheetnames:
+            logger.debug("既存のデータシートを使います: name=%s", name)
+            return Sheet(self, self._workbook[name])
+        return self._new_data_sheet(name)
+
+    def _ensure_python_sheet_name(self, name: str, usage: str) -> None:
+        """Python が管理するシート名（``PY_`` 始まり）か確かめる。
+
+        接頭辞は comken が補わない。接頭辞が無いまま作ると、コードに書いた
+        文字と Excel 上の名前が食い違うため、ここで止める。
+        """
+        if name.startswith(self.PY_PREFIX):
+            return
+        raise ExcelError(
+            f"シート名「{name}」は {self.PY_PREFIX} で始まっていません。\n"
+            f"Python が書き換えるシートは接頭辞込みで書いてください: {usage}"
+        )
+
+    def _ensure_python_names_for_write(self, sheet_name: str, table_name: str) -> None:
+        """``write`` のシート名とテーブル名が Python 管理の接頭辞か確かめる。"""
+        correct_sheet = (
+            sheet_name if sheet_name.startswith(self.PY_PREFIX) else f"{self.PY_PREFIX}{sheet_name}"
+        )
+        correct_table = (
+            table_name
+            if table_name.startswith(Sheet.PY_TABLE_PREFIX)
+            else f"{Sheet.PY_TABLE_PREFIX}{table_name}"
+        )
+        usage = f'write("{correct_sheet}", "{correct_table}", table)'
+        self._ensure_python_sheet_name(sheet_name, usage)
+        Sheet._ensure_python_table_name(table_name, usage)
+
+    def _ensure_python_table_target(self, sheet_name: str, table_name: str) -> None:
+        """書き込み先が Python 管理のシート・テーブルか確かめる。
+
+        ODBC・人・VBA が作った表へ Python が書き込まないよう、書き込み前に
+        シート名とテーブル名の接頭辞を両方確かめる。読むだけなら接頭辞は
+        なくてよい（``Sheet.table()`` はどのシートでも呼べる）。
+        """
+        if not sheet_name.startswith(self.PY_PREFIX):
+            raise ExcelError(
+                f"シート「{sheet_name}」は {self.PY_PREFIX} で始まっていません。\n"
+                "Python が書き換えられるのは Python 管理のシートだけです。"
+                f"\n対処: {self.PY_PREFIX} 接頭辞付きのシートへ書き込むか、"
+                "読み取りだけ（read）を使ってください。"
+            )
+        if not table_name.startswith(Sheet.PY_TABLE_PREFIX):
+            raise ExcelError(
+                f"テーブル「{table_name}」は {Sheet.PY_TABLE_PREFIX} で始まっていません。\n"
+                "Python が書き換えられるのは Python 管理のテーブルだけです。"
+                f"\n対処: {Sheet.PY_TABLE_PREFIX} 接頭辞付きのテーブルへ書き込むか、"
+                "読み取りだけ（read）を使ってください。"
+            )
+
+    def _table_name_for(self, sheet_name: str) -> str:
+        """シート名から、``write`` に渡すテーブル名（``PY_T_`` 始まり）を作る。"""
+        return f"{Sheet.PY_TABLE_PREFIX}{sheet_name.removeprefix(self.PY_PREFIX)}"
 
     def create_sheet(self, name: str) -> Sheet:
         """指定名の空の表示用シートを作成する。
 
-        ``create_data_sheet`` は ``PY_`` プレフィックスを補ってデータシート専用
-        にするのに対し、こちらは入力名をそのまま使い、表示用の自由配置として
+        ``create_data_sheet`` は ``PY_`` で始まる名前だけのデータシートを作るの
+        に対し、こちらは入力名をそのまま使い、表示用の自由配置として
         読み書きする。書式や自由セル配置が要る帳票は ``create_sheet``、
         構造化テーブルとして読み書きするなら ``create_data_sheet``。
         """
@@ -563,7 +633,7 @@ class Excel:
     def list_sheets(self) -> list[str]:
         """シート名一覧（表示用・データ用を含む全シート）を返す。
 
-        ``engine`` によらず同じシグネチャで使える薄い API。``PY_`` プレフィックスの
+        ``engine`` によらず同じシグネチャで使える薄い API。``PY_`` 接頭辞の
         データシートもそのまま含める。「``list_``」の動詞は ``list_data_sheets``
         と同じ命名で、シート名一覧を順序通り返す操作のため例外的に許容する。
         """
@@ -652,7 +722,7 @@ class Excel:
         既存のセル値をそのままテーブル化する。``Sheet.create_table`` が「新規に
         ``Table`` を書き込んで作る」のに対し、こちらは「既に書き込まれている表を
         Excel テーブルとして登録する」操作。表示用シート・データシートどちらでも
-        利用可能で、``PY_T_`` プレフィックスは補わない（指定された名前をそのまま使う）。
+        利用可能で、接頭辞は補わない（指定された名前をそのまま使う）。
 
         自動判定は限定的にする: ``header_row`` 未指定のとき ``range`` の先頭行に
         結合セルがあれば次の行を見出しとする（A2 ルール）。それ以外の推定
@@ -705,7 +775,7 @@ class Excel:
         # ``table_name`` が Excel の命名規則を満たすこと。
         Sheet._validate_table_name(table_name)
         # 変換先のテーブル名が既存テーブルと衝突しないこと。
-        # ``Sheet.create_table`` と異なり ``PY_T_`` プレフィックスは補わない
+        # ``Sheet.create_table`` と異なり接頭辞は補わない
         # （表示用シートの既存表をそのままテーブル化するため）。
         if table_name in worksheet.tables:
             raise ExcelError(
@@ -1122,9 +1192,3 @@ class Excel:
 
     def _is_data_sheet_name(self, name: str) -> bool:
         return name.startswith(self.PY_PREFIX)
-
-    def _with_python_prefix(self, name: str) -> str:
-        """利用者が短い名前を書いたとき、Python管理用の名前を補う。"""
-        if self._is_data_sheet_name(name):
-            return name
-        return f"{self.PY_PREFIX}{name}"

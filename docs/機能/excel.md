@@ -9,10 +9,10 @@ from comken.core.table import Table
 from comken.toolbox.excel import Excel
 
 with Excel("顧客.xlsx") as excel:
-    excel.write("顧客", Table(["顧客ID", "氏名"], [{"顧客ID": "001", "氏名": "山田"}]))
+    excel.write("PY_顧客", "PY_T_顧客", Table(["顧客ID", "氏名"], [{"顧客ID": "001", "氏名": "山田"}]))
 
 with Excel("顧客.xlsx", read_only=True) as excel:
-    rows = excel.data_sheet("顧客").table().read()
+    rows = excel.data_sheet("PY_顧客").table("PY_T_顧客").read()
 ```
 
 ## シート名を候補から選ぶ
@@ -30,31 +30,52 @@ with Excel("一覧.xlsx", read_only=True) as excel:
         ...
 ```
 
-データシート（`PY_` プレフィックス付き）を候補に入れても所属判定はそのままなので、
+データシート（`PY_` 接頭辞付き）を候補に入れても所属判定はそのままなので、
 業務ロジック上は **表示用シート名だけを候補にする** こと。
 
 ## データシートとテーブル
 
-`create_data_sheet("顧客")` は `PY_顧客` シートを作ります。テーブル名を省略できるのは、そのシートにテーブルが1つだけある場合です。複数ある場合は `table("名前")` と明示します。
+**名前は接頭辞込みで書く。** Python が書き換えるデータシートは `PY_`、Excel の
+テーブルは `PY_T_` で始める。comken は接頭辞を補わないので、
+`create_data_sheet("顧客")` のように書くと `ExcelError` で止まる（メッセージに
+そのまま書き写せる正しい書き方が出る）。
+
+`create_data_sheet("PY_顧客")` は `PY_顧客` シートを作ります。テーブル名を省略できるのは、そのシートにテーブルが1つだけある場合です。複数ある場合は `table("名前")` と明示します。
 
 シート全体を Excel の構造化テーブル（`create_table()` で作る、リボンに出てくる正式なテーブルオブジェクト）として自動的に扱う機能はありません。1シートに複数の構造化テーブルがある場合は `table("名前")` で明示します。`Excel.read()` でシートの使用範囲全体を Python の `Table` として読む方法は「数式」節を参照してください（**Excel の構造化テーブルと comken の `Table` クラスは別物**です。`Excel.read()` は構造化テーブルの有無に関係なく、シートの使用範囲を comken の `Table` に変換します）。
 
-`create_table("名前", table)` に渡す名前は Excel がテーブル名に使えない形式
+`create_table("PY_T_名前", table)` に渡す名前は Excel がテーブル名に使えない形式
 （先頭が数字・セル参照と紛らわしい形・空白・特殊文字を含む）で `ExcelError` が
 出ます。エラーメッセージはそのまま非エンジニアへ届くため、**事前に `help` シートなどで
 命名ルールを書いておく**のが安全です。
 
+### 読むだけの表は接頭辞が無くても読める
+
+`Sheet.table()` は**どのシートでも**呼べる。接頭辞は補わず、渡された名前をそのまま
+探すので、ODBC のクエリや人が作った表も `table("クエリ1")` で読み取れる。
+
+```python
+with Excel("顧客.xlsx", read_only=True) as excel:
+    rows = excel.sheet("Sheet1").table("クエリ1").read()
+```
+
+**書き込みは自分の接頭辞の表だけ。** `ExcelTable.replace()` / `append()` は
+書き込み前に「シートが `PY_` で始まり、テーブルが `PY_T_` で始まる」を確かめ、
+違えば `ExcelError` で止まる（他の仕組みが作った表へ Python が書き込まないため）。
+
 ## 表を書く（`write`）
 
-`Excel.write("顧客", table)` は、データシート（`PY_顧客`）とテーブル（`PY_T_顧客`）を
-**無ければ作り、あれば中身を全部置き換える**。同じコードを何回実行しても止まらない
-（1回目は新規作成、2回目以降は中身の置き換え）。
+`Excel.write("PY_顧客", "PY_T_顧客", table)` は、データシート（`PY_顧客`）と
+テーブル（`PY_T_顧客`）を**無ければ作り、あれば中身を全部置き換える**。
+同じコードを何回実行しても止まらない（1回目は新規作成、2回目以降は中身の置き換え）。
 
 ```python
 with Excel("顧客.xlsx") as excel:
-    excel.write("顧客", table)
+    excel.write("PY_顧客", "PY_T_顧客", table)
 ```
 
+- シート名（`PY_` 始まり）とテーブル名（`PY_T_` 始まり）を別々に書く。
+  どちらも接頭辞が無ければ `ExcelError`
 - データシートが無ければ作る。既にあればそのまま使う（シート内の他のテーブルや
   書式はそのまま残る）
 - テーブルの置き換えは `ExcelTable.replace` と同じ安全装置が効く。既存の見出しに
@@ -65,7 +86,7 @@ with Excel("顧客.xlsx") as excel:
 
 ## 表示用シート
 
-帳票のように書式や自由セル配置が必要なシートは `create_sheet("集計")` で作る。シート名はそのまま使われ、`PY_` 接頭辞は付きません。戻り値の `Sheet` ではセル・書式・ウィンドウ固定・列幅・行高などの表示用 API が使えます。`table()` のようなデータシート用 API は `ExcelError` になります。`create_sheet()` は複数回呼んで何枚でも追加でき、既存テストや管理表の動作は変わりません。
+帳票のように書式や自由セル配置が必要なシートは `create_sheet("集計")` で作る。シート名はそのまま使われ、`PY_` 接頭辞は付きません。戻り値の `Sheet` ではセル・書式・ウィンドウ固定・列幅・行高などの表示用 API が使えます。`table()` は読み取り用に使えます（`replace` / `append` は接頭辞の検査で止まる）。`create_sheet()` は複数回呼んで何枚でも追加でき、既存テストや管理表の動作は変わりません。
 
 ## 数式
 
@@ -124,7 +145,7 @@ with Excel("big.xlsx", read_only=True) as excel:
 
 `Excel(path)` はUNCパス（`\\server\share\...`）なら書き込み時だけ自動的にローカルコピーを使います（`local_copy=True` で強制、`local_copy=False` で無効化）。
 
-既存ブックは表示用シートとデータシートを分け、Pythonから扱う表には `PY_` シートと `PY_T_` テーブルのプレフィックスを付けます。既存のセル範囲を自動でテーブル化することはありません。
+既存ブックは表示用シートとデータシートを分け、Pythonから扱う表には `PY_` シートと `PY_T_` テーブルの接頭辞を付けます（接頭辞は自分で書きます）。既存のセル範囲を自動でテーブル化することはありません。
 
 ## エンジン切り替え（`engine` 引数）
 
@@ -180,7 +201,7 @@ with Excel("帳票.xlsx") as excel:
   - 見出し行に重複がある → `ExcelError`
   - `table_name` が Excel の命名規則違反 → `ExcelError`
   - 同名のテーブルが既に存在 → `ExcelError`
-- 表示用シート・データシートどちらでも利用可能。`PY_T_` プレフィックスは補わない
+- 表示用シート・データシートどちらでも利用可能。接頭辞は補わない
   （指定された名前をそのまま使う）。
 - `engine="com"` で呼ぶと `TableError`（openpyxl 経路のみ対応）。
 

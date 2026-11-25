@@ -68,21 +68,21 @@ class Sheet:
 
     @property
     def is_data_sheet(self) -> bool:
-        """プレフィックス付きのデータシートか返す。"""
+        """``PY_`` 接頭辞付きのデータシートか返す。"""
         return self._excel._is_data_sheet_name(self._worksheet.title)
 
     def table(self, name: str | None = None) -> ExcelTable:
-        """データシート全体を扱うテーブルを返す。"""
-        if not self.is_data_sheet:
-            raise _data_sheet_access_error(self._worksheet.title, "table")
+        """シートの Excel テーブルを返す。読み取り用の入口。
+
+        どのシートでも呼べる。接頭辞は補わず、渡された名前をそのまま探す。
+        ODBC や人が作った接頭辞無しの表も ``table("クエリ1")`` で読み取れる。
+        """
         table_names = list(self._worksheet.tables)
-        if name is not None:
-            name = self._with_table_prefix(name)
-            if name not in table_names:
-                raise ExcelError(
-                    f"テーブルが見つかりません: {name}  存在するテーブル: {table_names}\n"
-                    "対処: エラーに表示された既存テーブル名を確認してください。"
-                )
+        if name is not None and name not in table_names:
+            raise ExcelError(
+                f"テーブルが見つかりません: {name}  存在するテーブル: {table_names}\n"
+                "対処: エラーに表示された既存テーブル名を確認してください。"
+            )
         if name is None and len(table_names) > 1:
             raise TableError(
                 "1シートに複数テーブルがあります。table(name)で指定してください。"
@@ -99,31 +99,35 @@ class Sheet:
         """同名のテーブルがあれば返す。無ければ ``None`` を返す。
 
         ``table()`` は「無ければ例外」なので、「有るかどうか」で分岐したい
-        場面ではこちらを使う（``Excel.write`` が使う）。``PY_T_`` プレフィックス
-        はここで補う。
+        場面ではこちらを使う（``Excel.write`` が使う）。接頭辞は補わない。
         """
-        full_name = self._with_table_prefix(name)
-        if full_name not in self._worksheet.tables:
+        if name not in self._worksheet.tables:
             return None
-        return ExcelTable(self._excel, self._worksheet, full_name)
+        return ExcelTable(self._excel, self._worksheet, name)
 
     def create_table(self, name: str, table: Table, start_cell: str = "A1") -> ExcelTable:
         """Python管理用の実テーブルを新規作成する。
+
+        ``name`` は ``PY_T_`` で始まる名前だけを受け付ける。接頭辞は comken が
+        補わないので、呼び出し側が接頭辞込みで書く。
 
         ``start_cell`` は見出しの左上セルです。作成直後の Table はメモリ上の
         現在値で、Excel ファイルへの保存は Excel の save/with 契約で後から行います。
         """
         if not self.is_data_sheet:
             raise _data_sheet_access_error(self._worksheet.title, "create_table")
-        full_name = self._with_table_prefix(name)
+        self._ensure_python_table_name(
+            name, f'create_table("{Sheet.PY_TABLE_PREFIX}{name}", table)'
+        )
         self._validate_table_name(name)
         workbook = self._excel._workbook
         assert workbook is not None  # Sheet は _ensure_normal_workbook() の後にしか作られない
-        if any(full_name in worksheet.tables for worksheet in workbook.worksheets):
+        if any(name in worksheet.tables for worksheet in workbook.worksheets):
             raise ExcelError(
-                f"テーブル「{full_name}」は既に存在します。\n"
+                f"テーブル「{name}」は既に存在します。\n"
                 "別のテーブル名を指定してください。\n"
-                f'無ければ作り、あれば置き換える場合は write("{name}", table) を使ってください。\n'
+                f"無ければ作り、あれば置き換える場合は "
+                f'write("{self._worksheet.title}", "{name}", table) を使ってください。\n'
                 f"既存のテーブルを置き換える場合は "
                 f'table("{name}").replace(table) を使ってください。'
             )
@@ -139,7 +143,7 @@ class Sheet:
         logger.debug(
             "create_table を開始: sheet=%s name=%s start_cell=%s columns=%d rows=%d",
             self._worksheet.title,
-            full_name,
+            name,
             start_cell,
             len(table.columns),
             len(table),
@@ -157,7 +161,7 @@ class Sheet:
         end_column = start_column_number + len(table.columns) - 1
         # Excel の実テーブル範囲は、無関係なセルではなく見出し・データから計算します。
         ref = f"{start_cell.upper()}:{num_to_col(end_column)}{end_row}"
-        excel_table = OpenPyXLTable(displayName=full_name, ref=ref)
+        excel_table = OpenPyXLTable(displayName=name, ref=ref)
         excel_table.tableStyleInfo = TableStyleInfo(
             name="TableStyleMedium2",
             showFirstColumn=False,
@@ -170,24 +174,31 @@ class Sheet:
         logger.debug(
             "create_table が完了: sheet=%s name=%s ref=%s",
             self._worksheet.title,
-            full_name,
+            name,
             ref,
         )
-        return ExcelTable(self._excel, self._worksheet, full_name)
+        return ExcelTable(self._excel, self._worksheet, name)
 
     @staticmethod
-    def _with_table_prefix(name: str) -> str:
-        """短いテーブル名に、Python管理用の ``PY_T_`` を補う。"""
-        return name if name.startswith(Sheet.PY_TABLE_PREFIX) else f"{Sheet.PY_TABLE_PREFIX}{name}"
+    def _ensure_python_table_name(name: str, usage: str) -> None:
+        """Python が管理するテーブル名（``PY_T_`` 始まり）か確かめる。
+
+        接頭辞は comken が補わない。接頭辞が無いまま作ると、コードに書いた
+        文字と Excel 上の名前が食い違うため、ここで止める。
+        """
+        if name.startswith(Sheet.PY_TABLE_PREFIX):
+            return
+        raise ExcelError(
+            f"テーブル名「{name}」は {Sheet.PY_TABLE_PREFIX} で始まっていません。\n"
+            f"Python が作る・書き換えるテーブルは接頭辞込みで書いてください: {usage}"
+        )
 
     @staticmethod
     def _validate_table_name(name: str) -> None:
         """Excel のテーブル名の制約に合っているか検証する。
 
-        利用者が ``create_table`` に渡した名前を直接判定する。``PY_T_`` プレフィックスは
-        ``_with_table_prefix`` が補うため、利用者が ``A1`` と書いた時点でセル参照と
-        紛らわしい。Excel が拒否する名前は openpyxl の例外からでは原因が分かりにくいため、
-        ここで先に弾く。
+        利用者が ``create_table`` に渡した名前をそのまま判定する。Excel が拒否する
+        名前は openpyxl の例外からでは原因が分かりにくいため、ここで先に弾く。
         """
         if not name:
             raise _invalid_table_name_error(name)
@@ -517,7 +528,7 @@ class Sheet:
           ``read_only=False`` の Excel で呼ぶと ``ExcelError``
           （「``read_only=True`` で開いてください」）
         - ``with`` の中でだけ呼べる（``TableError``）
-        - 表示用シート（``PY_`` プレフィックス無し）でしか使えない
+        - 表示用シート（``PY_`` 接頭辞無し）でしか使えない
           （データシートでは ``_ensure_display_sheet`` 由来のエラー）
 
         途中で ``break`` しても ``finally`` でストリーム Workbook を閉じるため、
