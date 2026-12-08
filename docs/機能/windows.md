@@ -30,6 +30,9 @@ with ExcelCOMHandler("data.xlsx") as h:
 
     h.run_macro(MACRO_NAME)
 
+    # Power Query などの外部データ接続を「すべて更新」し、終わるまで待つ
+    h.refresh_all()
+
     # 上書き保存。close() は保存せずに閉じるため、変更を残すなら必ず呼ぶ
     h.save()
 
@@ -45,6 +48,11 @@ with ExcelCOMHandler("data.xlsx") as h:
 
 列マッピングによる CSV / Excel 間の転記には ``Table.transfer_from()``（[`comken.core.table.Table.transfer_from`](../機能/core.md#tabletransfer_from転記)）を使う。
 Excel COM は、パスワード保存やマクロなど COM が必要な操作に限定する。
+
+`refresh_all()` は、バックグラウンド更新が有効な接続も更新が終わるまで待ち、失敗すれば
+`ExcelError` を出す（バックグラウンドのままだと、失敗しても気づかず古いデータで進むため）。
+Power Query を持つブックは、更新後の保存も `ExcelCOMHandler` で行うこと。`Excel`（openpyxl）で
+保存すると、openpyxl が扱わないクエリの定義が保存されずに消える。
 
 ### WindowHandler
 

@@ -145,6 +145,10 @@ with Excel("big.xlsx", read_only=True) as excel:
 
 `Excel(path)` はUNCパス（`\\server\share\...`）なら書き込み時だけ自動的にローカルコピーを使います（`local_copy=True` で強制、`local_copy=False` で無効化）。
 
+**Power Query を持つブックは `Excel`（openpyxl）で保存しない。** openpyxl はクエリの定義
+（接続・クエリテーブル）を読み書きしないため、保存するとクエリが消える。クエリの更新と保存は
+`ExcelCOMHandler` の `refresh_all()` と `save()` で行う（[Windows 操作](windows.md#excelcomhandler)）。
+
 既存ブックは表示用シートとデータシートを分け、Pythonから扱う表には `PY_` シートと `PY_T_` テーブルの接頭辞を付けます（接頭辞は自分で書きます）。既存のセル範囲を自動でテーブル化することはありません。
 
 ## エンジン切り替え（`engine` 引数）
@@ -169,7 +173,7 @@ with Excel("重い.xlsx", engine="com", local_copy=False) as excel:
     か `False` を明示することが望ましい。
 - `engine="com"` で動く公開 API は薄い範囲のみ: `read()`、`list_sheets()`、
   `count_sheets()`、`last_row(sheet_name)`、`has_sheet(name)`、および
-  `excel.com_handler` プロパティ（`run_macro` / `save_as` などの COM 固有 API への
+  `excel.com_handler` プロパティ（`run_macro` / `refresh_all` / `save_as` などの COM 固有 API への
   エスケープハッチ）。
 - `engine="com"` で `sheet()` / `data_sheet()` / `create_sheet()` / `create_data_sheet()` /
   `find_sheet()` / `list_data_sheets()` / `save()` / `run_macro()` を呼ぶと
