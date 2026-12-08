@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self, cast
 from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.drawing import image as openpyxl_image
 from openpyxl.worksheet.table import Table as OpenPyXLTable
 from openpyxl.worksheet.table import TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
@@ -73,6 +74,42 @@ def _table_not_open_error(table_type: str) -> TableError:
         f"{table_type} は with 文の中で使ってください。"
         "\n対処: with 文の中で使う（CSV / Excel などは __enter__ で表を開く）。"
     )
+
+
+# openpyxl が読み書きしないため、openpyxl で保存すると消える部品。
+# キーはブック（zip）の中のパスの先頭、値は利用者に見せる名前。
+_PARTS_LOST_BY_OPENPYXL = {
+    "xl/connections.xml": "Power Query・外部データの接続",
+    "xl/queryTables/": "Power Query・外部データの接続",
+    "xl/slicers/": "スライサー",
+    "xl/slicerCaches/": "スライサー",
+    "xl/timelines/": "タイムライン",
+    "xl/ctrlProps/": "フォームコントロール（ボタン・チェックボックスなど）",
+    "xl/activeX/": "ActiveX コントロール",
+}
+
+# 図描画の中の図形・テキストボックス・グループ・コネクタ。openpyxl はグラフと画像しか読まない。
+_SHAPE_TAGS = (b"<xdr:sp>", b"<xdr:sp ", b"<xdr:grpSp>", b"<xdr:cxnSp>", b"<xdr:cxnSp ")
+
+
+def _parts_lost_by_openpyxl(path: Path) -> list[str]:
+    """openpyxl で保存すると消えるものが ``path`` のブックにあれば、その名前を返す。"""
+    if not path.exists():
+        return []
+    lost: set[str] = set()
+    with ZipFile(path) as archive:
+        for name in archive.namelist():
+            for prefix, label in _PARTS_LOST_BY_OPENPYXL.items():
+                if name.startswith(prefix):
+                    lost.add(label)
+            if name.startswith("xl/drawings/drawing") and name.endswith(".xml"):
+                drawing = archive.read(name)
+                if any(tag in drawing for tag in _SHAPE_TAGS):
+                    lost.add("図形・テキストボックス")
+            # openpyxl は Pillow が無いと画像を読み飛ばす
+            if name.startswith("xl/media/") and openpyxl_image.PILImage is None:
+                lost.add("画像（Pillow が入っていないため）")
+    return sorted(lost)
 
 
 def _force_local_copy(path: Path) -> tuple[Path, Path]:
@@ -845,6 +882,10 @@ class Excel:
         共有サーバー上のファイルではロックや同期の問題を自分で作り出すことになるため、
         この経路を残している。``save()`` の後に変更がなければ ``with`` 終了時に
         再保存はしない（``_is_dirty`` で判定）。
+
+        Raises:
+            ExcelError: 元のブックに、openpyxl で保存すると消えるもの（Power Query・
+                図形・スライサー・フォームコントロールなど）がある場合。元ファイルは変えない。
         """
         self._ensure_open()
         if self._engine == "com":
@@ -861,6 +902,18 @@ class Excel:
                 self._is_dirty,
             )
             return
+        # dry-run でも止める。試しに流した時点で、本番で保存できないことに気づけるようにする
+        lost_parts = _parts_lost_by_openpyxl(self.path)
+        if lost_parts:
+            raise ExcelError(
+                f"保存すると次のものが消えるため、Excel を保存しませんでした: {self.path}\n"
+                f"  消えるもの: {'、'.join(lost_parts)}\n"
+                "元ファイルは変更していません。"
+                "\n対処: このブックは ExcelCOMHandler で開いて保存してください"
+                "（comken の Excel は openpyxl で保存するため、これらを残せません）。"
+                "Python で書いた表を取り込みたいときは、別のブックに書き出して、"
+                "このブックから Power Query などで読み込んでください。"
+            )
         if is_dry_run():
             logger.debug("dry-run のため save をスキップします: %s", self.path)
             dry_run_log("Excel を保存: %s", self.path)

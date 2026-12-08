@@ -1,6 +1,7 @@
 """利用者向けExcel入口のエンジン切替と保存契約を確認する。"""
 
 from unittest.mock import MagicMock, patch
+from zipfile import ZipFile
 
 import pytest
 from openpyxl import Workbook, load_workbook
@@ -140,6 +141,79 @@ class TestExcelAutomaticSave:
             excel.close(save=False)
 
         assert path.read_bytes() == original
+
+
+def _add_parts(path, parts: dict[str, bytes]) -> None:
+    """ブック（zip）に部品を足す。
+
+    openpyxl は参照されていない部品を読まないので、開くのは妨げない。
+    """
+    with ZipFile(path, "a") as archive:
+        for name, data in parts.items():
+            archive.writestr(name, data)
+
+
+class TestSaveRefusesWhenOpenpyxlLosesParts:
+    """openpyxl で保存すると消えるものがあるブックは、保存せずに止める。"""
+
+    @pytest.mark.parametrize(
+        ("parts", "label"),
+        [
+            ({"xl/connections.xml": b"<connections/>"}, "Power Query"),
+            ({"xl/slicers/slicer1.xml": b"<slicers/>"}, "スライサー"),
+            ({"xl/ctrlProps/ctrlProp1.xml": b"<formControlPr/>"}, "フォームコントロール"),
+            ({"xl/drawings/drawing1.xml": b"<xdr:wsDr><xdr:sp></xdr:sp></xdr:wsDr>"}, "図形"),
+        ],
+    )
+    def test_dirty_book_is_not_saved(self, tmp_path, parts, label) -> None:
+        path = tmp_path / "rich.xlsx"
+        _book(path)
+        _add_parts(path, parts)
+        original = path.read_bytes()
+
+        with pytest.raises(ExcelError, match=label), Excel(path) as excel:
+            excel.sheet("Sheet").write_value("A1", "変更後")
+
+        assert path.read_bytes() == original
+
+    def test_dry_run_also_stops(self, tmp_path) -> None:
+        path = tmp_path / "query_dry_run.xlsx"
+        _book(path)
+        _add_parts(path, {"xl/connections.xml": b"<connections/>"})
+
+        with pytest.raises(ExcelError, match="Power Query"), dry_run(), Excel(path) as excel:
+            excel.sheet("Sheet").write_value("A1", "変更後")
+
+    def test_unchanged_book_closes_without_error(self, tmp_path) -> None:
+        path = tmp_path / "query_read.xlsx"
+        _book(path)
+        _add_parts(path, {"xl/connections.xml": b"<connections/>"})
+
+        with Excel(path) as excel:
+            assert excel.sheet("Sheet").read_value("A1") == "変更前"
+
+    def test_chart_only_drawing_is_saved(self, tmp_path) -> None:
+        # グラフ（graphicFrame）は openpyxl が読み書きするので止めない
+        path = tmp_path / "chart.xlsx"
+        _book(path)
+        _add_parts(path, {"xl/drawings/drawing1.xml": b"<xdr:wsDr><xdr:graphicFrame/></xdr:wsDr>"})
+
+        with Excel(path) as excel:
+            excel.sheet("Sheet").write_value("A1", "変更後")
+
+        assert _value(path) == "変更後"
+
+    def test_image_without_pillow_is_not_saved(self, tmp_path) -> None:
+        path = tmp_path / "image.xlsx"
+        _book(path)
+        _add_parts(path, {"xl/media/image1.png": b"png"})
+
+        with (
+            patch("openpyxl.drawing.image.PILImage", None),
+            pytest.raises(ExcelError, match="画像"),
+            Excel(path) as excel,
+        ):
+            excel.sheet("Sheet").write_value("A1", "変更後")
 
 
 class TestExcelComPromotion:

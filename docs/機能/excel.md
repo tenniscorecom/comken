@@ -145,9 +145,18 @@ with Excel("big.xlsx", read_only=True) as excel:
 
 `Excel(path)` はUNCパス（`\\server\share\...`）なら書き込み時だけ自動的にローカルコピーを使います（`local_copy=True` で強制、`local_copy=False` で無効化）。
 
-**Power Query を持つブックは `Excel`（openpyxl）で保存しない。** openpyxl はクエリの定義
-（接続・クエリテーブル）を読み書きしないため、保存するとクエリが消える。クエリの更新と保存は
-`ExcelCOMHandler` の `refresh_all()` と `save()` で行う（[Windows 操作](windows.md#excelcomhandler)）。
+**openpyxl で保存すると消えるものがあるブックは、保存せずに止めます。** openpyxl が読み書きしない
+次のものが元のブックにあると、保存の直前に `ExcelError` を出し、元ファイルは変えません（dry-run でも止めます）。
+
+- Power Query・外部データの接続
+- 図形・テキストボックス（グラフと画像は残るので止めない）
+- スライサー・タイムライン
+- フォームコントロール（ボタン・チェックボックスなど）・ActiveX コントロール
+- 画像（Pillow が入っていないときだけ）
+
+変更していなければ（読むだけなら）止まりません。こうしたブックの更新と保存は `ExcelCOMHandler` で行います
+（Power Query の更新は `refresh_all()`。[Windows 操作](windows.md#excelcomhandler)）。Python で作った表を
+取り込みたいときは、別のブックに書き出して、そちらを Power Query などで読み込みます。
 
 既存ブックは表示用シートとデータシートを分け、Pythonから扱う表には `PY_` シートと `PY_T_` テーブルの接頭辞を付けます（接頭辞は自分で書きます）。既存のセル範囲を自動でテーブル化することはありません。
 

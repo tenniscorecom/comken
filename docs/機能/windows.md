@@ -51,8 +51,8 @@ Excel COM は、パスワード保存やマクロなど COM が必要な操作�
 
 `refresh_all()` は、バックグラウンド更新の接続も含めて更新が終わるまで待つ。
 更新が成功したかどうかは判定しない（必要なら、更新後の表の件数や日付を呼び出し側で確かめる）。
-Power Query を持つブックは、更新後の保存も `ExcelCOMHandler` で行うこと。`Excel`（openpyxl）で
-保存すると、openpyxl が扱わないクエリの定義が保存されずに消える。
+Power Query を持つブックは、更新後の保存も `ExcelCOMHandler` で行うこと。`Excel`（openpyxl）は
+クエリの定義を残せないため、保存しようとすると `ExcelError` で止まる。
 
 ### WindowHandler
 
