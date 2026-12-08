@@ -157,7 +157,7 @@ class TestAccessDatabase:
                     "comken.toolbox.access.handler.win32com.client.DispatchEx",
                     return_value=MagicMock(),
                 ),
-                AccessDatabase(path, local_copy=False, backup_dir=backup_folder),
+                AccessDatabase(path, local_copy=False, backup_days=7, backup_dir=backup_folder),
             ):
                 pass
         assert sorted(item.name for item in backup_folder.iterdir()) == [
@@ -187,7 +187,7 @@ class TestAccessDatabase:
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
             caplog.at_level(logging.INFO, logger="comken.toolbox.access.handler"),
-            AccessDatabase(path, local_copy=False, backup_dir=backup_folder),
+            AccessDatabase(path, local_copy=False, backup_days=7, backup_dir=backup_folder),
         ):
             pass
 
@@ -196,7 +196,7 @@ class TestAccessDatabase:
         assert old_other.exists()
         assert "7日分残す設定に従い、期限切れの控えを1件削除しました" in caplog.text
 
-    def test_backup_days_zero_keeps_only_new_backup(self, tmp_path):
+    def test_default_keeps_only_new_backup(self, tmp_path):
         path = tmp_path / "顧客.accdb"
         path.write_bytes(b"database")
         backup_folder = tmp_path / "backups"
@@ -209,7 +209,7 @@ class TestAccessDatabase:
             patch(
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
-            AccessDatabase(path, local_copy=False, backup_days=0, backup_dir=backup_folder),
+            AccessDatabase(path, local_copy=False, backup_dir=backup_folder),
         ):
             pass
 
@@ -246,7 +246,7 @@ class TestAccessDatabase:
                     "comken.toolbox.access.handler.win32com.client.DispatchEx",
                     return_value=MagicMock(),
                 ),
-                AccessDatabase(path, local_copy=False, backup_dir=backup_folder),
+                AccessDatabase(path, local_copy=False, backup_days=7, backup_dir=backup_folder),
             ):
                 pass
         assert len(list(backup_folder.iterdir())) == 2

@@ -30,7 +30,7 @@ ACCESS_OPEN_TABLE = 0
 ACCESS_OPEN_QUERY = 1
 DAO_FAIL_ON_ERROR = 128
 ROWS_BATCH_SIZE = 1000
-DEFAULT_BACKUP_DAYS = 7
+DEFAULT_BACKUP_DAYS = 0
 BACKUP_DATE_FORMAT = "%Y%m%d_%H%M%S"
 BACKUP_FOLDER_NAME = "backup"
 # read_table() は全件を list にして返すため、この件数を超えるとメモリに厳しい。
@@ -47,8 +47,9 @@ class AccessDatabase(FileBase):
     既定ではネットワーク越しの遅延・排他・破損を避けるため、一時フォルダへコピーして開く。
     コピー上の変更は元ファイルへ反映されない。元データベースを更新するマクロを実行する場合は
     ``local_copy=False`` を指定する。この場合は開く前に日時付きバックアップを作り、
-    既定で7日間残す。``backup_days=0`` なら今回作った1個だけを残し、
-    ``backup=False`` なら作らない。古い控えは新しい控えを作り終えてから消す。
+    既定では今回作った1個だけを残す。``backup_days=7`` のように日数を指定すると
+    その日数分の控えを残し、``backup=False`` なら作らない。
+    古い控えは新しい控えを作り終えてから消す。
     バックアップは成功後も削除せず、自動では書き戻さない。
     復旧時は内容を確認した人が手でコピーする（自動復旧は正常なデータを古い控えで
     上書きする危険があるため）。
