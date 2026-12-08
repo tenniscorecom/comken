@@ -49,7 +49,8 @@ class AccessDatabase(FileBase):
     ``local_copy=False`` を指定する。この場合は開く前に日時付きバックアップを作り、
     既定では今回作った1個だけを残す。``backup_days=7`` のように日数を指定すると
     その日数分の控えを残し、``backup=False`` なら作らない。
-    古い控えは新しい控えを作り終えてから消す。
+    古い控えは新しい控えを作り終えてから消す。前回の控えから元データベースが
+    変わっていなければ（サイズと更新日時が同じなら）新しい控えは作らない。
     バックアップは成功後も削除せず、自動では書き戻さない。
     復旧時は内容を確認した人が手でコピーする（自動復旧は正常なデータを古い控えで
     上書きする危険があるため）。
@@ -344,9 +345,17 @@ class AccessDatabase(FileBase):
         backup_path = backup_folder / f"{now():{BACKUP_DATE_FORMAT}}_{self._path.name}"
         try:
             backup_folder.mkdir(parents=True, exist_ok=True)
-            backup_path = _reserve_backup_path(backup_folder, self._path)
+            same_backup = _find_same_backup(backup_folder, self._path)
+            if same_backup is None:
+                backup_path = _reserve_backup_path(backup_folder, self._path)
         except OSError as e:
             raise _backup_error(self._path, backup_path, e) from e
+        if same_backup is not None:
+            logger.info(
+                "前回の控えから変わっていないため、バックアップを作りませんでした: %s", same_backup
+            )
+            _remove_expired_backups(backup_folder, self._path, backup_days, keep=same_backup)
+            return
         lock_path = self._path.with_suffix(".laccdb" if self._path.suffix == ".accdb" else ".ldb")
         if lock_path.exists():
             logger.warning(
@@ -386,15 +395,37 @@ def _reserve_backup_path(folder: Path, source: Path) -> Path:
             sequence += 1
 
 
+def _backup_filename_pattern(source: Path) -> re.Pattern[str]:
+    """控えのファイル名（先頭が作った日時）に一致する正規表現。日時を1番目のグループで取る。"""
+    return re.compile(
+        rf"^(\d{{8}}_\d{{6}})_{re.escape(source.stem)}(?:_\d+)?{re.escape(source.suffix)}$"
+    )
+
+
+def _find_same_backup(folder: Path, source: Path) -> Path | None:
+    # copy2 は更新日時を引き継ぐので、控えを作ってから元 DB が更新されていなければ
+    # サイズも更新日時も一致する。中身の比較はネットワーク越しに DB を読み直すため行わない
+    source_stat = source.stat()
+    filename_pattern = _backup_filename_pattern(source)
+    for backup_path in folder.iterdir():
+        if not filename_pattern.fullmatch(backup_path.name):
+            continue
+        backup_stat = backup_path.stat()
+        if (
+            backup_stat.st_size == source_stat.st_size
+            and backup_stat.st_mtime_ns == source_stat.st_mtime_ns
+        ):
+            return backup_path
+    return None
+
+
 def _remove_expired_backups(
     folder: Path, source: Path, backup_days: int, keep: Path | None = None
 ) -> None:
     # 控えを作った日時はファイル名で判断する。copy2 は元 DB の更新日時を引き継ぐため、
     # 更新日時で判断すると、しばらく更新されていない DB の控えが作った直後に消える
     cutoff = (now() - timedelta(days=backup_days)).replace(tzinfo=None)
-    filename_pattern = re.compile(
-        rf"^(\d{{8}}_\d{{6}})_{re.escape(source.stem)}(?:_\d+)?{re.escape(source.suffix)}$"
-    )
+    filename_pattern = _backup_filename_pattern(source)
     try:
         backup_paths = list(folder.iterdir())
     except OSError as e:

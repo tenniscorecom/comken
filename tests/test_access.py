@@ -150,7 +150,8 @@ class TestAccessDatabase:
         path.write_bytes(b"database")
         backup_folder = tmp_path / "backups"
         fixed_now = datetime(2026, 7, 29, 15, 30, 45, tzinfo=UTC)
-        for _ in range(2):
+        for content in (b"database", b"database updated"):
+            path.write_bytes(content)
             with (
                 patch("comken.toolbox.access.handler.now", return_value=fixed_now),
                 patch(
@@ -221,7 +222,7 @@ class TestAccessDatabase:
         backup_folder = tmp_path / "backups"
         backup_folder.mkdir()
         old_backup = backup_folder / "20260701_120000_顧客.accdb"
-        old_backup.touch()
+        old_backup.write_bytes(b"old database")
         with (
             patch(
                 "comken.toolbox.access.handler.shutil.copy2", side_effect=PermissionError("拒否")
@@ -236,11 +237,11 @@ class TestAccessDatabase:
 
     def test_backup_of_stale_database_survives_next_run(self, tmp_path):
         path = tmp_path / "顧客.accdb"
-        path.write_bytes(b"database")
         stale_timestamp = (datetime.now(UTC) - timedelta(days=30)).timestamp()
-        os.utime(path, (stale_timestamp, stale_timestamp))
         backup_folder = tmp_path / "backups"
-        for _ in range(2):
+        for content in (b"database", b"database updated"):
+            path.write_bytes(content)
+            os.utime(path, (stale_timestamp, stale_timestamp))
             with (
                 patch(
                     "comken.toolbox.access.handler.win32com.client.DispatchEx",
@@ -250,6 +251,53 @@ class TestAccessDatabase:
             ):
                 pass
         assert len(list(backup_folder.iterdir())) == 2
+
+    def test_unchanged_database_is_not_backed_up_again(self, tmp_path, caplog):
+        path = tmp_path / "顧客.accdb"
+        path.write_bytes(b"database")
+        backup_folder = tmp_path / "backups"
+        backup_folder.mkdir()
+        # 日数を過ぎた名前の控えでも、元 DB と同じなら唯一の控えとして残す
+        old_backup = backup_folder / "20260701_120000_顧客.accdb"
+        old_backup.write_bytes(b"database")
+        source_stat = path.stat()
+        os.utime(old_backup, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
+
+        with (
+            patch(
+                "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
+            ),
+            caplog.at_level(logging.INFO, logger="comken.toolbox.access.handler"),
+            AccessDatabase(path, local_copy=False, backup_dir=backup_folder),
+        ):
+            pass
+
+        assert list(backup_folder.iterdir()) == [old_backup]
+        assert "前回の控えから変わっていないため" in caplog.text
+
+    def test_changed_database_is_backed_up(self, tmp_path):
+        path = tmp_path / "顧客.accdb"
+        path.write_bytes(b"database updated")
+        backup_folder = tmp_path / "backups"
+        backup_folder.mkdir()
+        old_backup = backup_folder / "20260701_120000_顧客.accdb"
+        old_backup.write_bytes(b"database")
+        source_stat = path.stat()
+        # 更新日時が同じでもサイズが違えば変わったとみなす
+        os.utime(old_backup, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
+
+        with (
+            patch(
+                "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
+            ),
+            AccessDatabase(path, local_copy=False, backup_dir=backup_folder),
+        ):
+            pass
+
+        backups = list(backup_folder.iterdir())
+        assert len(backups) == 1
+        assert backups[0] != old_backup
+        assert backups[0].read_bytes() == b"database updated"
 
     def test_backup_failure_does_not_open_database(self, tmp_path):
         path = tmp_path / "顧客.accdb"
