@@ -16,6 +16,32 @@
    突合転記・差分レポートはインストール直後にそのまま動かせる。新規ツールの雛形もここ）
 4. **エラーが出たら** → ERRORS.md（メッセージに対処法が書いてある）
 
+comken では、どこから読んだ表も `Table` という同じ形になる。読み書きの相手が変わっても、
+間の処理（比較・転記・絞り込み）は同じ書き方で済む。
+
+```mermaid
+flowchart LR
+    subgraph sources["読む"]
+        csv["CSV"]
+        xl["Excel"]
+        acc["Access"]
+        sf["Salesforce<br/>（SOQL・レポート）"]
+        dl["定期取得した<br/>Salesforce レポート"]
+    end
+    t["Table<br/>diff・transfer_from・filter など"]
+    subgraph outputs["書く"]
+        csv2["CSV"]
+        xl2["Excel"]
+    end
+    csv --> t
+    xl --> t
+    acc --> t
+    sf --> t
+    dl --> t
+    t --> csv2
+    t --> xl2
+```
+
 最初の1本はこれだけで書ける（CSV を読んで Excel レポートを作る例）:
 
 ```python

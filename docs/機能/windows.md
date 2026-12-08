@@ -6,6 +6,14 @@ README の「Windows」から移した、モジュールを使うときの詳し
 
 ## Windows
 
+| やりたいこと | 使うもの |
+|---|---|
+| Excel 本体で数式を計算する・マクロを動かす・パスワード付きで保存する・Power Query を更新する | `ExcelCOMHandler` |
+| ウィンドウを前面に出す | `WindowHandler` |
+| レジストリを読む | `RegistryHandler` |
+| ダウンロード・デスクトップなどのフォルダの場所を知る | `Paths` |
+| 残った Excel のプロセスを確かめる・終了させる | `is_excel_running` / `kill_excel` |
+
 通常の Excel 読み書きは `Excel` と `Table` を使う。数式キャッシュが不足すると
 `ExcelTable.read()` が自動で COM に昇格する。`ExcelCOMHandler` の直接利用は、特殊な
 COM 操作やパスワード保存が必要な場合に限定する。

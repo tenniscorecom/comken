@@ -10,6 +10,16 @@ client_secret・パスワード・トークンは config.ini に平文で書け�
 Windows 標準の **DPAPI** で暗号化して保管し、コードからは（サイト名, 項目名）で引く。
 暗号鍵の管理は不要で、Windows がログオン中のアカウントに紐付けて暗号化・復号する。
 
+```mermaid
+flowchart LR
+    gui["python -m comken cred gui<br/>（認証情報の登録.bat）"] --> store
+    imp["python -m comken cred import 認証情報.json"] --> store
+    store[("%USERPROFILE%\.rpa\system-id.enc<br/>DPAPI で暗号化<br/>（この PC・この Windows ユーザーだけが読める）")]
+    ini["config.ini<br/>[CREDENTIALS] SITE_A = site_a<br/>（サイト名だけ）"] --> code
+    store --> code["Credentials(config.CREDENTIALS.SITE_A)<br/>cred.client_secret"]
+    code -->|"cred.save()<br/>（新しい refresh_token など）"| store
+```
+
 ### 登録（初回だけ）
 
 **入口は2つある。どちらを使うかは「1台か、たくさんの PC か」で決める。**
@@ -110,7 +120,22 @@ if isinstance(result, ChangePasswordPage):
     secure = change_password(cred, result.submit_new_password)
 ```
 
-入力の伏せ字表示・確定タイミング・拒否時の自動再試行（既定3回、
+```mermaid
+sequenceDiagram
+    participant U as 人（ターミナル）
+    participant C as change_password
+    participant S as サイト
+    participant D as DPAPI
+    C->>U: 新しいパスワードを2回入力してもらう（伏せ字）
+    C->>S: submit(新しいパスワード)
+    alt サイトが受け付けた
+        C->>D: cred.save()
+    else サイトが拒否した
+        C->>U: 理由を見せて入力し直してもらう（既定 3 回まで）
+    end
+```
+
+DPAPI への保存は、サイトが受け付けた後にだけ行う。入力の伏せ字表示・確定タイミング・拒否時の自動再試行（既定3回、
 `max_attempts=1` で無効化）・無人実行での `TimeoutError`（既定 300 秒、
 `timeout_seconds` で変更可）といった挙動がある。
 

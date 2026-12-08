@@ -75,6 +75,24 @@ with Solution(auth=auth) as sf:
 用意する）。コールバックを省略するとプロセス内だけ更新され、次回起動時に
 古い token を使う点に注意する。
 
+```mermaid
+sequenceDiagram
+    participant U as 人
+    participant CLI as sf setup
+    participant B as ブラウザ
+    participant S as Salesforce
+    participant D as DPAPI
+    CLI->>D: api_client_id・api_client_secret を読む
+    CLI->>U: 認可 URL を表示する
+    U->>B: URL を開いてログイン・承認
+    B->>S: 承認
+    S-->>B: Callback URL へリダイレクト（code 付き）
+    U->>CLI: リダイレクト先の URL 全体を貼り付ける
+    CLI->>S: exchange_code（code と code_verifier）
+    S-->>CLI: refresh_token
+    CLI->>D: refresh_token を保存する
+```
+
 **`python -m comken sf setup`（CLI）はここまでを対話的にまとめて行う。** 認可URLを
 表示し、承認後にリダイレクトされたURL全体を貼り付けると、`code`/`code_verifier`
 を組み立てて `exchange_code()` まで呼ぶ（[つないで確かめる](#つないで確かめるコマンド)）。
@@ -104,17 +122,9 @@ JWT ベアラーフローも**リフレッシュトークンを発行しない**
 
 ### 方針: 認証とレポートは「持たせる」、組織は「継承する」
 
-```
-SalesforceBase                     HTTP の土台。_request() が唯一の通り道
-  ._oauth   : _OAuth               トークン取得（JWT 版に差し替え可）
-  ._metrics : APIMetrics           計測
-  .report   : ReportAPI            レポート API
-  .query() / .get() / .insert() …  SOQL・CRUD
-  │
-  └─ Solution(SalesforceBase)      URL・認証情報名・OWNER・組織固有の処理を持つ
-```
-
-以下は上の構造を Mermaid の classDiagram にしたもの。継承は `<|--`、合成（has-a）は `*--` で表す。
+`SalesforceBase` は HTTP の土台で、`_request()` が唯一の通り道。認証（`_oauth`・JWT 版に差し替え可）・
+計測（`_metrics`）・レポート（`report`）を持ち、`Solution` などの組織クラスが継承して URL・認証情報名・
+`OWNER`・組織固有の処理を足す。図の `<|--` は継承、`*--` は持たせている（合成）を表す。
 
 ```mermaid
 classDiagram
@@ -243,6 +253,18 @@ with site() as sf:
 | 2. フィルタ分割 | 日付等で区切って複数回実行し結合 | 1区間が 2000 行に収まるうち |
 | 3. SOQL へ書き換え | 1区間でも超えるものだけ `query()` に置換 | 出てきたものから1本ずつ |
 
+```mermaid
+flowchart TD
+    get["sf.report.get()"] --> all{"2000 行以内？<br/>（allData が真）"}
+    all -- はい --> ok["そのまま使う"]
+    all -- いいえ --> stop["1. SalesforceReportTruncatedError で止まる"]
+    stop --> split{"日付などで区切れば<br/>1区間が 2000 行に収まる？"}
+    split -- はい --> filter["2. filters で区切って複数回取り、結合する"]
+    split -- いいえ --> soql{"SOQL で書ける？"}
+    soql -- はい --> query["3. query()<br/>（件数が多いなら bulk_query()）"]
+    soql -- いいえ --> export["4. 画面のエクスポート<br/>（SalesforceReportBrowser・最終手段）"]
+```
+
 **1段目を既定で例外にするのが肝。** 件数が日によって変わるため、
 「今日は 1998 件で通り、明日 2001 件で黙って 3 件欠ける」が最も危ない。
 欠損した帳票が出るより、止まって気づく方が安い。
@@ -284,6 +306,24 @@ with site() as sf:
 > になることがある。その暫定対処として `keep_alive_report_id`（軽いレポートの
 > IDを一定間隔で開き直す。ドメインは今のセッションのものを使うのでIDだけ
 > 渡せばよい）を渡せる。
+
+```mermaid
+sequenceDiagram
+    participant P as 利用プロジェクト
+    participant B as Edge（Selenium）
+    participant H as requests
+    participant S as Salesforce
+    P->>B: login_with_credentials()
+    B->>S: ID・パスワードを入力
+    Note over B,S: MFA の承認は人が行う（wait_for_manual_login）
+    P->>H: export_reports({URL: 保存先})
+    B-->>H: セッション Cookie を引き継ぐ
+    par レポートごとに並列
+        H->>S: 画面のエクスポート URL
+        S-->>H: CSV
+    end
+    H-->>P: 末尾のフッターを除いて保存したパス
+```
 
 CSV の出力には、Salesforce がデータ末尾に空行を挟んで著作権・機密情報表示などの
 フッターを付けるため、`export_reports()` は保存前にこのフッター（最初の空行以降）を
@@ -424,14 +464,6 @@ SOQL のフィールドパスとは 1 対 1 ではない点に注意する。
 
 平文 JSON を置いて読む形にはできないため、**DPAPI で暗号化した 1 ファイル**に取り込む。
 保存と読み込みは `comken.toolbox.credentials` に集約する。
-
-```
-平文の JSON      →  取り込みコマンド  →  DPAPI 暗号化ファイル  →  コードから読む
-（一時的に置く）      （暗号化して取込）    （ユーザー×PC に紐付く）   Credentials("solution")
-                      平文は確認後に削除
-```
-
-以下は上の流れを Mermaid の `graph LR` にしたもの。
 
 ```mermaid
 graph LR

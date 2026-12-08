@@ -14,14 +14,6 @@ Salesforce の定期取得は「取る側」と「読む側」を分離し、**�
 レポートを引く読み取り関数だけを残す。管理表を変えても他のプロジェクトは
 変えなくてよい。
 
-```
-レポート管理表.xlsx（人が編集）        ダウンロード履歴.csv（プログラムが追記）
-        ↓                                      ↑
-  Salesforceレポートダウンローダー       ──→ Salesforce
-        ↓
-  各プロジェクト（comken.services.salesforce_downloader の read_report 等）
-```
-
 ```mermaid
 graph TD
     A["レポート管理表.xlsx<br/>（人が編集）"] --> B["Salesforceレポートダウンローダー"]
@@ -83,6 +75,18 @@ print(report_path(CUSTOMER_LIST))
 `read_report()` は `ReportNotDownloadedError` を返す。例外メッセージには
 失敗行の `実行日時`・`原因区分`・`エラー内容` が入る（業務担当者が
 Salesforce 側の問題を判断できる形）。
+
+```mermaid
+flowchart TD
+    call["report_path(key) / read_report(key)"] --> latest["履歴から key（schedule_key を渡せばそれも一致）の<br/>最新の 1 行を探す"]
+    latest --> has{"行がある？"}
+    has -- いいえ --> none["report_path → None<br/>read_report → ReportNotDownloadedError"]
+    has -- はい --> ok{"その行は成功？"}
+    ok -- "いいえ（古い成功行には遡らない）" --> none
+    ok -- はい --> file{"保存先のファイルが<br/>残っている？"}
+    file -- いいえ --> none
+    file -- はい --> found["report_path → Path<br/>read_report → Table"]
+```
 
 `schedule_key=` を指定するとそのスケジュールキーに**完全一致**する行だけを
 対象とする（部分一致にしない）。省略時は絞り込まない。同じ管理番号に複数の

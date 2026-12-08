@@ -33,6 +33,22 @@
 
 依存方向は **下から上にだけ向ける**。上の層は下の層に依存してよいが、下の層は上の層に依存しない。
 
+```mermaid
+flowchart BT
+    root["直下<br/>exceptions・runtime"]
+    core["core<br/>外を触らない部品"]
+    toolbox["toolbox<br/>Excel・CSV・ブラウザ・Salesforce など外を触る道具"]
+    services["services<br/>複数プロジェクトで共有する読む側"]
+    project["利用プロジェクト"]
+    core --> root
+    toolbox --> core
+    services --> toolbox
+    project --> services
+    project --> toolbox
+```
+
+矢印は「import してよい向き」。上の層は、矢印をたどった先の層すべてを import してよい（例: toolbox → 直下）。
+
 `tests/test_layers.py` が、**明らかな逆方向の依存**（下の層から上の層への import）を防ぐ。目的は依存関係を固定することではない。
 同じ層の別コンポーネント同士（例: `toolbox.excel` → `toolbox.windows`）は、必要なものだけをテスト内の `ALLOWED_SAME_LAYER` に書く。
 新しい同層依存が出たら、書き足して済ませる前に「その依存は本当に必要か」を考える。同層依存の一覧はテストが正本で、ここには再掲しない。
@@ -152,11 +168,15 @@ Excel / Excel 内の表データ連携は ``Table.transfer_from(read, mapping, r
 
 ### Outlook
 
-- Outlook は **Classic のみ対応**。New Outlook は COM を持たないため自動操作できず、Graph API はオフライン社内では使えない
-- 送信は **実装しない**（誤送信が取り消しできないため）。下書き作成までとする
-- 受信メールの **添付ファイルを保存・実行する機能と本文中のリンクを開く機能は実装しない**（人が守っている社内ルールを自動処理が迂回しないため）。`MailMessage` が公開するのは `has_attachments` のみ
-- `save_draft` でこちら側から添付を付ける操作は **制限しない**（受信物を開く話とは別）
-- 添付を保存・展開する名前のメソッドが生えていないことは `tests/test_outlook.py` が検証する
+| 操作 | 対応 | 理由 |
+|---|---|---|
+| 受信メールを読む | する | |
+| 下書きを作る（`save_draft`。こちらから添付を付けるのも可） | する | 受信物を開く話とは別なので制限しない |
+| 送信 | **しない** | 誤送信を取り消せない。下書き作成までとする |
+| 受信メールの添付を保存・実行する／本文のリンクを開く | **しない** | 人が守っている社内ルールを自動処理が迂回しないため。`MailMessage` が公開するのは `has_attachments` のみ |
+| New Outlook | **非対応**（Classic のみ） | COM を持たないため自動操作できず、Graph API はオフライン社内では使えない |
+
+添付を保存・展開する名前のメソッドが生えていないことは `tests/test_outlook.py` が検証する。
 
 詳細は [`outlook.md`](機能/outlook.md) を参照。
 
@@ -167,6 +187,16 @@ Excel / Excel 内の表データ連携は ``Table.transfer_from(read, mapping, r
 - 元 DB を更新する場合は `local_copy=False` で元 DB を直接開く。ローカルコピーを書き戻す方式は採らない（他人の更新が DB ごと失われる・速度の利点が消える・最後に排他で失敗して手戻りが最大・大きなファイルの書き戻し中に切断すると DB が壊れる、の 4 つのため）
 - 元 DB を直接開く直前に日時付きバックアップを `backup/` へ取り、既定では最新 1 個だけ残す（`backup_days=7` のように日数を指定すれば世代を残す、`backup=False` で作らない）。控えは同名で上書きせず、新しい控えを作り終えてから古い控えを消す。前回の控えとサイズ・更新日時が同じなら新しい控えは作らない
 - 更新結果を共有 DB へ戻すことが目的なら、まず CSV / Excel 別出力・結果専用 DB の分離を検討する
+
+```mermaid
+flowchart TD
+    q{"元 DB を更新する？"}
+    q -- いいえ --> copy["local_copy=True（既定）<br/>ローカルにコピーして開く"]
+    q -- はい --> direct["local_copy=False<br/>元 DB を直接開く"]
+    direct --> same{"前回の控えと<br/>サイズ・更新日時が同じ？"}
+    same -- はい --> skip["控えは作らない"]
+    same -- いいえ --> backup["backup/ に日時付きの控えを作る<br/>→ 作り終えてから古い控えを消す"]
+```
 
 詳細は [`access.md`](機能/access.md) を参照。
 
@@ -180,7 +210,21 @@ Excel / Excel 内の表データ連携は ``Table.transfer_from(read, mapping, r
 - 実行専用ユーザーを用意し、権限はそのユーザー側で最小限にする
 - Refresh Token Rotation を有効にすると comken が新しい token を DPAPI へ **自動で書き戻す** ので運用が増えない
 
-レポート取得は `comken/services/salesforce_downloader` に集約し、**何を取るかは管理表（Excel）に、いつ何を取ったかは履歴（CSV）** に集める。0 件がありえるかどうかは管理表の `0件あり` 列で宣言させる（履歴の回数から自動判定しない）。履歴に「原因区分」を持たせ、`設定` / `Salesforce` / `データなし` / `ファイル` / `プログラム` の 5 値で運用者が履歴だけから一次対応者（管理表を直す人・Salesforce 管理者へ連絡する人）を判断できる。例外クラス名との対応表は持たず、**例外の型だけから**機械的に判定する。
+```mermaid
+sequenceDiagram
+    participant C as comken
+    participant D as DPAPI
+    participant S as Salesforce
+    C->>D: client_id・client_secret・refresh_token を読む
+    C->>S: refresh_token でアクセストークンを取る
+    S-->>C: アクセストークン（Rotation 有効なら新しい refresh_token も）
+    C->>D: 新しい refresh_token を書き戻す（Rotation 有効時）
+    C->>S: API を呼ぶ
+    S-->>C: 401（期限切れ）
+    C->>S: アクセストークンを取り直して 1 回だけ再試行
+```
+
+レポート取得は `comken/services/salesforce_downloader` に集約し、**何を取るかは管理表（Excel）に、いつ何を取ったかは履歴（CSV）** に集める。0 件がありえるかどうかは管理表の `0件あり` 列で宣言させる（履歴の回数から自動判定しない）。履歴に「原因区分」を持たせ、`設定` / `Salesforce` / `データなし` / `ファイル` / `プログラム` の 5 値で運用者が履歴だけから一次対応者（管理表を直す人・Salesforce 管理者へ連絡する人）を判断できる。例外クラス名との対応表は持たず、**例外の型だけから**機械的に判定する。取る側と読む側の流れは [`salesforce-downloader.md`](機能/salesforce-downloader.md) の図を参照。
 
 詳細は [`salesforce.md`](機能/salesforce.md) ・ [`salesforce-downloader.md`](機能/salesforce-downloader.md) を参照。
 
@@ -296,6 +340,15 @@ git update-index --skip-worktree comken/services/salesforce_downloader/paths.py
 
 comken は共有サーバー上の 1 か所に置き、各プロジェクトはそこから **直接 import する**（ローカルへのコピー・同期・`pip install` を行わない）。
 
+```mermaid
+flowchart LR
+    dev["手元のクローン<br/>master にコミット"] -->|"push・タグ"| remote["リモート"]
+    remote -->|"git fetch --tags<br/>git checkout vX.Y.Z"| share["共有サーバーの comken<br/>（タグだけを指す）"]
+    share -->|"PYTHONPATH で直接 import"| a["プロジェクト A"]
+    share --> b["プロジェクト B"]
+    share --> c["…"]
+```
+
 共有サーバーのチェックアウトは **リリース済みのタグだけ** に保つ。共有サーバーでブランチをチェックアウトしないこと（その瞬間に全プロジェクトへ伝播するため）。タグだけを指していれば、`master` に何をコミットしても本番へ流れない。
 
 **タグへの切り替え手順**（→ [「11. 開発とリリース」](#11-開発とリリース)）:
@@ -341,6 +394,13 @@ comken を別の共有フォルダへ移したときは、各プロジェクト�
    （共有サーバーでの作業手順の詳細は [「10. パッケージ構成と配置・運用」](#10-パッケージ構成と配置運用)）
 
 5 を実行するまで本番は変わらない。1〜4 は好きなときにやってよい。
+
+```mermaid
+flowchart LR
+    v["1. __version__ を上げる"] --> t["2. テスト・lint"] --> e["3. ERRORS.md を再生成"] --> tag["4. コミット・タグ・push"]
+    tag -.->|"ここまでは本番に影響しない"| sw["5. 共有サーバーで<br/>タグを checkout"]
+    sw --> prod["次に import した<br/>全プロジェクトが新しい版"]
+```
 
 ### SemVer
 

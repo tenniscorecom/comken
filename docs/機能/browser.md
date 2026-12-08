@@ -17,9 +17,11 @@ Edge を自動で動かして、社内システムから情報を取ったり入
 
 タブで複数サイトを扱うと、次のものがすべてブラウザ単位で共有されてしまう:
 
-- ダウンロード先フォルダ → サイトAのCSVがサイトBのフォルダに落ちる
-- 起動オプション（証明書の扱い、ヘッドレス）→ サイトごとに変えられない
-- ログイン状態 → 同じサイトを2アカウントで開けない
+| ブラウザ単位で決まるもの | タブで分けると起きること |
+|---|---|
+| ダウンロード先フォルダ | サイトAのCSVがサイトBのフォルダに落ちる |
+| 起動オプション（証明書の扱い、ヘッドレス） | サイトごとに変えられない |
+| ログイン状態 | 同じサイトを2アカウントで開けない |
 
 ブラウザを分ければ、これらはすべてサイトごとに独立する。
 メモリは1つあたり 200〜400MB 増えるが、社内システムを数個扱う程度なら問題にならない。
@@ -179,6 +181,19 @@ src/
 **サイトクラスと画面共通クラスは別物。** サイトクラスは「どのサイトか」を表し、
 画面共通クラスは「その画面群に共通の操作」を持つ。
 
+```mermaid
+classDiagram
+    direction LR
+    SiteBase <|-- Kintai : site.py
+    SitePage <|-- KintaiPage : pages/kintai_page.py
+    KintaiPage <|-- LoginPage
+    KintaiPage <|-- HomePage
+    Kintai ..> LoginPage : go_login() で作る
+    LoginPage ..> HomePage : login() で作る
+```
+
+`<|--` は継承、点線は「メソッドの戻り値としてその画面クラスを作る」を表す。
+
 ### 2. サイトクラスを ``site.py`` に書く
 
 **起動オプション（``OPTIONS``）は既定のままでよければ書かなくてよい。**
@@ -326,6 +341,16 @@ class HomePage(KintaiPage):
 ```python
 home = LoginPage(session).login(user_id, password)
 days = home.go_attendance().unfilled_days()
+```
+
+メソッドをたどると、そのまま画面の遷移図になる:
+
+```mermaid
+flowchart LR
+    site["Kintai"] -->|"go_login()"| login["LoginPage"]
+    login -->|"login(ID, パスワード)"| home["HomePage"]
+    home -->|"go_attendance()"| att["AttendancePage"]
+    att -->|"unfilled_days()"| data["未入力の日の一覧"]
 ```
 
 ### ボタン遷移の書き方
@@ -605,10 +630,12 @@ OSS 部品 `box/box-ui-elements` と、Selenium/Playwright による Box 自動�
 
 エラー本文に、どのセレクターで失敗したかが出る。上から順に疑う。
 
-1. **画面が変わった** — F12 で実際の HTML を見て、セレクターを直す
-2. **iframe の中にある** — `with page.frame(LOC):` で切り替える
-3. **前の画面から遷移しきっていない** — `wait_visible` で目印の要素を待つ
-4. **単に遅い** — `WAIT_SECONDS` を伸ばす
+| 順 | 原因 | 直し方 |
+|---|---|---|
+| 1 | **画面が変わった** | F12 で実際の HTML を見て、セレクターを直す |
+| 2 | **iframe の中にある** | `with page.frame(LOC):` で切り替える |
+| 3 | **前の画面から遷移しきっていない** | `wait_visible` で目印の要素を待つ |
+| 4 | **単に遅い** | `WAIT_SECONDS` を伸ばす |
 
 ```python
 with page.frame(page.CONTENT_FRAME):
@@ -662,7 +689,7 @@ comken は自動更新を行わない。**バージョンが合わなくなっ�
 | `with` を使わずに起動する | 必ず `with Kintai() as kintai:` の中で使う |
 | セレクターをメソッドの中に直接書く | クラス先頭の `Locator` 定数にまとめる |
 | 絶対 XPath を使う | id / name / css で指定する |
-| ID・パスワードをコードに書く | config.ini に置き、config.ini は git に入れない |
+| ID・パスワードをコードや config.ini に書く | 認証情報（DPAPI）に登録し、`Credentials` で読む（[認証情報](credentials.md)） |
 
 ---
 
@@ -672,13 +699,11 @@ comken は自動更新を行わない。**バージョンが合わなくなっ�
 `Page` に揃っているが、特殊な画面では足りないことがある。**そのときも
 `selenium` を直接 import しない。** `Page`（`EscapeMixin`）が持つ逃げ道を使う:
 
-- `find_element(LOC)` / `find_elements(LOC)` — selenium の `WebElement` を
-  そのまま返す。`Page` にないメソッド（`WebElement` 独自の操作等）を
-  一時的に呼びたいときに使う
-- `execute_script(js, *args)` — JavaScript を実行する。ドラッグ&ドロップの
-  代替や、`Page` の操作では届かない DOM 操作に使う
-- `frame(LOC)` — iframe の中へ切り替える（`with` 文で使う。抜けると自動で
-  元の画面へ戻る）
+| 逃げ道 | すること | 使う場面 |
+|---|---|---|
+| `find_element(LOC)` / `find_elements(LOC)` | selenium の `WebElement` をそのまま返す | `Page` にないメソッド（`WebElement` 独自の操作等）を一時的に呼びたいとき |
+| `execute_script(js, *args)` | JavaScript を実行する | ドラッグ&ドロップの代替や、`Page` の操作では届かない DOM 操作 |
+| `frame(LOC)` | iframe の中へ切り替える（`with` 文で使う。抜けると自動で元の画面へ戻る） | iframe の中の要素を操作するとき |
 
 例（`Page` にない「要素を右クリックする」を、逃げ道で一時的に実現する）:
 
@@ -918,7 +943,7 @@ class LoginPage(SitePage):
 複数一致する場合の優先順位:
 
 1. **セレクター側で一意に絞り込む（原則）** — 例: `Locator.css("table tr:nth-child(2) .edit-btn")`
-2. リストで取得して選ぶ — `texts(LOC)` / `count(LOC)`
+2. リストで取得して選ぶ — `read_texts(LOC)` / `count_elements(LOC)`
 3. 何番目かを直接指定（最終手段） — `click(LOC, index=1)`（0始まり）
 
 ---

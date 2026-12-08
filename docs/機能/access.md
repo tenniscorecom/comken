@@ -79,6 +79,15 @@ Access に保存する）。Python には SQL 文字列を書かず、**クエ�
 **Access の中で完結する連続実行は、すべて Access のマクロ（`M_`）に書く。Python は
 `run_macro("M_...")` を呼ぶだけ。** Python の側でクエリを 1 本ずつ順に動かさない。
 
+```mermaid
+flowchart LR
+    rpa["Python（RPA）"] -->|"必要なときだけ<br/>set_temp_vars()"| tv["TempVars<br/>開始日・終了日など"]
+    rpa -->|"run_macro('M_日次')"| macro["マクロ M_日次<br/>（実行順と値の既定を持つ）"]
+    person["人（RPA が止まったとき）"] -->|"Access で M_日次 を実行"| macro
+    macro --> qa1["QA_売上取り込み"] --> qa2["QA_重複削除"] --> qa3["QA_集計"]
+    tv -.->|"[TempVars]![開始日]"| qa1
+```
+
 理由:
 
 - **RPA が止まったとき、人間が Access を開いてマクロを実行すれば同じ結果になる。**
@@ -160,10 +169,13 @@ with AccessDatabase(r"C:\作業\顧客.accdb") as db:
 WHERE 日付 >= [TempVars]![開始日] AND 日付 <= [TempVars]![終了日]
 ```
 
-- 渡せる型は `str` / `int` / `float` / `bool` / `date` / `datetime`
-- `date` は **その日の 0 時の日時** として渡す（COM が `date` を受け取れないため）。
-  `datetime` は変換せずそのまま渡す
-- **`None` は渡せない。** Access の `TempVars` は null も配列も持てない
+| Python の値 | Access へ渡る値 |
+|---|---|
+| `str` / `int` / `float` / `bool` | そのまま |
+| `datetime` | そのまま |
+| `date` | **その日の 0 時の日時**（COM が `date` を受け取れないため） |
+| `None`・リストなど | **渡せない**（Access の `TempVars` は null も配列も持てない） |
+
 - 同名の名前をもう一度設定すると上書きされる。すべて取り除くには `clear_temp_vars()`
 - 設定した値は `AccessDatabase` を閉じると消える（ファイルには残らない）
 - **値そのものはログにも例外メッセージにも出さない**（顧客情報になりうるため）。

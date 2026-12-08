@@ -15,6 +15,22 @@ with Excel("顧客.xlsx", read_only=True) as excel:
     rows = excel.data_sheet("PY_顧客").table("PY_T_顧客").read()
 ```
 
+## どのクラスを使うか
+
+```mermaid
+flowchart TD
+    start["Excel で何をする？"] --> pw{"パスワード付きで保存する<br/>Power Query を更新する"}
+    pw -- はい --> com["ExcelCOMHandler<br/>（Excel 本体を使う・Excel 必須）"]
+    pw -- いいえ --> rich{"Power Query・図形・スライサー・ボタンが<br/>あるブックを書き換える"}
+    rich -- はい --> com
+    rich -- いいえ --> heavy{"openpyxl では遅い重いブックを<br/>読むだけ"}
+    heavy -- はい --> engine["Excel(path, engine='com')"]
+    heavy -- いいえ --> excel["Excel(path)<br/>（openpyxl・Excel 不要・速い）"]
+```
+
+VBA マクロは `Excel.run_macro()`（一時的に COM を使う）でも `ExcelCOMHandler.run_macro()` でも動かせる。
+ただしボタンなどがあるブックは `Excel` では保存できないので `ExcelCOMHandler` を使う（[保存とCOM](#保存とcom)）。
+
 ## シート名を候補から選ぶ
 
 業務ファイルでよくある「バージョン違いでシート名が違う」候補違いを
@@ -34,6 +50,12 @@ with Excel("一覧.xlsx", read_only=True) as excel:
 業務ロジック上は **表示用シート名だけを候補にする** こと。
 
 ## データシートとテーブル
+
+| シートの種類 | 名前 | 作り方 | 読む | 書く |
+|---|---|---|---|---|
+| データシート | `PY_` で始まる | `write()` / `create_data_sheet()` | できる | できる（`write` / `replace` / `append`） |
+| 表示用シート | 自由 | `create_sheet()` | できる | セル・書式は書ける。テーブルへの `replace` / `append` は止まる |
+| 人や他の仕組みが作った表 | 自由（`クエリ1` など） | — | できる（`table("クエリ1")`） | テーブルへの `replace` / `append` は止まる |
 
 **名前は接頭辞込みで書く。** Python が書き換えるデータシートは `PY_`、Excel の
 テーブルは `PY_T_` で始める。comken は接頭辞を補わないので、
@@ -90,11 +112,31 @@ with Excel("顧客.xlsx") as excel:
 
 ## 数式
 
-- **`read_value` / `read_range` は数式セルで計算結果を返す。** `force_com=True` で
-  キャッシュを無視して Excel 実機で強制再計算できる。`Sheet.read_range` は `Table` を返す。
+読み方の一覧（数式セルは、どれも計算結果を返す。`read_formula` だけは数式そのもの）:
+
+| 読み方 | 範囲 | 戻り値 | 未計算の数式 | 向いている場面 |
+|---|---|---|---|---|
+| `Sheet.read_value(cell)` | 1セル | 値 | COM で計算する | 特定のセルを1つ読む |
+| `Sheet.read_range(...)` | 指定した範囲 | `Table` | COM で計算する | 範囲を表として読む |
+| `Excel.read(sheet_name)` | シートの使用範囲全体 | `Table` | COM で計算する | 見出し付きのシートを丸ごと読む |
+| `ExcelTable.read()` | 構造化テーブルの中だけ | `Table` | COM で計算する | `table("名前")` の表を読む |
+| `Sheet.read_column(col)` | 1列 | `Table` | COM で計算する | 同名の見出しが複数ある列を1本ずつ読む |
+| `Sheet.iter_rows()` | シート全体を1行ずつ | 行の `dict` を1つずつ | `ExcelError` で止まる | 数万件以上の大きなシート |
+| `Sheet.read_formula(cell)` | 1セル | 数式の文字列 | — | 数式かどうかを調べる |
+
+`force_com=True` を渡すと、保存済みの計算結果を使わず Excel 本体で計算し直す（`iter_rows` と `read_formula` 以外）。
+
+```mermaid
+flowchart LR
+    read["read 系"] --> q{"未計算の数式がある<br/>または force_com=True"}
+    q -- いいえ --> cache["保存済みの計算結果を<br/>openpyxl で読む（速い）"]
+    q -- はい --> com["Excel 本体（COM）で<br/>計算し直して読む"]
+    cache --> t["Table"]
+    com --> t
+```
+
 - **`Excel.read(sheet_name, *, header_row=1, force_com=False) -> Table`** が
   シート全体の見出し付き読み取りの公開 API（`read_computed_rows_as_dicts` の後継）。
-  未計算の数式だけ内部でCOMに昇格する。`force_com=True` で強制再計算。
 - **`replace()` / `append()` が数式を潰すときは `ExcelError` で止まる。**
   数式を値へ上書きしてよいときだけ `allow_formula_overwrite=True` を明示する
 - 数式そのものを読みたいときは `Sheet.read_formula(cell)` を使う
@@ -141,6 +183,19 @@ with Excel("big.xlsx", read_only=True) as excel:
 
 正常に `with` を抜けたときだけ自動保存します。例外終了、`read_only=True`、dry-run では保存しません。保存時は同じフォルダの一時ファイルへ書き、再度開けることとVBAが変化していないことを確認してから元ファイルを置き換えます。
 
+```mermaid
+flowchart TD
+    exit["with を正常に抜ける／save()"] --> dirty{"変更があり、<br/>read_only でない？"}
+    dirty -- いいえ --> keep
+    dirty -- はい --> lost{"openpyxl で消えるものが<br/>元のブックにある？"}
+    lost -- はい --> stop["ExcelError で止める<br/>（元ファイルは変えない）"]
+    lost -- いいえ --> dry{"dry-run？"}
+    dry -- はい --> log["ログだけ出す"]
+    dry -- いいえ --> tmp["一時ファイルに保存"] --> check{"開き直せる？<br/>VBA が変わっていない？"}
+    check -- はい --> replace["元ファイルと置き換える"]
+    check -- いいえ --> fail["ExcelError で止める<br/>（元ファイルは変えない）"]
+```
+
 `ExcelTable.read()` はExcelテーブルの `ref` 内だけを読み、常に `Table` を返します。保存済みの数式キャッシュがない場合だけ内部でCOMへ切り替えます。キャッシュの有無にかかわらず再計算した値が必要なら `read(force_com=True)` を使います。シート全体を `Table` としてCOMで読む公開APIはありません。
 
 `Excel(path)` はUNCパス（`\\server\share\...`）なら書き込み時だけ自動的にローカルコピーを使います（`local_copy=True` で強制、`local_copy=False` で無効化）。
@@ -175,18 +230,19 @@ with Excel("重い.xlsx", engine="com", local_copy=False) as excel:
 - `engine="com"` のとき `Excel` は内部で `ExcelCOMHandler` を保持する。`__enter__` /
   `__exit__` で自動的に開き、COM プロセスは `with` 終了時に必ず閉じる。
 - `local_copy` の対応:
-  - `True` → `ExcelCOMHandler(local_copy_threshold_mb=-1)` でサイズに関係なく常にローカルコピー
-  - `False` → `ExcelCOMHandler(local_copy_threshold_mb=inf)` でコピーしない
-  - `None`（未指定）→ `ExcelCOMHandler` 既定（10 MB 超でコピー）だが、**`__enter__` で
-    一度だけ `UserWarning` を出す**。UNC パスでの事故を減らすため、`local_copy=True`
-    か `False` を明示することが望ましい。
-- `engine="com"` で動く公開 API は薄い範囲のみ: `read()`、`list_sheets()`、
-  `count_sheets()`、`last_row(sheet_name)`、`has_sheet(name)`、および
-  `excel.com_handler` プロパティ（`run_macro` / `refresh_all` / `save_as` などの COM 固有 API への
-  エスケープハッチ）。
-- `engine="com"` で `sheet()` / `data_sheet()` / `create_sheet()` / `create_data_sheet()` /
-  `find_sheet()` / `list_data_sheets()` / `save()` / `run_macro()` を呼ぶと
-  `TableError` で止める（`Sheet` 系は openpyxl 前提のため）。
+
+| `local_copy` | 渡す値 | 動き |
+|---|---|---|
+| `True` | `local_copy_threshold_mb=-1` | サイズに関係なく常にローカルコピー |
+| `False` | `local_copy_threshold_mb=inf` | コピーしない |
+| 未指定 | `ExcelCOMHandler` の既定 | 10 MB 超でコピー。**`__enter__` で一度だけ `UserWarning` を出す**（UNC パスでの事故を減らすため、`True` か `False` を明示する） |
+
+- `engine="com"` で使える API と使えない API（使えないものは `TableError` で止まる。`Sheet` 系は openpyxl 前提のため）:
+
+| 使える | 使えない |
+|---|---|
+| `read()`・`list_sheets()`・`count_sheets()`・`last_row(sheet_name)`・`has_sheet(name)`・`excel.com_handler`（`run_macro` / `refresh_all` / `save_as` などの COM 固有 API への入口） | `sheet()`・`data_sheet()`・`create_sheet()`・`create_data_sheet()`・`find_sheet()`・`list_data_sheets()`・`save()`・`run_macro()`・`convert_range_to_table()` |
+
 - pywin32 が無い PC では `engine="com"` 自体を import 段階で使えない。openpyxl 経路は
   pywin32 非依存なので、普段は `engine="openpyxl"` のままで良い。
 
@@ -205,15 +261,18 @@ with Excel("帳票.xlsx") as excel:
     )
 ```
 
-- 安全性判定: 次のいずれかに該当すれば対応する例外で止める。
-  - 見出し行のセルが空 → `ExcelError`
-  - 範囲内に結合セルがある（A2 が発火した「見出し行より前の行」はタイトルとして許容）
-    → `InvalidTableInputError`
-  - 範囲がシートの使用範囲外 → `InvalidTableInputError`
-  - データ行の途中に全セル空の行がある → `InvalidTableInputError`（行番号入り）
-  - 見出し行に重複がある → `ExcelError`
-  - `table_name` が Excel の命名規則違反 → `ExcelError`
-  - 同名のテーブルが既に存在 → `ExcelError`
+次のどれかに当てはまると、テーブルにせずに止める。
+
+| 止まる条件 | 例外 |
+|---|---|
+| 見出し行のセルが空 | `ExcelError` |
+| 見出し行に重複がある | `ExcelError` |
+| `table_name` が Excel の命名規則に合わない | `ExcelError` |
+| 同名のテーブルが既にある | `ExcelError` |
+| 範囲内に結合セルがある（見出し行より前の行はタイトルとして許す） | `InvalidTableInputError` |
+| 範囲がシートの使用範囲の外 | `InvalidTableInputError` |
+| データ行の途中に全セル空の行がある | `InvalidTableInputError`（行番号入り） |
+
 - 表示用シート・データシートどちらでも利用可能。接頭辞は補わない
   （指定された名前をそのまま使う）。
 - `engine="com"` で呼ぶと `TableError`（openpyxl 経路のみ対応）。

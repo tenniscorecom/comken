@@ -318,7 +318,13 @@ datetime.strptime("202610", "%Y%m").date()     # → date(2026, 10, 1)（年月�
 ```python
 from datetime import date
 
-from comken.core.dates import first_workday, last_workday, nth_workday
+from comken.core.dates import (
+    first_workday,
+    last_workday,
+    nth_workday,
+    workday,
+    workday_on_or_before,
+)
 
 # 月末の最終営業日（例: 月末が土日祝なら直前の営業日）
 last_workday(date(2026, 8, 20))
@@ -330,10 +336,10 @@ first_workday(date(2026, 8, 20))
 nth_workday(date(2026, 8, 20), 3)
 
 # 15 日、休みならその前の営業日
-dates.workday_on_or_before(date(2026, 8, 15))
+workday_on_or_before(date(2026, 8, 15))
 
 # 8/20 の「翌営業日」。Excel WORKDAY(d, 1) と同じ
-dates.workday(date(2026, 8, 20), 1)
+workday(date(2026, 8, 20), 1)
 ```
 
 `workday_on_or_after(d)` は `d` が営業日なら `d` をそのまま返すが、
@@ -346,6 +352,19 @@ dates.workday(date(2026, 8, 20), 1)
 | `workday(d, -1)` | `d` の前の営業日 | `d` より前で最初の営業日 |
 | `workday_on_or_after(d)` | `d` 自身 | `d` 以降で最初の営業日 |
 | `workday_on_or_before(d)` | `d` 自身 | `d` 以前で最初の営業日 |
+
+2026 年の大型連休で比べると次のとおり（5/2〜5/6 が休み。5/6 は振替休日）。
+
+| 5/1 | 5/2 | 5/3 | 5/4 | 5/5 | 5/6 | 5/7 |
+|---|---|---|---|---|---|---|
+| 金・営業日 | 土 | 日・憲法記念日 | 月・みどりの日 | 火・こどもの日 | 水・振替休日 | 木・営業日 |
+
+| 関数 | `d` = 5/1（営業日） | `d` = 5/2（休み） |
+|---|---|---|
+| `workday(d, 1)` | 5/7 | 5/7 |
+| `workday(d, -1)` | 4/30 | 5/1 |
+| `workday_on_or_after(d)` | 5/1 | 5/7 |
+| `workday_on_or_before(d)` | 5/1 | 5/1 |
 
 `nth_workday` は、`n` が月の営業日数を超える場合と、その月に
 営業日が 1 日も無い場合のどちらも `WorkdayNotFoundError`。

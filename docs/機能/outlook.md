@@ -161,60 +161,14 @@ with Outlook() as mail:
 
 ## よくあるつまずき
 
-### `OutlookError`（Classic がない）が出る
-
-New Outlook が使われている。従来版（Classic）Outlook に切り替えるか、管理者に相談する。
-Outlook が起動していない場合も起きるので、まず Outlook を開いてから実行する。
-
-### `OutlookError`（フォルダが見つからない）が出る
-
-エラーに**実際に存在するフォルダ名の一覧**が出るので、そこから正しい名前を選ぶ。
-よくある原因:
-
-- 全角・半角、空白の有無が違う
-- **受信トレイの2階層下**にある（`folder` に指定できるのは受信トレイの直下だけ）
-
-### メールが見つからない
-
-1. `days` が短すぎないか（既定は7日）
-2. 件名の文字が実際のメールと一致しているか（部分一致・大文字小文字は区別される）
-3. 探しているフォルダが合っているか（受信トレイに振り分けルールが効いていないか）
-
-### 動きが遅い
-
-`days` を小さくする。Outlook 側の絞り込みは受信日時が最も効く。
+| 症状 | 原因 | 対処 |
+|---|---|---|
+| `OutlookError`（Classic がない） | New Outlook を使っている、または Outlook が起動していない | まず Outlook を開いてから実行する。New Outlook なら従来版（Classic）に切り替えるか、管理者に相談する |
+| `OutlookError`（フォルダが見つからない） | 全角・半角や空白の違い。または**受信トレイの2階層下**にある | エラーに出る**実在するフォルダ名の一覧**から正しい名前を選ぶ（`folder` に指定できるのは受信トレイの直下だけ） |
+| メールが見つからない | `days` が短い／件名が一致しない（部分一致・大文字小文字を区別）／振り分けルールで別フォルダにある | 上から順に確かめる |
+| 動きが遅い | `days` が大きい | `days` を小さくする。Outlook 側の絞り込みは受信日時が最も効く |
 
 ---
-
-## 概要コード例
-
-README に掲載していた概要とコード例です。
-
-詳しい使い方は [docs/機能/outlook.md](outlook.md) を参照。
-
-```python
-import logging
-
-from comken.toolbox.outlook import Outlook
-
-logger = logging.getLogger(__name__)
-
-with Outlook() as mail:
-    for message in mail.read_messages(subject_contains="日次データ", days=7):
-        logger.info("%s / %s", message.received_at, message.subject)
-
-    mail.save_draft(
-        to="taro@example.co.jp",
-        subject="日次レポート",
-        body="添付をご確認ください。",
-        attachments=[r"C:\作業\report.csv"],
-    )
-```
-
-受信メールは新しい順に逐次読み取り、既読・未読の状態を変えません。誤送信を防ぐため
-送信機能はなく、下書き保存までです。COM に対応する従来版（Classic）Outlook 専用で、
-New Outlook は利用できません。Graph API は認証とネットワークが必要なため、
-オフライン環境向けの代替として提供しません。
 
 ## 関連
 

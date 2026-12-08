@@ -10,6 +10,23 @@
 **特定のアプリや外部サービスを触らない**ものだけがここに入る
 （Excel・CSV・ブラウザなどは `comken.toolbox`、Windows のフォルダ取得は [Windows 操作](windows.md)）。
 
+| やりたいこと | 使うもの | import 元 |
+|---|---|---|
+| ファイルを移動・コピーする | `move_file` / `copy_file` | `comken.core.files` |
+| 日付入りのファイルを探す | `find_dated_file` | `comken.core.files` |
+| ファイル名から日付を取る | `date_in_name` | `comken.core.dates` |
+| 表どうしの差分を取る | `Table.diff` / `Table.changes` | `comken.core.table` |
+| 表から表へ転記する | `Table.transfer_from` | `comken.core.table` |
+| 秒数を待つ・条件を満たすまで待つ | `wait_seconds` / `wait_until` | `comken.core.wait` |
+| ファイルが来るまで待つ・書き終わるまで待つ | `wait_for_file` / `wait_until_stable` | `comken.core.wait` |
+| セルの値を日付にする | `parse_cell_date` | `comken.core.dates` |
+| 表記揺れをそろえて比べる | `normalize` / `remove_spaces` | `comken.core.text` |
+| 管理表の「○／有効」を判定する | `is_enabled_mark` | `comken.core.text` |
+| 失敗したらやり直す | `retry` | `comken.core.retry` |
+| 処理時間を測る | `Timer` / `measure` | `comken.core.timer` |
+| zip にする・展開する | `zip_folder` / `zip_files` / `unzip` | `comken.core.files` |
+| 設定を読む／次回へ状態を持ち越す | `config` / `State` | `comken` / `comken.core.state` |
+
 ## ファイルを探す・動かす
 
 ### ファイルの移動・コピー（move_file / copy_file）
@@ -94,14 +111,32 @@ result.added    # → today にだけある行（Table）
 result.removed  # → yesterday にだけある行（Table）
 result.changed  # → 値が変わったセル（Table。1 行 = 1 セルの変更）
 
-# result.changed の中身（1 つの行で 2 列変われば 2 行になる）
-# 社員番号 | 列   | 変更前 | 変更後
-# 001      | 氏名 | 山田   | 山田太郎
-# 001      | 部署 | 営業   | 企画
-
 for cell in result.changed:
     print(cell["社員番号"], cell["列"], cell["変更前"], "→", cell["変更後"])
 ```
+
+例: 昨日と今日の表がこうなら
+
+| 昨日：社員番号 | 氏名 | 部署 |
+|---|---|---|
+| 001 | 山田 | 営業 |
+| 002 | 鈴木 | 総務 |
+
+| 今日：社員番号 | 氏名 | 部署 |
+|---|---|---|
+| 001 | 山田太郎 | 企画 |
+| 003 | 佐藤 | 営業 |
+
+結果はこうなる（1 つの行で 2 列変われば、`changed` は 2 行になる）。
+
+| `result.added` | `result.removed` |
+|---|---|
+| 003 佐藤 営業 | 002 鈴木 総務 |
+
+| `result.changed`：社員番号 | 列 | 変更前 | 変更後 |
+|---|---|---|---|
+| 001 | 氏名 | 山田 | 山田太郎 |
+| 001 | 部署 | 営業 | 企画 |
 
 3 つとも `Table` なので `filter` / `select` / `count` や CSV・Excel への書き出しなど、
 Table 標準の操作が直接使える。`result.changed` の `社員番号` の値は、正規化後の文字列
@@ -324,6 +359,13 @@ with Timer("CSV読み込み"):
 
 ### デバッグ用 measure（`comken.debug()` 中だけログ）
 
+| | `Timer` | `measure` |
+|---|---|---|
+| ログが出るとき | **いつも** | `with comken.debug():` の中だけ |
+| ログのレベル | INFO | DEBUG |
+| 書き方 | `with Timer("名前"):` / `@Timer("名前")` | `@measure` |
+| 使う場面 | どこが遅いかを普段から記録する | 止まったときに、どこで止まったかを後から調べる |
+
 `Timer` は**常に**ログが出る。`measure` は `with comken.debug():` ブロック内でのみ
 DEBUG ログが出る。普段は無音で、止まったときだけ `with comken.debug():` を
 `main.py` で `main()` を囲む形に直して再実行すれば、どの処理で止まったかが
@@ -396,6 +438,12 @@ path = wait_until_stable(r"\\server\share\in\data.csv", stable_for=2.0)
 |---|---|
 | ファイルが無い / 待っている間に消えた | `FileNotFoundError` |
 | ファイルは有るが `timeout` までに書き終わらない | `TimeoutError` |
+
+```mermaid
+flowchart LR
+    other["他のシステムが<br/>共有サーバーへ置く"] -.-> wf
+    wf["wait_for_file<br/>名前に合うファイルが<br/>現れるまで待つ"] --> ws["wait_until_stable<br/>サイズと更新時刻が<br/>stable_for 秒変わらなくなるまで待つ"] --> read["読む"]
+```
 
 `find_dated_file()` は1 回探すだけなので「無ければ待つ」は `wait_for_file()` を使う。
 
@@ -501,6 +549,16 @@ result.matched_count  # キーが一致した組の数（where の結果と無�
 result.transferred_count  # そのうち where=True で実際に転記した組の数
 ```
 
+```mermaid
+flowchart LR
+    read["read（転記元）"] --> key{"キーで突合<br/>（normalize してから比べる）"}
+    write["write（転記先）"] --> key
+    key -->|"両方にある<br/>where が True"| copy["mapping の列を<br/>read から写す"]
+    key -->|"read にだけある"| onlyr["result.only_in_read"]
+    key -->|"write にだけある"| onlyw["result.only_in_write"]
+    copy --> table["result.table<br/>write と同じ行・同じ順<br/>（写さなかった行もそのまま入る）"]
+```
+
 戻り値は `TransferResult`。**入力の ``read`` / ``write`` は変更しない**。
 保存は CSV / Excel の ``with`` を正常終了した時に行う。
 
@@ -600,6 +658,13 @@ def build_report():
 ### Config
 
 `config.ini` を `config.SECTION.KEY` の形式で読み込む。
+
+| | `config.ini` | `state.ini` |
+|---|---|---|
+| 書く人 | 人（業務担当者） | プログラム |
+| 中身 | フォルダの場所・対象年月など、人が変える設定 | 前回どこまで処理したかなど、次回へ持ち越す状態 |
+| 読み書き | `config.SECTION.KEY`（読むだけ） | `State().get()` / `State().set()` |
+| 無いとき | example から作って止まる | 空の状態で続ける |
 
 **基本の使い方**（`src/config.py` は不要。エディタ補完も効く）:
 
@@ -748,6 +813,13 @@ POSITION = 42
 ---
 
 ### Logger
+
+| 動かし方 | 呼ぶもの | 出力先 |
+|---|---|---|
+| 社内の RPA 基盤から動かす | `setup_logging(Backoffice)` など（環境クラスを渡す） | 環境クラスの `LOG_ROOT` の下 |
+| 手元で単体で動かす | `comken_logger.setup_local_logging()` | コンソールと `logs/local-YYYY-MM-DD.log` |
+
+どちらもアプリの入口（`main.py`）で 1 回だけ呼ぶ。`src/` 以下では `logging.getLogger(__name__)` を使うだけ。
 
 社内環境では `setup_logging()` に環境クラスを渡し、root logger を設定する。
 二重呼び出し時の挙動や `LOG_ROOT` / `LOG_FOLDER_NAMES` の二段構成など、詳細は
