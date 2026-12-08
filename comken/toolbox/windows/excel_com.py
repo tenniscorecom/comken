@@ -48,9 +48,6 @@ class FileFormat:
     CSV = 6
 
 
-# Workbook.Connections の Type。Power Query の接続はこの種類になる。
-_XL_CONNECTION_TYPE_OLEDB = 1
-
 _SUFFIX_TO_FORMAT = {
     ".xlsx": FileFormat.XLSX,
     ".xlsm": FileFormat.XLSM,
@@ -304,37 +301,13 @@ class ExcelCOMHandler(FileBase):
         """Power Query などの外部データ接続をすべて更新し、終わるまで待つ。
 
         Excel の「データ → すべて更新」と同じ。更新結果を残すには ``save()`` を呼ぶこと。
+        バックグラウンド更新の接続は ``RefreshAll`` がすぐ戻るため、
+        ``CalculateUntilAsyncQueriesDone`` で終わるまで待つ。
 
-        バックグラウンド更新が有効な接続は、更新を待たずに処理が戻る。しかも
-        ``DisplayAlerts=False`` のため、更新に失敗しても何も出ず古いデータのまま進む。
-        それを防ぐため、更新している間だけバックグラウンド更新を止め、
-        終わったら元の設定へ戻す（戻さないと ``save()`` で設定が変わったまま保存される）。
-
-        Raises:
-            ExcelError: 更新に失敗した場合（参照先のファイルが無い、権限が無いなど）。
+        更新が成功したかどうかは判定しない（終わったことだけを保証する）。
         """
-        background_connections = [
-            connection
-            for connection in self._wb.Connections
-            if connection.Type == _XL_CONNECTION_TYPE_OLEDB
-            and connection.OLEDBConnection.BackgroundQuery
-        ]
-        for connection in background_connections:
-            connection.OLEDBConnection.BackgroundQuery = False
-        try:
-            self._wb.RefreshAll()
-            self._excel.CalculateUntilAsyncQueriesDone()
-        except Exception as e:
-            raise ExcelError(
-                f"データの更新（すべて更新）に失敗しました: {self._original_path}\n"
-                f"（詳細: {e}）"
-                "\n対処: Excel でファイルを開き「データ → すべて更新」を実行して、"
-                "どのクエリで止まるかを確認してください。"
-                "参照先のファイル・フォルダの場所や権限が変わっていないかも確認してください。"
-            ) from e
-        finally:
-            for connection in background_connections:
-                connection.OLEDBConnection.BackgroundQuery = True
+        self._wb.RefreshAll()
+        self._excel.CalculateUntilAsyncQueriesDone()
 
     @measure
     def save(self) -> None:

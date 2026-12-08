@@ -49,8 +49,8 @@ with ExcelCOMHandler("data.xlsx") as h:
 列マッピングによる CSV / Excel 間の転記には ``Table.transfer_from()``（[`comken.core.table.Table.transfer_from`](../機能/core.md#tabletransfer_from転記)）を使う。
 Excel COM は、パスワード保存やマクロなど COM が必要な操作に限定する。
 
-`refresh_all()` は、バックグラウンド更新が有効な接続も更新が終わるまで待ち、失敗すれば
-`ExcelError` を出す（バックグラウンドのままだと、失敗しても気づかず古いデータで進むため）。
+`refresh_all()` は、バックグラウンド更新の接続も含めて更新が終わるまで待つ。
+更新が成功したかどうかは判定しない（必要なら、更新後の表の件数や日付を呼び出し側で確かめる）。
 Power Query を持つブックは、更新後の保存も `ExcelCOMHandler` で行うこと。`Excel`（openpyxl）で
 保存すると、openpyxl が扱わないクエリの定義が保存されずに消える。
 

@@ -1531,10 +1531,10 @@ URL は `://` を含むので `Path` にしてはいけない。どちらも `Pa
 
 ## 59. Power Query の「すべて更新」を `ExcelCOMHandler.refresh_all()` に足した（2026-12-09）
 
-**更新している間だけバックグラウンド更新を止める。** Power Query の接続は既定でバックグラウンド
-更新が有効で、`RefreshAll` は更新を待たずに戻る。`DisplayAlerts=False` なので失敗しても
-何も出ず、古いデータのまま保存まで進んでしまう。同期にすれば失敗は COM の例外として返る。
-止めた設定は終わったら戻す（戻さないと `save()` で、ユーザーのブックの設定が変わったまま残る）。
+**終わるまで待つだけで、成功したかは判定しない。** Power Query の接続は既定でバックグラウンド
+更新が有効で、`RefreshAll` は更新を待たずに戻るため、`CalculateUntilAsyncQueriesDone` で待つ。
+成功の判定は難しい（接続ごとに失敗の出方が違い、`DisplayAlerts=False` では何も出ない）ので持たない。
+更新中だけバックグラウンド更新を止めて失敗を例外で受け取る案は、判定が要らないため採らなかった。
 
 **`Excel`（openpyxl 経路）には足さない。** `run_macro` と同じ「COM へ一時的に昇格して、
 openpyxl で開き直して保存する」形にすると、openpyxl がクエリの定義（`connections.xml`・
