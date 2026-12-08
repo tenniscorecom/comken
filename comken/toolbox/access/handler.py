@@ -47,7 +47,9 @@ class AccessDatabase(FileBase):
     既定ではネットワーク越しの遅延・排他・破損を避けるため、一時フォルダへコピーして開く。
     コピー上の変更は元ファイルへ反映されない。元データベースを更新するマクロを実行する場合は
     ``local_copy=False`` を指定する。この場合は開く前に日時付きバックアップを作り、
-    既定で7日間残す。バックアップは成功後も削除せず、自動では書き戻さない。
+    既定で7日間残す。``backup_days=0`` なら今回作った1個だけを残し、
+    ``backup=False`` なら作らない。古い控えは新しい控えを作り終えてから消す。
+    バックアップは成功後も削除せず、自動では書き戻さない。
     復旧時は内容を確認した人が手でコピーする（自動復旧は正常なデータを古い控えで
     上書きする危険があるため）。
     バックアップ先は既定で元データベースと同じフォルダの ``backup``。
@@ -341,7 +343,6 @@ class AccessDatabase(FileBase):
         backup_path = backup_folder / f"{now():{BACKUP_DATE_FORMAT}}_{self._path.name}"
         try:
             backup_folder.mkdir(parents=True, exist_ok=True)
-            _remove_expired_backups(backup_folder, self._path, backup_days)
             backup_path = _reserve_backup_path(backup_folder, self._path)
         except OSError as e:
             raise _backup_error(self._path, backup_path, e) from e
@@ -365,6 +366,8 @@ class AccessDatabase(FileBase):
                 )
             raise _backup_error(self._path, backup_path, e) from e
         logger.info("バックアップを作りました: %s", backup_path)
+        # 古い控えは新しい控えができてから消す。先に消すとコピー失敗時に控えが0個になる
+        _remove_expired_backups(backup_folder, self._path, backup_days, keep=backup_path)
 
 
 def _reserve_backup_path(folder: Path, source: Path) -> Path:
@@ -382,10 +385,14 @@ def _reserve_backup_path(folder: Path, source: Path) -> Path:
             sequence += 1
 
 
-def _remove_expired_backups(folder: Path, source: Path, backup_days: int) -> None:
-    cutoff = now() - timedelta(days=backup_days)
+def _remove_expired_backups(
+    folder: Path, source: Path, backup_days: int, keep: Path | None = None
+) -> None:
+    # 控えを作った日時はファイル名で判断する。copy2 は元 DB の更新日時を引き継ぐため、
+    # 更新日時で判断すると、しばらく更新されていない DB の控えが作った直後に消える
+    cutoff = (now() - timedelta(days=backup_days)).replace(tzinfo=None)
     filename_pattern = re.compile(
-        rf"^\d{{8}}_\d{{6}}_{re.escape(source.stem)}(?:_\d+)?{re.escape(source.suffix)}$"
+        rf"^(\d{{8}}_\d{{6}})_{re.escape(source.stem)}(?:_\d+)?{re.escape(source.suffix)}$"
     )
     try:
         backup_paths = list(folder.iterdir())
@@ -394,13 +401,19 @@ def _remove_expired_backups(folder: Path, source: Path, backup_days: int) -> Non
         return
     removed_count = 0
     for backup_path in backup_paths:
-        if not filename_pattern.fullmatch(backup_path.name):
+        match = filename_pattern.fullmatch(backup_path.name)
+        if match is None or backup_path == keep:
             continue
         try:
-            modified = backup_path.stat().st_mtime
-            if modified < cutoff.timestamp():
-                backup_path.unlink()
-                removed_count += 1
+            # ファイル名はローカル時刻で、タイムゾーンを持たない
+            backed_up_at = datetime.strptime(match.group(1), BACKUP_DATE_FORMAT)  # noqa: DTZ007
+        except ValueError:
+            continue
+        if backed_up_at > cutoff:
+            continue
+        try:
+            backup_path.unlink()
+            removed_count += 1
         except OSError as e:
             logger.debug("期限切れバックアップを削除できませんでした: %s（%s）", backup_path, e)
     if removed_count:

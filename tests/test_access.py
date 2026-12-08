@@ -175,12 +175,11 @@ class TestAccessDatabase:
         old_other = backup_folder / "20260701_120000_顧客台帳.accdb"
         for item in (old_same, recent_same, old_other):
             item.touch()
-        fixed_now = datetime(2026, 7, 29, 15, 30, 45, tzinfo=UTC)
-        old_timestamp = (fixed_now - timedelta(days=8)).timestamp()
-        recent_timestamp = (fixed_now - timedelta(days=1)).timestamp()
-        os.utime(old_same, (old_timestamp, old_timestamp))
-        os.utime(old_other, (old_timestamp, old_timestamp))
-        os.utime(recent_same, (recent_timestamp, recent_timestamp))
+        fixed_now = datetime(2026, 7, 29, 15, 30, 45).astimezone()
+        # 更新日時ではなくファイル名の日時で判断することを確かめるため、更新日時は新しくしておく
+        recent_timestamp = fixed_now.timestamp()
+        for item in (old_same, recent_same, old_other):
+            os.utime(item, (recent_timestamp, recent_timestamp))
 
         with (
             patch("comken.toolbox.access.handler.now", return_value=fixed_now),
@@ -196,6 +195,61 @@ class TestAccessDatabase:
         assert recent_same.exists()
         assert old_other.exists()
         assert "7日分残す設定に従い、期限切れの控えを1件削除しました" in caplog.text
+
+    def test_backup_days_zero_keeps_only_new_backup(self, tmp_path):
+        path = tmp_path / "顧客.accdb"
+        path.write_bytes(b"database")
+        backup_folder = tmp_path / "backups"
+        backup_folder.mkdir()
+        (backup_folder / "20260729_120000_顧客.accdb").touch()
+        fixed_now = datetime(2026, 7, 29, 15, 30, 45).astimezone()
+
+        with (
+            patch("comken.toolbox.access.handler.now", return_value=fixed_now),
+            patch(
+                "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
+            ),
+            AccessDatabase(path, local_copy=False, backup_days=0, backup_dir=backup_folder),
+        ):
+            pass
+
+        assert [item.name for item in backup_folder.iterdir()] == ["20260729_153045_顧客.accdb"]
+
+    def test_backup_failure_keeps_old_backups(self, tmp_path):
+        path = tmp_path / "顧客.accdb"
+        path.touch()
+        backup_folder = tmp_path / "backups"
+        backup_folder.mkdir()
+        old_backup = backup_folder / "20260701_120000_顧客.accdb"
+        old_backup.touch()
+        with (
+            patch(
+                "comken.toolbox.access.handler.shutil.copy2", side_effect=PermissionError("拒否")
+            ),
+            patch(
+                "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
+            ),
+            pytest.raises(AccessError, match="更新を中止"),
+        ):
+            AccessDatabase(path, local_copy=False, backup_days=0, backup_dir=backup_folder)
+        assert old_backup.exists()
+
+    def test_backup_of_stale_database_survives_next_run(self, tmp_path):
+        path = tmp_path / "顧客.accdb"
+        path.write_bytes(b"database")
+        stale_timestamp = (datetime.now(UTC) - timedelta(days=30)).timestamp()
+        os.utime(path, (stale_timestamp, stale_timestamp))
+        backup_folder = tmp_path / "backups"
+        for _ in range(2):
+            with (
+                patch(
+                    "comken.toolbox.access.handler.win32com.client.DispatchEx",
+                    return_value=MagicMock(),
+                ),
+                AccessDatabase(path, local_copy=False, backup_dir=backup_folder),
+            ):
+                pass
+        assert len(list(backup_folder.iterdir())) == 2
 
     def test_backup_failure_does_not_open_database(self, tmp_path):
         path = tmp_path / "顧客.accdb"
