@@ -28,6 +28,7 @@ from comken.exceptions.tables import (
 
 if TYPE_CHECKING:
     from comken.core.table.diff import DiffResult
+    from comken.core.table.match import MatchResult
     from comken.core.table.transfer import TransferResult
 
 logger = logging.getLogger(__name__)
@@ -305,6 +306,56 @@ class Table:
         self._check_columns([name])
         return [row[name] for row in self._rows]
 
+    def map_column(self, column: str, func: Callable[[Any], Any]) -> Table:
+        """指定列の値すべてに ``func`` をかけた、新しい Table を返す。
+
+        行を ``for`` で回して ``replace()`` し直す代わりに使う。元の Table は変えない。
+        ``func`` は 1 つの値を受け取り、新しい値を返す関数（``lambda`` でよい）。
+        空のセルは ``""`` のまま ``func`` に渡るので、空を残したいなら ``func`` 側で扱う
+        （``zero_pad`` は空を空のまま返す）。``func`` が ``None`` を返したら ``""`` にする。
+
+        この列の ``types`` の変換関数は、結果に引き継がない（``func`` の後の値は、
+        変換関数が返す型とは限らないため）。他の列の ``types`` はそのまま引き継ぐ。
+
+        Args:
+            column: 値を変える列名。
+            func: 値を 1 つ受け取り、新しい値を返す関数。
+
+        Returns:
+            ``column`` の値だけを変えた新しい ``Table``（列と行の順は同じ）。
+
+        Raises:
+            TableColumnNotFoundError: ``column`` の列が無い。
+            TableError: ``func`` が例外を出した（何件目・列名・値が出る）。
+
+        Example:
+            >>> table = Table(["ID", "金額"], [{"ID": 1001.0, "金額": 300}])
+            >>> table.map_column("金額", lambda value: value * 2).column("金額")
+            [600]
+            >>> from comken.core.text import zero_pad
+            >>> table.map_column("ID", lambda value: zero_pad(value, 10)).column("ID")
+            ['0000001001']
+        """
+        self._check_columns([column])
+        rows: list[Row] = []
+        for row_number, row in enumerate(self._rows, 1):
+            value = row[column]
+            try:
+                new_value = func(value)
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except Exception as exc:
+                raise TableError(
+                    f"map_column: Table の{row_number}件目、列「{column}」の値"
+                    f"「{value}」で関数がエラーになりました（{type(exc).__name__}: {exc}）。"
+                    "\n対処: 表示された行の値を直すか、その値も扱えるように関数を直してください。"
+                ) from exc
+            rows.append(row | {column: "" if new_value is None else new_value})
+        types = {name: converter for name, converter in self.types.items() if name != column}
+        result = Table._from_normalized_rows(self.columns, rows, types=types)
+        logger.debug("Table map_column: 列「%s」の %d 行に関数をかけた", column, len(result))
+        return result
+
     def index(self, key: str) -> dict[Any, Row]:
         """指定列をキーにした行の索引を返す。"""
         self._check_columns([key])
@@ -462,6 +513,62 @@ class Table:
             removed=Table._from_normalized_rows(self.columns, removed_rows, types=self.types),
             changed=changed,
         )
+
+    def match(
+        self,
+        other: Table,
+        *,
+        key: str | Sequence[str],
+        other_key: str | Sequence[str] | None = None,
+    ) -> MatchResult:
+        """``self`` と ``other`` をキーで突合し、一致した行・しなかった行に分ける。
+
+        「A の表の顧客ID と B の表の ID で、合っているもの・合っていないもの」を
+        1 回で取る。一致した行は、``self`` の行の右に ``other`` の列（キー列を除く）を
+        足した ``matched`` に入る（明細の表にマスタの列を付ける使い方）。
+
+        キーは ``normalize`` でそろえてから比べる（``diff()`` / ``transfer_from()`` と同じ）。
+        CSV の ``"1001"`` と Excel の ``1001.0`` は一致するが、``"0001"`` と ``1`` は
+        一致しない。桁をそろえたいときは、先に ``map_column`` と ``zero_pad`` で整える。
+        空キーの行は突合せず、``only_self`` / ``only_other`` に入る。
+
+        ``self`` のキーは重複してよい（同じ顧客の明細が何行あっても、それぞれに
+        ``other`` の列が付く）。``other`` の空でないキーが重複していたら、どの行の列を
+        付けるか決められないので ``TableDuplicateKeyError`` で止める。
+
+        Args:
+            other: 突合する相手の ``Table``。変更しない。
+            key: ``self`` のキー列。``str`` なら 1 列、``Sequence[str]`` なら複合キー。
+            other_key: ``other`` のキー列。省略すると ``key`` と同じ名前の列を使う。
+
+        Returns:
+            ``MatchResult``（``matched`` / ``only_self`` / ``only_other`` のどれも新しい
+            ``Table``）。
+
+        Raises:
+            InvalidTableInputError: ``other`` が ``Table`` でない。
+            TableError: ``key`` と ``other_key`` の列の数が違う。または、キー列以外に
+                両方の表で同じ名前の列がある（``other.select(...)`` で外すか名前を変える）。
+            TableColumnNotFoundError: キー列が無い。
+            TableDuplicateKeyError: ``other`` の空でないキーが重複している。
+
+        Example:
+            明細（売上）に顧客マスタの列を付け、マスタに無い明細を別に取る::
+
+                result = sales.match(customers, key="顧客ID", other_key="ID")
+                result.matched     # 売上の列 + 顧客マスタの列（ID を除く）
+                result.only_self   # 顧客マスタに無い売上の行
+                result.only_other  # 売上が 1 件も無い顧客の行
+
+            キーの桁が違う（片方は 10 桁 0 埋め）ときは、先にそろえる::
+
+                from comken.core.text import zero_pad
+                sales = sales.map_column("顧客ID", lambda value: zero_pad(value, 10))
+                result = sales.match(customers, key="顧客ID", other_key="ID")
+        """
+        from comken.core.table.match import match_tables
+
+        return match_tables(self, other, key=key, right_key=other_key)
 
     def transfer_from(
         self,

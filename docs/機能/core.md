@@ -17,6 +17,8 @@
 | ファイル名から日付を取る | `date_in_name` | `comken.core.dates` |
 | 表どうしの差分を取る | `Table.diff` / `Table.changes` | `comken.core.table` |
 | 表から表へ転記する | `Table.transfer_from` | `comken.core.table` |
+| 2 つの表をキーで突合し、一致・不一致に分ける | `Table.match` | `comken.core.table` |
+| 列の値をまとめて変える（2 倍・10 桁 0 埋め等） | `Table.map_column` / `zero_pad` | `comken.core.table` / `comken.core.text` |
 | 秒数を待つ・条件を満たすまで待つ | `wait_seconds` / `wait_until` | `comken.core.wait` |
 | ファイルが来るまで待つ・書き終わるまで待つ | `wait_for_file` / `wait_until_stable` | `comken.core.wait` |
 | セルの値を日付にする | `parse_cell_date` | `comken.core.dates` |
@@ -608,6 +610,43 @@ CSV の ``"1001"`` と Excel の ``1001.0``、全角の ``Ａ１`` と半角の 
 **セルの値は ``str`` / ``int`` / ``float`` / ``bool`` / ``datetime`` などの不変の値
 であること** を前提とする。``list`` や ``dict`` など変更可能な値をセルに入れた場合、
 浅いコピーによる共有は保証しない。
+
+### `Table.match()`（突合して、一致・不一致に分ける）
+
+「A の表の顧客ID と B の表の ID で、合っているもの・合っていないもの」を 1 回で取る。
+転記先の表を書き換える `transfer_from()` と違い、一致した行に相手の列を **右に足した表** を作る
+（明細に顧客マスタの列を付ける、のような使い方）。
+
+```python
+result = sales.match(customers, key="顧客ID", other_key="ID")
+result.matched     # 売上の列 + 顧客マスタの列（ID を除く）。行の順は sales の順
+result.only_self   # 顧客マスタに無い売上の行（sales の列構成）
+result.only_other  # 売上が 1 件も無い顧客の行（customers の列構成）
+```
+
+| | `self`（左）の重複キー | `other`（右）の重複キー | 空キー |
+|---|---|---|---|
+| `match()` | 許す（同じ顧客の明細それぞれに列が付く） | `TableDuplicateKeyError` | 突合せず `only_*` へ |
+
+- キーは `diff()` / `transfer_from()` と同じく `normalize` でそろえてから比べる。複合キーは列名のリスト
+- `other_key` を省くと `key` と同じ名前の列を使う
+- キー列以外に同じ名前の列が両方にあると `TableError`。`other.select(...)` で外すか `aliases=` で名前を変える
+
+### `Table.map_column()` と `zero_pad`（列の値をまとめて変える）
+
+列の全セルに関数をかけた新しい `Table` を返す。行を `for` で回して `replace()` し直さなくてよい。
+
+```python
+from comken.core.text import zero_pad
+
+doubled = table.map_column("金額", lambda value: value * 2)
+padded = table.map_column("顧客ID", lambda value: zero_pad(value, 10))  # 1001.0 → "0000001001"
+```
+
+- `"0001"` と `1` は `normalize` しても一致しないので、桁の違うキーは `match()` の前に `zero_pad` でそろえる
+- `zero_pad` は空欄を空欄のまま返す（`"0000000000"` という別のキーにしない）。Excel の `1001.0` は `1001` として扱う
+- 関数がエラーになったら `TableError`（何件目・列名・値が出る）。関数が `None` を返したら `""`
+- その列の `types=` の変換関数は結果に引き継がない（他の列はそのまま）
 
 ---
 

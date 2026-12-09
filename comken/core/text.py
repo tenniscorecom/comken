@@ -11,7 +11,14 @@
 
 import unicodedata
 
-__all__ = ["is_enabled_mark", "is_true_word", "normalize", "remove_spaces", "strip_wrapping_quotes"]
+__all__ = [
+    "is_enabled_mark",
+    "is_true_word",
+    "normalize",
+    "remove_spaces",
+    "strip_wrapping_quotes",
+    "zero_pad",
+]
 
 
 def normalize(value: object) -> str:
@@ -41,6 +48,37 @@ def normalize(value: object) -> str:
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     return unicodedata.normalize("NFKC", str(value)).strip()
+
+
+def zero_pad(value: object, width: int) -> str:
+    """値を、左を 0 で埋めた ``width`` 桁の文字列にする（顧客ID を 10 桁にそろえる等）。
+
+    Excel から読んだ ``1001.0`` は ``1001`` として扱う（``"00001001.0"`` にしない）。
+    空（``""`` / ``None`` / 空白だけ）は 0 埋めせず ``""`` のまま返す
+    （空欄が ``"0000000000"`` という別のキーになるのを防ぐ）。前後の空白は除く。
+    すでに ``width`` 桁以上ある値は、そのまま返す（切り詰めない）。
+
+    Args:
+        value: Excel / CSV から得た値。
+        width: そろえる桁数。
+
+    Returns:
+        0 埋めした文字列。空なら ``""``。
+
+    Example:
+        >>> zero_pad(1001.0, 10)
+        '0000001001'
+        >>> zero_pad("", 10)
+        ''
+    """
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    text = str(value).strip()
+    if text == "":
+        return ""
+    return text.zfill(width)
 
 
 def remove_spaces(text: str) -> str:
