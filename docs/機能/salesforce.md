@@ -122,19 +122,19 @@ JWT ベアラーフローも**リフレッシュトークンを発行しない**
 
 ### 方針: 認証とレポートは「持たせる」、組織は「継承する」
 
-`SalesforceBase` は HTTP の土台で、`_request()` が唯一の通り道。認証（`_oauth`・JWT 版に差し替え可）・
-計測（`_metrics`）・レポート（`report`）を持ち、`Solution` などの組織クラスが継承して URL・認証情報名・
-`OWNER`・組織固有の処理を足す。図の `<|--` は継承、`*--` は持たせている（合成）を表す。
+`SalesforceBase` は HTTP の土台で、`_request()` が唯一の通り道。認証（`auth`・JWT 版に差し替え可）・
+計測（`metrics`）・レポート（`report`）を持ち、`Solution` などの組織クラスが継承して URL・認証情報名・
+`OWNER`・組織固有の処理を足す。図の `<|--` は継承、`*--` は持たせている（合成）を表す。土台の `SalesforceBase` を下に置いている。
 
 ```mermaid
 classDiagram
+    direction BT
     class SalesforceBase {
-        -_oauth : _OAuth
-        -_metrics : APIMetrics
+        +auth : _OAuth
+        +metrics : APIMetrics
         +report : ReportAPI
-        +query()
-        +get()
-        +insert()
+        +query() / query_rows() / query_csv() / bulk_query()
+        +get() / insert() / update() / upsert() / delete()
     }
     class Solution {
         +DOMAIN_URL

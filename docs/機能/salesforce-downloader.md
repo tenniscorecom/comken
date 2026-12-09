@@ -15,7 +15,7 @@ Salesforce の定期取得は「取る側」と「読む側」を分離し、**�
 変えなくてよい。
 
 ```mermaid
-graph TD
+flowchart BT
     A["レポート管理表.xlsx<br/>（人が編集）"] --> B["Salesforceレポートダウンローダー"]
     B <--> C["Salesforce"]
     B --> D["ダウンロード履歴.csv<br/>（追記）"]
