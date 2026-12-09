@@ -255,7 +255,7 @@ class ExcelCOMHandler(FileBase):
                 f"ヘッダー行に空のセルがあります。列番号: {none_cols}\n"
                 "Excelの1行目（ヘッダー行）を確認してください。"
                 "\n対処: Excel の1行目（見出し行）の空欄を直す。"
-                "テーブル定義範囲が狭すぎないか、データシートと表示用シートの取り違えがないか確認してください。"
+                "テーブル定義範囲が狭すぎないか、別のシートの表と取り違えていないか確認してください。"
             )
         data_rows = [
             dict(zip(file_headers, row, strict=False))

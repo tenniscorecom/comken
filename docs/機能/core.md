@@ -527,7 +527,7 @@ converters: TypeMap = {"金額": int}           # types= に渡す「列名 → 
 ### `Table.transfer_from()`（転記）
 
 CSV / Excel / Access などを ``Table`` に統一して読む。CSV は ``CSV.read()``、
-Excel は ``Excel.data_sheet().table().read()`` で ``Table`` を取得し、転記は
+Excel は ``Excel.sheet("シート名").table("テーブル名").read()`` で ``Table`` を取得し、転記は
 メソッド ``Table.transfer_from()`` 1 回の呼び出しで済ませる。
 **Excel の読み取りは接頭辞が無くてもできる**（ODBC や人が作った表を読むときは
 ``Excel.sheet("Sheet1").table("クエリ1").read()``）。接頭辞が要るのは

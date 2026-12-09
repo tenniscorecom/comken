@@ -12,7 +12,7 @@ with Excel("顧客.xlsx") as excel:
     excel.write("PY_顧客", "PY_T_顧客", Table(["顧客ID", "氏名"], [{"顧客ID": "001", "氏名": "山田"}]))
 
 with Excel("顧客.xlsx", read_only=True) as excel:
-    rows = excel.data_sheet("PY_顧客").table("PY_T_顧客").read()
+    rows = excel.sheet("PY_顧客").table("PY_T_顧客").read()
 ```
 
 ## どのクラスを使うか
@@ -46,23 +46,22 @@ with Excel("一覧.xlsx", read_only=True) as excel:
         ...
 ```
 
-データシート（`PY_` 接頭辞付き）を候補に入れても所属判定はそのままなので、
-業務ロジック上は **表示用シート名だけを候補にする** こと。
+## シートとテーブル
 
-## データシートとテーブル
+シートは `PY_` で始まるかどうかに関係なく、どれも `sheet("名前")` で取り、`create_sheet("名前")` で作る。
+同じ `Sheet` でセル・書式も、テーブルの読み書きもできる。接頭辞で変わるのは **テーブルへの書き込みだけ**。
 
-| シートの種類 | 名前 | 作り方 | 読む | 書く |
+| | 名前 | 読む | セル・書式を書く | テーブルを書く（`write` / `create_table` / `replace` / `append`） |
 |---|---|---|---|---|
-| データシート | `PY_` で始まる | `write()` / `create_data_sheet()` | できる | できる（`write` / `replace` / `append`） |
-| 表示用シート | 自由 | `create_sheet()` | できる | セル・書式は書ける。テーブルへの `replace` / `append` は止まる |
-| 人や他の仕組みが作った表 | 自由（`クエリ1` など） | — | できる（`table("クエリ1")`） | テーブルへの `replace` / `append` は止まる |
+| Python が書き換える表 | シート `PY_`・テーブル `PY_T_` で始まる | できる | できる | できる |
+| それ以外（帳票、ODBC・人が作った表 `クエリ1` など） | 自由 | できる | できる | 止まる（`ExcelError`） |
 
-**名前は接頭辞込みで書く。** Python が書き換えるデータシートは `PY_`、Excel の
-テーブルは `PY_T_` で始める。comken は接頭辞を補わないので、
-`create_data_sheet("顧客")` のように書くと `ExcelError` で止まる（メッセージに
+**名前は接頭辞込みで書く。** comken は接頭辞を補わないので、`write("顧客", "顧客", table)` や
+`create_table("顧客", table)` のように書くと `ExcelError` で止まる（メッセージに
 そのまま書き写せる正しい書き方が出る）。
 
-`create_data_sheet("PY_顧客")` は `PY_顧客` シートを作ります。テーブル名を省略できるのは、そのシートにテーブルが1つだけある場合です。複数ある場合は `table("名前")` と明示します。
+`create_sheet("PY_顧客")` は `PY_顧客` シートを作ります。テーブル名を省略できるのは、そのシートにテーブルが1つだけある場合です。複数ある場合は `table("名前")` と明示します。
+`sheet()` で名前を省略できるのは、ブックにシートが1枚だけのときです。
 
 シート全体を Excel の構造化テーブル（`create_table()` で作る、リボンに出てくる正式なテーブルオブジェクト）として自動的に扱う機能はありません。1シートに複数の構造化テーブルがある場合は `table("名前")` で明示します。`Excel.read()` でシートの使用範囲全体を Python の `Table` として読む方法は「数式」節を参照してください（**Excel の構造化テーブルと comken の `Table` クラスは別物**です。`Excel.read()` は構造化テーブルの有無に関係なく、シートの使用範囲を comken の `Table` に変換します）。
 
@@ -87,7 +86,7 @@ with Excel("顧客.xlsx", read_only=True) as excel:
 
 ## 表を書く（`write`）
 
-`Excel.write("PY_顧客", "PY_T_顧客", table)` は、データシート（`PY_顧客`）と
+`Excel.write("PY_顧客", "PY_T_顧客", table)` は、シート（`PY_顧客`）と
 テーブル（`PY_T_顧客`）を**無ければ作り、あれば中身を全部置き換える**。
 同じコードを何回実行しても止まらない（1回目は新規作成、2回目以降は中身の置き換え）。
 
@@ -98,17 +97,17 @@ with Excel("顧客.xlsx") as excel:
 
 - シート名（`PY_` 始まり）とテーブル名（`PY_T_` 始まり）を別々に書く。
   どちらも接頭辞が無ければ `ExcelError`
-- データシートが無ければ作る。既にあればそのまま使う（シート内の他のテーブルや
+- シートが無ければ作る。既にあればそのまま使う（シート内の他のテーブルや
   書式はそのまま残る）
 - テーブルの置き換えは `ExcelTable.replace` と同じ安全装置が効く。既存の見出しに
   無い列は `ExcelError`、人が入れた数式は既定でエラーになる
 - 使い分け: **普段は `write`** を使う。**新規であることを保証したいとき**
   （同名のシートやテーブルが既にあり、気づいて止まりたいとき）は
-  `create_data_sheet` と `create_table` を使う
+  `create_sheet` と `create_table` を使う
 
-## 表示用シート
+## 帳票のシート
 
-帳票のように書式や自由セル配置が必要なシートは `create_sheet("集計")` で作る。シート名はそのまま使われ、`PY_` 接頭辞は付きません。戻り値の `Sheet` ではセル・書式・ウィンドウ固定・列幅・行高などの表示用 API が使えます。`table()` は読み取り用に使えます（`replace` / `append` は接頭辞の検査で止まる）。`create_sheet()` は複数回呼んで何枚でも追加でき、既存テストや管理表の動作は変わりません。
+帳票のように書式や自由セル配置が必要なシートも `create_sheet("集計")` で作る。シート名はそのまま使われ、`PY_` 接頭辞は付きません。戻り値の `Sheet` ではセル・書式・ウィンドウ固定・列幅・行高などの API が使えます。
 
 ## 数式
 
@@ -213,7 +212,7 @@ flowchart TD
 （Power Query の更新は `refresh_all()`。[Windows 操作](windows.md#excelcomhandler)）。Python で作った表を
 取り込みたいときは、別のブックに書き出して、そちらを Power Query などで読み込みます。
 
-既存ブックは表示用シートとデータシートを分け、Pythonから扱う表には `PY_` シートと `PY_T_` テーブルの接頭辞を付けます（接頭辞は自分で書きます）。既存のセル範囲を自動でテーブル化することはありません。
+Python が書き換える表には `PY_` シートと `PY_T_` テーブルの接頭辞を付けます（接頭辞は自分で書きます）。既存のセル範囲を自動でテーブル化することはありません。
 
 ## エンジン切り替え（`engine` 引数）
 
@@ -241,14 +240,14 @@ with Excel("重い.xlsx", engine="com", local_copy=False) as excel:
 
 | 使える | 使えない |
 |---|---|
-| `read()`・`list_sheets()`・`count_sheets()`・`last_row(sheet_name)`・`has_sheet(name)`・`excel.com_handler`（`run_macro` / `refresh_all` / `save_as` などの COM 固有 API への入口） | `sheet()`・`data_sheet()`・`create_sheet()`・`create_data_sheet()`・`find_sheet()`・`list_data_sheets()`・`save()`・`run_macro()`・`convert_range_to_table()` |
+| `read()`・`list_sheets()`・`count_sheets()`・`last_row(sheet_name)`・`has_sheet(name)`・`excel.com_handler`（`run_macro` / `refresh_all` / `save_as` などの COM 固有 API への入口） | `sheet()`・`create_sheet()`・`find_sheet()`・`save()`・`run_macro()`・`convert_range_to_table()` |
 
 - pywin32 が無い PC では `engine="com"` 自体を import 段階で使えない。openpyxl 経路は
   pywin32 非依存なので、普段は `engine="openpyxl"` のままで良い。
 
 ## 既存セル範囲をテーブル化（`convert_range_to_table`）
 
-表示用シート上に既に書き込まれている表を、そのセル値を保ったまま Excel テーブルに
+シート上に既に書き込まれている表を、そのセル値を保ったまま Excel テーブルに
 変換する。`Sheet.create_table()` が「新規 `Table` を書き込んで作る」のに対し、
 こちらは「既存の値をそのまま `ref` として登録する」操作。
 
@@ -273,7 +272,7 @@ with Excel("帳票.xlsx") as excel:
 | 範囲がシートの使用範囲の外 | `InvalidTableInputError` |
 | データ行の途中に全セル空の行がある | `InvalidTableInputError`（行番号入り） |
 
-- 表示用シート・データシートどちらでも利用可能。接頭辞は補わない
+- どのシートでも利用可能。接頭辞は補わない
   （指定された名前をそのまま使う）。
 - `engine="com"` で呼ぶと `TableError`（openpyxl 経路のみ対応）。
 

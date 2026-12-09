@@ -1,4 +1,4 @@
-"""comken/toolbox/excel/table.py — Excel データシートを操作する。"""
+"""comken/toolbox/excel/table.py — Excel のテーブルを操作する。"""
 
 # Excel を TYPE_CHECKING 内だけで import して注釈に使うため、注釈の評価を遅延する。
 from __future__ import annotations
@@ -55,7 +55,7 @@ def _empty_header_message(columns: list[int]) -> str:
         f"ヘッダー行に空のセルがあります。列番号: {columns}\n"
         "Excelの1行目（ヘッダー行）を確認してください。"
         "\n対処: Excel の1行目（見出し行）の空欄を直す。"
-        "テーブル定義範囲が狭すぎないか、データシートと表示用シートの取り違えがないか確認してください。"
+        "テーブル定義範囲が狭すぎないか、別のシートの表と取り違えていないか確認してください。"
     )
 
 
@@ -65,7 +65,7 @@ def _duplicate_header_message(headers: object) -> str:
         f"ヘッダー行に同じ見出しがあります: {headers}\n"
         "Excelの見出し名を重複しない名前に変更してください。"
         "\n対処: Excel の1行目（見出し行）の重複を直す。"
-        "テーブル定義範囲が狭すぎないか、データシートと表示用シートの取り違えがないか確認してください。"
+        "テーブル定義範囲が狭すぎないか、別のシートの表と取り違えていないか確認してください。"
     )
 
 
@@ -208,7 +208,7 @@ class ExcelTable:
         *,
         allow_formula_overwrite: bool = False,
     ) -> None:
-        """データシート全体を置き換える。
+        """テーブルの中身全体を置き換える。
 
         既存データ部に人が入れた数式があると、既定では ``ExcelError``
         で止める。数式を値で潰すと依存セルや集計式が壊れたことに遅れて気づくため。

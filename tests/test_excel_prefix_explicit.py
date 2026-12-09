@@ -1,6 +1,6 @@
 """接頭辞（``PY_`` / ``PY_T_``）を自分で書く運用の契約テスト。
 
-- 書き込み系（``create_data_sheet`` / ``data_sheet`` / ``create_table`` / ``write``）
+- 表への書き込み（``create_table`` / ``write`` / ``replace`` / ``append``）
   は接頭辞必須。無いまま呼ぶと ``ExcelError`` で止まり、メッセージには
   そのまま書き写せる正しい書き方が出る
 - 読むだけなら接頭辞は不要。ODBC や人が作った表も ``table(名前)`` で読める
@@ -19,7 +19,7 @@ from comken.toolbox.excel import Excel
 
 
 def _make_unprefixed_table_book(path: Path, *, sheet_name: str = "Sheet1") -> None:
-    """接頭辞無しの表示用シートと Excel テーブルを持つブックを作る。
+    """接頭辞無しのシートと Excel テーブルを持つブックを作る。
 
     ODBC や人が作った表と同じ形（``PY_`` も ``PY_T_`` も無い）を作る。
     """
@@ -37,33 +37,11 @@ def _make_unprefixed_table_book(path: Path, *, sheet_name: str = "Sheet1") -> No
 class TestPrefixIsRequiredForWriting:
     """接頭辞無しの書き込みは ``ExcelError``。メッセージに正しい書き方が出る。"""
 
-    def test_create_data_sheet_without_prefix_raises(self, tmp_path) -> None:
-        """接頭辞無しの ``create_data_sheet`` は止まり、正しい書き方を示す。"""
-        with Excel(tmp_path / "book.xlsx") as excel, pytest.raises(ExcelError) as caught:
-            excel.create_data_sheet("顧客")
-
-        message = str(caught.value)
-        assert "PY_ で始まっていません" in message
-        assert 'create_data_sheet("PY_顧客")' in message
-
-    def test_data_sheet_without_prefix_raises(self, tmp_path) -> None:
-        """接頭辞無しの ``data_sheet`` は止まり、正しい書き方を示す。"""
-        path = tmp_path / "book.xlsx"
-        with Excel(path) as excel:
-            excel.create_data_sheet("PY_顧客")
-
-        with Excel(path, read_only=True) as excel, pytest.raises(ExcelError) as caught:
-            excel.data_sheet("顧客")
-
-        message = str(caught.value)
-        assert "PY_ で始まっていません" in message
-        assert 'data_sheet("PY_顧客")' in message
-
     def test_create_table_without_prefix_raises(self, tmp_path) -> None:
         """接頭辞無しの ``create_table`` は止まり、正しい書き方を示す。"""
         path = tmp_path / "book.xlsx"
         with Excel(path) as excel:
-            sheet = excel.create_data_sheet("PY_顧客")
+            sheet = excel.create_sheet("PY_顧客")
             with pytest.raises(ExcelError) as caught:
                 sheet.create_table("顧客", Table(["ID"], [{"ID": "001"}]))
 
@@ -137,7 +115,7 @@ class TestUnprefixedTableIsReadable:
         assert "PY_ で始まっていません" in str(caught.value)
         assert path.read_bytes() == original
 
-    def test_replace_on_data_sheet_without_table_prefix_raises(self, tmp_path) -> None:
+    def test_replace_on_py_sheet_without_table_prefix_raises(self, tmp_path) -> None:
         """シート名が接頭辞付きでも、テーブル名が接頭辞無しなら止まる。
 
         シート側を先に確かめるため、テーブル名のメッセージは
@@ -149,7 +127,7 @@ class TestUnprefixedTableIsReadable:
 
         def replace_foreign_table() -> None:
             with Excel(path) as excel:
-                excel.data_sheet("PY_顧客").table("クエリ1").replace([{"ID": "002"}])
+                excel.sheet("PY_顧客").table("クエリ1").replace([{"ID": "002"}])
 
         with pytest.raises(ExcelError) as caught:
             replace_foreign_table()
@@ -170,16 +148,16 @@ class TestNamesAreUsedAsGiven:
             )
 
         with Excel(path, read_only=True) as excel:
-            assert excel.list_data_sheets() == ["PY_顧客"]
+            assert "PY_顧客" in excel.list_sheets()
             sheet = excel.sheet("PY_顧客")
             assert list(sheet._worksheet.tables) == ["PY_T_顧客"]
             assert sheet.table("PY_T_顧客").read().to_rows() == [{"ID": "001", "名前": "山田"}]
 
-    def test_create_data_sheet_uses_the_name_as_given(self, tmp_path) -> None:
-        """``create_data_sheet`` は渡した名前そのままのシートを作る（重ねない）。"""
+    def test_create_sheet_uses_the_name_as_given(self, tmp_path) -> None:
+        """``create_sheet`` は渡した名前そのままのシートを作る（重ねない）。"""
         path = tmp_path / "book.xlsx"
         with Excel(path) as excel:
-            excel.create_data_sheet("PY_顧客")
+            excel.create_sheet("PY_顧客")
 
         with Excel(path, read_only=True) as excel:
             assert excel.list_sheets() == ["Sheet", "PY_顧客"]
@@ -188,9 +166,9 @@ class TestNamesAreUsedAsGiven:
         """``create_table`` は渡した名前そのままのテーブルを作る（重ねない）。"""
         path = tmp_path / "book.xlsx"
         with Excel(path) as excel:
-            sheet = excel.create_data_sheet("PY_顧客")
+            sheet = excel.create_sheet("PY_顧客")
             sheet.create_table("PY_T_顧客", Table(["ID"], [{"ID": "001"}]))
 
         with Excel(path, read_only=True) as excel:
-            sheet = excel.data_sheet("PY_顧客")
+            sheet = excel.sheet("PY_顧客")
             assert list(sheet._worksheet.tables) == ["PY_T_顧客"]

@@ -61,28 +61,29 @@ class TestExcelTable:
 
         types = {"id": int, "enabled": lambda value: str(value).casefold() == "true"}
         with Excel(path, types=types) as excel:
-            table = excel.create_data_sheet("PY_Users").create_table(
+            table = excel.create_sheet("PY_Users").create_table(
                 "PY_T_Users", Table(["id", "name", "enabled"], rows)
             )
             assert table.count() == 1
             assert table.read() == rows
 
         with Excel(path, types=types) as excel:
-            assert excel.list_data_sheets() == ["PY_Users"]
-            assert excel.data_sheet("PY_Users").table().read() == rows
+            assert "PY_Users" in excel.list_sheets()
+            assert excel.sheet("PY_Users").table().read() == rows
 
-    def test_data_sheet_rejects_cell_access(self, tmp_path) -> None:
+    def test_py_sheet_allows_cell_access(self, tmp_path) -> None:
+        """``PY_`` のシートでもセルを読み書きできる（表示用・データ用の区別は無い）。"""
         with Excel(tmp_path / "data.xlsx") as excel:
-            sheet = excel.create_data_sheet("PY_Users")
+            sheet = excel.create_sheet("PY_Users")
+            sheet.write_value("A1", "見出し")
 
-            with pytest.raises(ExcelError):
-                sheet.write_value("A1", "禁止")
+            assert sheet.read_value("A1") == "見出し"
 
     def test_empty_replace_with_omitted_non_formula_column_raises(self, tmp_path) -> None:
         """``replace()`` で非数式列を省くと、データ欠落を防ぐため ``ExcelError``。"""
         path = tmp_path / "data.xlsx"
         with Excel(path) as excel:
-            table = excel.create_data_sheet("PY_Users").create_table(
+            table = excel.create_sheet("PY_Users").create_table(
                 "PY_T_Users",
                 Table(["id", "name"], [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]),
             )
@@ -97,7 +98,7 @@ class TestExcelTable:
     def test_table_read_ignores_formula_outside_actual_ref(self, tmp_path) -> None:
         path = tmp_path / "bounded.xlsx"
         with Excel(path) as excel:
-            table = excel.create_data_sheet("PY_Users").create_table(
+            table = excel.create_sheet("PY_Users").create_table(
                 "PY_T_Users", Table(["id"], [{"id": 1}])
             )
             table._worksheet["C2"] = "=1+1"
@@ -110,11 +111,11 @@ class TestExcelTable:
     def test_cached_formula_stays_on_openpyxl(self, tmp_path) -> None:
         path = tmp_path / "cached.xlsx"
         with Excel(path) as excel:
-            table = excel.create_data_sheet("PY_Users").create_table(
+            table = excel.create_sheet("PY_Users").create_table(
                 "PY_T_Users", Table(["id", "total"], [{"id": 1, "total": 2}])
             )
         with Excel(path) as excel:
-            table = excel.data_sheet("PY_Users").table()
+            table = excel.sheet("PY_Users").table()
             # openpyxlではキャッシュ付き数式を作れないため、数式本体と
             # 保存済み値の組み合わせをそれぞれ明示して分岐を確認する。
             table._worksheet["B2"] = "=A2*2"
@@ -136,12 +137,12 @@ class TestExcelTable:
     ) -> None:
         path = tmp_path / "uncalculated.xlsx"
         with Excel(path) as excel:
-            excel.create_data_sheet("PY_Users").create_table(
+            excel.create_sheet("PY_Users").create_table(
                 "PY_T_Users", Table(["id", "total"], [{"id": 1, "total": "=A2*2"}])
             )
 
         with Excel(path) as excel:
-            table = excel.data_sheet("PY_Users").table()
+            table = excel.sheet("PY_Users").table()
             with patch.object(
                 excel,
                 "_read_range_with_com",
@@ -155,7 +156,7 @@ class TestExcelTable:
     def test_force_com_reads_only_table_ref(self, tmp_path) -> None:
         path = tmp_path / "forced.xlsx"
         with Excel(path) as excel:
-            table = excel.create_data_sheet("PY_Users").create_table(
+            table = excel.create_sheet("PY_Users").create_table(
                 "PY_T_Users", Table(["id"], [{"id": 1}])
             )
             with patch.object(
@@ -166,8 +167,8 @@ class TestExcelTable:
         assert result.to_rows() == [{"id": "2"}]
         read_with_com.assert_called_once_with("PY_Users", 1, 1, 1, 2)
 
-    def test_display_sheet_allows_table_read(self, tmp_path) -> None:
-        """表示用シートの ``table()`` は「読むだけ」なら使える。
+    def test_unprefixed_sheet_allows_table_read(self, tmp_path) -> None:
+        """接頭辞の無いシートの ``table()`` も「読むだけ」なら使える。
 
         接頭辞の検査は「書き込むとき」だけなので、読み取りはどのシートでもできる。
         テーブルが無いので ``read()`` は「対象が1つに決められない」で止まる。

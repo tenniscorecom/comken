@@ -118,19 +118,19 @@ def test_read_only_table_api_works(tmp_path) -> None:
     """``Sheet.table()`` が read_only でも従来どおり動く。"""
     path = tmp_path / "table.xlsx"
     with Excel(path) as excel:
-        excel.create_data_sheet("PY_顧客").create_table(
+        excel.create_sheet("PY_顧客").create_table(
             "PY_T_顧客",
             Table(["ID", "名前"], [{"ID": "001", "名前": "山田"}]),
         )
     with Excel(path, read_only=True) as excel:
-        assert excel.data_sheet("PY_顧客").table().read() == [{"ID": "001", "名前": "山田"}]
+        assert excel.sheet("PY_顧客").table().read() == [{"ID": "001", "名前": "山田"}]
 
 
 def test_read_only_excel_table_opens_workbook_on_demand(tmp_path) -> None:
     """``Sheet.table()`` は開いた時点で通常 Workbook を遅延オープンする。"""
     path = tmp_path / "table-lazy.xlsx"
     with Excel(path) as excel:
-        excel.create_data_sheet("PY_顧客").create_table(
+        excel.create_sheet("PY_顧客").create_table(
             "PY_T_顧客",
             Table(["ID"], [{"ID": "001"}]),
         )
@@ -148,7 +148,7 @@ def test_read_only_excel_table_opens_workbook_on_demand(tmp_path) -> None:
         Excel(path, read_only=True) as excel,
     ):
         assert normal_calls == []  # __enter__ では遅延
-        excel.data_sheet("PY_顧客").table().read()
+        excel.sheet("PY_顧客").table().read()
         # Sheet.table() を呼んだ時点で通常 Workbook が遅延オープン
         assert normal_calls, "通常 Workbook が遅延オープンされていない"
 

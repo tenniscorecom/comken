@@ -54,7 +54,7 @@ def main() -> None:
 
     output_path = config.FILES.OUTPUT_FOLDER / f"{today():%Y%m%d}_{BATCH_NAME}.xlsx"
     with Excel(output_path) as excel:
-        excel.create_data_sheet("PY_売上").create_table("PY_T_売上", table)
+        excel.create_sheet("PY_売上").create_table("PY_T_売上", table)
     logger.info("出力: %s", output_path)
     logger.info("%s 完了（%d 件）", BATCH_NAME, len(table))
 

@@ -16,7 +16,7 @@ class ExcelError(ComkenError):
 class SheetNotFoundError(ExcelError):
     """指定した名前のシートがない
 
-    発生箇所: Excel.sheet() / Excel.data_sheet()
+    発生箇所: Excel.sheet()
 
     対処:
         Excel を開いて、下のシート名（タブ）が変わっていないか確認する。変えた場合は元に戻す

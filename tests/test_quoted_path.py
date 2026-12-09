@@ -34,7 +34,7 @@ def test_excel_accepts_quoted_path_and_strips_quotes(tmp_path: Path) -> None:
     """引用符付きの文字列パスで Excel が開けて読める。"""
     path = tmp_path / "book.xlsx"
     with Excel(path) as excel:
-        excel.create_data_sheet("PY_顧客")
+        excel.create_sheet("PY_顧客")
 
     with Excel(_quoted(path), read_only=True) as excel:
         assert excel.list_sheets() == ["Sheet", "PY_顧客"]

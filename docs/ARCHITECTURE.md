@@ -145,7 +145,7 @@ Excel は VBA マクロで書かれていた業務の Python 置き換えが主�
 | `__init__.py` | 公開 API の集約（`Excel` / `Sheet` / `ExcelTable` / `Color`）。`ComputedValueReader` は **入れない**（内部用） |
 | `workbook.py` | `Excel` クラス本体。ブックのライフサイクル・作業コピー管理・COM 昇格の入口 |
 | `computed.py` | `ComputedValueReader`。`Excel` から委譲される「数式計算結果の読み取り」（キャッシュ済み値・未計算数式の検出） |
-| `sheet.py` | `Sheet` クラス。表示用シートのセル操作 |
+| `sheet.py` | `Sheet` クラス。シートのセル操作とテーブルの取得・作成 |
 | `table.py` | `ExcelTable` クラス。Excel の構造化テーブルへの読み書き |
 | `table_validation.py` | テーブル化の前提検証 |
 | `colors.py` | `Color` 定数 |

@@ -40,14 +40,6 @@ _FORBIDDEN_TABLE_CHARACTERS = frozenset("[]/\\:*?\"<>|'`#%@$&+={}~")
 logger = logging.getLogger(__name__)
 
 
-def _data_sheet_access_error(sheet_name: str, operation: str) -> ExcelError:
-    """データシートと表示用シートの責務違反のメッセージを組み立てる。"""
-    return ExcelError(
-        f"シート「{sheet_name}」では {operation} を使用できません。\n"
-        "データシートは table()、表示用シートはセル・範囲 API で操作してください。"
-    )
-
-
 def _invalid_table_name_error(name: str) -> ExcelError:
     """テーブル命名規則違反のメッセージを組み立てる。"""
     return ExcelError(
@@ -58,18 +50,13 @@ def _invalid_table_name_error(name: str) -> ExcelError:
 
 
 class Sheet:
-    """Excel シートのデータ領域または表示領域を操作する。"""
+    """Excel シートを操作する（テーブルの読み書き・セル・書式）。"""
 
     PY_TABLE_PREFIX = "PY_T_"
 
     def __init__(self, excel: Excel, worksheet: Worksheet) -> None:
         self._excel = excel
         self._worksheet = worksheet
-
-    @property
-    def is_data_sheet(self) -> bool:
-        """``PY_`` 接頭辞付きのデータシートか返す。"""
-        return self._excel._is_data_sheet_name(self._worksheet.title)
 
     def table(self, name: str | None = None) -> ExcelTable:
         """シートの Excel テーブルを返す。読み取り用の入口。
@@ -108,14 +95,17 @@ class Sheet:
     def create_table(self, name: str, table: Table, start_cell: str = "A1") -> ExcelTable:
         """Python管理用の実テーブルを新規作成する。
 
-        ``name`` は ``PY_T_`` で始まる名前だけを受け付ける。接頭辞は comken が
-        補わないので、呼び出し側が接頭辞込みで書く。
+        シート名は ``PY_``、``name`` は ``PY_T_`` で始まる名前だけを受け付ける
+        （Python が書き換える表を、ODBC や人が作った表と分けるため）。接頭辞は
+        comken が補わないので、呼び出し側が接頭辞込みで書く。
 
         ``start_cell`` は見出しの左上セルです。作成直後の Table はメモリ上の
         現在値で、Excel ファイルへの保存は Excel の save/with 契約で後から行います。
         """
-        if not self.is_data_sheet:
-            raise _data_sheet_access_error(self._worksheet.title, "create_table")
+        self._excel._ensure_python_sheet_name(
+            self._worksheet.title,
+            f'create_sheet("{self._excel.PY_PREFIX}{self._worksheet.title}")',
+        )
         self._ensure_python_table_name(
             name, f'create_table("{Sheet.PY_TABLE_PREFIX}{name}", table)'
         )
@@ -218,7 +208,7 @@ class Sheet:
 
     def write_value(self, cell: str, value: Any) -> None:
         """セルへ値を書き込む。"""
-        self._ensure_display_sheet("write_value")
+        self._excel._ensure_open()
         self._worksheet[cell] = value
         self._excel._mark_dirty()
         logger.debug("write_value: sheet=%s cell=%s", self._worksheet.title, cell)
@@ -231,7 +221,7 @@ class Sheet:
         数式セルでは保存済み計算値（無ければ COM で再計算）を返す。
         ``force_com=True`` でキャッシュを無視して Excel 実機で強制再計算させる。
         """
-        self._ensure_display_sheet("read_value")
+        self._excel._ensure_open()
         raw = self._worksheet[cell].value
         is_formula = isinstance(raw, str) and raw.startswith("=")
         if not is_formula and not force_com:
@@ -280,13 +270,13 @@ class Sheet:
         ``read_value`` は計算結果を返すため、もう数式の判定には使えない。
         ワークシートの生の値を直接見る。
         """
-        self._ensure_display_sheet("read_formula")
+        self._excel._ensure_open()
         value = self._worksheet[cell].value
         return value if isinstance(value, str) and value.startswith("=") else ""
 
     def write_range(self, cell_range: str, values: list[list[Any]]) -> None:
         """指定範囲へ二次元の値を書き込む。"""
-        self._ensure_display_sheet("write_range")
+        self._excel._ensure_open()
         cells = self._worksheet[cell_range]
         if len(cells) != len(values) or any(
             len(row) != len(value_row) for row, value_row in zip(cells, values, strict=False)
@@ -309,7 +299,7 @@ class Sheet:
         数式セルがある範囲では保存済み計算値、無ければ COM で再計算した値を返す。
         ``force_com=True`` でキャッシュを無視して Excel 実機で強制再計算させる。
         """
-        self._ensure_display_sheet("read_range")
+        self._excel._ensure_open()
         # ``self._worksheet[cell_range]`` は範囲の形に関わらず常に素の tuple を
         # 返し、``.min_row`` 等は持たない（``MultiCellRange`` にはならない）。
         # 以前はこれを ``hasattr`` で判定していたため常に外れ、複数セルの範囲でも
@@ -402,7 +392,7 @@ class Sheet:
 
             ids = sheet.read_column("G").column("お客様ID")
         """
-        self._ensure_display_sheet("read_column")
+        self._excel._ensure_open()
         self._validate_header_row(header_row)
         return self.read_range(
             f"{col}{header_row}:{col}{self._worksheet.max_row}", force_com=force_com
@@ -410,7 +400,7 @@ class Sheet:
 
     def read_used_range(self) -> tuple[str, str]:
         """使用範囲の左上と右下のセル参照を返す。"""
-        self._ensure_display_sheet("read_used_range")
+        self._excel._ensure_open()
         top_left = "A1"
         bottom_right = f"{num_to_col(self._worksheet.max_column)}{self._worksheet.max_row}"
         logger.debug(
@@ -450,7 +440,7 @@ class Sheet:
         Raises:
             TypeError: セル参照が不正な場合。
         """
-        self._ensure_display_sheet("format")
+        self._excel._ensure_open()
         target = self._worksheet[cell]
         font = copy(target.font)
         if bold is not None:
@@ -485,22 +475,17 @@ class Sheet:
 
     def set_background(self, cell: str, color: str) -> None:
         """セルの背景色を設定する。"""
-        self._ensure_display_sheet("set_background")
+        self._excel._ensure_open()
         self._worksheet[cell].fill = PatternFill("solid", fgColor=color.removeprefix("#"))
         self._excel._mark_dirty()
         logger.debug("set_background: sheet=%s cell=%s", self._worksheet.title, cell)
 
     def freeze_panes(self, cell: str) -> None:
         """指定セルより上・左の領域を固定表示する。"""
-        self._ensure_display_sheet("freeze_panes")
+        self._excel._ensure_open()
         self._worksheet.freeze_panes = cell
         self._excel._mark_dirty()
         logger.debug("freeze_panes: sheet=%s cell=%s", self._worksheet.title, cell)
-
-    def _ensure_display_sheet(self, operation: str) -> None:
-        self._excel._ensure_open()
-        if self.is_data_sheet:
-            raise _data_sheet_access_error(self._worksheet.title, operation)
 
     def iter_rows(self, *, header_row: int = 1) -> Iterator[Row]:
         """シートの行を 1 行ずつ ``{列名: 値}`` の dict で返すイテレーター。
@@ -528,14 +513,12 @@ class Sheet:
           ``read_only=False`` の Excel で呼ぶと ``ExcelError``
           （「``read_only=True`` で開いてください」）
         - ``with`` の中でだけ呼べる（``TableError``）
-        - 表示用シート（``PY_`` 接頭辞無し）でしか使えない
-          （データシートでは ``_ensure_display_sheet`` 由来のエラー）
 
         途中で ``break`` しても ``finally`` でストリーム Workbook を閉じるため、
         Windows でもファイルをリネームできる（キャッシュ版 Workbook ではないので
         ``Excel`` セッション内の他の ``read()`` 等は影響を受けない）。
         """
-        self._ensure_display_sheet("iter_rows")
+        self._excel._ensure_open()
         if not self._excel._read_only:
             raise _iter_rows_requires_read_only_error()
         self._validate_header_row(header_row)

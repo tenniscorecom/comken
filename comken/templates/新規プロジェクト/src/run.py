@@ -11,7 +11,7 @@ from comken import config
 
 logger = logging.getLogger(__name__)
 
-# Python が書き換えるデータシートとテーブルの名前。接頭辞は自分で付ける
+# Python が書き換えるシートとテーブルの名前。接頭辞は自分で付ける
 # （comken は接頭辞の有無を確かめて、無ければ止まる）
 SHEET = "PY_レポート"
 TABLE = "PY_T_レポート"
