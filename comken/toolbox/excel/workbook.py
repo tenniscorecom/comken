@@ -25,7 +25,7 @@ from comken.core.files import atomic_write
 from comken.core.files.ops import copy_to_local_if_large, to_path
 from comken.core.table.model import Table
 from comken.core.timer import measure
-from comken.core.types import TypeMap
+from comken.core.types import Row, TypeMap
 from comken.exceptions import (
     ComkenFileNotFoundError,
     ExcelError,
@@ -53,8 +53,9 @@ def _engine_not_supported_error(operation: str) -> TableError:
     """``TableError`` の「engine='com' で openpyxl 専用 API を呼んだ」文言。"""
     return TableError(
         f"engine='com' では excel.{operation}() は使えません。"
-        "Sheet 系の API は openpyxl 経路で開いてください。"
-        "\n対処: 対象が読み取り専用でないか、指定したテーブル名が正しいか確認してください。"
+        "Sheet 系の API と書き込みは openpyxl 経路で開いてください。"
+        "\n対処: Excel(path) のように engine を指定せずに開いてください"
+        "（読むだけなら engine='com' でも excel.read_table() / excel.read() が使えます）。"
     )
 
 
@@ -64,7 +65,7 @@ def _engine_openpyxl_only_error(operation: str) -> TableError:
         f"engine='openpyxl' では excel.{operation}() は使えません。"
         f"engine='com' で開いた Excel インスタンス、または "
         f"excel.com_handler.{operation}() を使ってください。"
-        "\n対処: 対象が読み取り専用でないか、指定したテーブル名が正しいか確認してください。"
+        "\n対処: Excel(path, engine='com') で開いてください。"
     )
 
 
@@ -1024,7 +1025,7 @@ class Excel:
         （COM の ``1001.0`` は ``1001`` に、日時はタイムゾーンなしにそろえる）。
         値の規則は ``Sheet.table(name).read()`` と同じ（``types`` に無い列は文字列）。
 
-        書き込む（``replace`` / ``append``）ときは ``sheet("PY_…").table("PY_T_…")`` を使う。
+        書き込むときは ``replace_table`` / ``append_table`` / ``write`` を使う。
 
         Args:
             name: Excel のテーブル名（接頭辞は補わない）。
@@ -1051,11 +1052,78 @@ class Excel:
             table = table_from_rows(rows, self._types, name)
             logger.debug("read_table を実行しました (COM): table=%s rows=%d", name, len(table))
             return table
+        return self._excel_table(name, "read_table").read(force_com=force_com)
+
+    def replace_table(
+        self,
+        name: str,
+        rows: list[Row] | Table,
+        *,
+        allow_formula_overwrite: bool = False,
+    ) -> None:
+        """テーブル名だけで指定して、テーブルの中身全体を置き換える。
+
+        ``read_table`` と同じく、テーブル名はブック全体で一意なのでシート名は要らない。
+        中身は ``ExcelTable.replace`` と同じ（既存の見出しに無い列・人が入れた数式で止まる、
+        シート ``PY_``・テーブル ``PY_T_`` でなければ ``ExcelError``）。テーブルがまだ無いときは
+        ``write(sheet_name, table_name, table)`` で作る。
+
+        Args:
+            name: テーブル名（``PY_T_`` 始まり）。
+            rows: 新しい中身。
+            allow_formula_overwrite: ``True`` で、人が入れた数式を値で上書きしてよい。
+
+        Raises:
+            TableError: ``engine='com'`` で開いたとき（書き込みは openpyxl だけ）。
+            ExcelError: テーブルが無い、接頭辞が無い、見出しに無い列がある、数式がある。
+        """
+        if self._engine == "com":
+            self._ensure_open()
+            raise _engine_not_supported_error("replace_table")
+        table = self._excel_table(name, "replace_table")
+        table.replace(rows, allow_formula_overwrite=allow_formula_overwrite)
+
+    def append_table(
+        self,
+        name: str,
+        rows: list[Row] | Row | Table,
+        *,
+        allow_formula_overwrite: bool = False,
+    ) -> None:
+        """テーブル名だけで指定して、テーブルの末尾へ行を足す。
+
+        中身は ``ExcelTable.append`` と同じ（シート ``PY_``・テーブル ``PY_T_`` でなければ
+        ``ExcelError``）。
+
+        Args:
+            name: テーブル名（``PY_T_`` 始まり）。
+            rows: 足す行（``Table``、1 行の dict、行のリスト）。
+            allow_formula_overwrite: ``True`` で、数式の列にも値を書いてよい。
+
+        Raises:
+            TableError: ``engine='com'`` で開いたとき（書き込みは openpyxl だけ）。
+            ExcelError: テーブルが無い、接頭辞が無い、数式の列に値を書こうとした。
+        """
+        if self._engine == "com":
+            self._ensure_open()
+            raise _engine_not_supported_error("append_table")
+        table = self._excel_table(name, "append_table")
+        table.append(rows, allow_formula_overwrite=allow_formula_overwrite)
+
+    def _excel_table(self, name: str, operation: str) -> ExcelTable:
+        """テーブル名から ``ExcelTable`` を探す（openpyxl のとき。シートは問わない）。"""
+        self._ensure_open()
         self._ensure_normal_workbook()
         assert self._workbook is not None
         for worksheet in self._workbook.worksheets:
             if name in worksheet.tables:
-                return ExcelTable(self, worksheet, name).read(force_com=force_com)
+                logger.debug(
+                    "%s: テーブルを見つけました: table=%s sheet=%s",
+                    operation,
+                    name,
+                    worksheet.title,
+                )
+                return ExcelTable(self, worksheet, name)
         names = [table for worksheet in self._workbook.worksheets for table in worksheet.tables]
         raise ExcelError(
             f"テーブルが見つかりません: {name}  存在するテーブル: {names}\n"

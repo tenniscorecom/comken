@@ -530,7 +530,7 @@ CSV / Excel / Access などを ``Table`` に統一して読む。CSV は ``CSV.r
 Excel は ``Excel.read_table("テーブル名")`` で ``Table`` を取得し、転記は
 メソッド ``Table.transfer_from()`` 1 回の呼び出しで済ませる。
 **Excel の読み取りは接頭辞が無くてもできる**（ODBC や人が作った表を読むときは
-``Excel.sheet("Sheet1").table("クエリ1").read()``）。接頭辞が要るのは
+``Excel.read_table("クエリ1")``）。接頭辞が要るのは
 Python が書き換えるときだけ。
 別に ``transfer`` を import しなくても ``Table`` から直接呼べ、
 ``excel_table.transfer_from(csv_table, ...)`` と書けて

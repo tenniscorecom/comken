@@ -1602,19 +1602,27 @@ Python が書き換える表を分けること。セルへの書き込みは表�
 **変わったこと**: `sheet()` で名前を省略できるのは、ブックにシートが 1 枚だけのとき（以前は「表示用
 シートが 1 枚だけ」）。
 
-## 63. `Excel.read_table(name)` を足し、COM で読んだ値を openpyxl とそろえた（2026-12-09）
+## 63. 表をテーブル名だけで読み書きできるようにし、COM で読んだ値を openpyxl とそろえた（2026-12-09）
 
-`engine="com"` では `sheet()` が使えないので、テーブルを名前で読めず、シートの使用範囲全体を読む
-`read(sheet_name)` しかなかった。タイトル行や別の表があるシートでは狙った表だけを取れず、engine を
-変えると読み方も書き直しになっていた。
+読み方・書き方がばらばらだった。読むのは openpyxl なら `sheet("…").table("…").read()`、
+`engine="com"` では `sheet()` が使えずシート全体を読む `read(sheet_name)` だけ。書くのは
+`write(sheet_name, table_name, table)` と `sheet("…").table("…").replace()` / `append()` が混在していた。
+タイトル行や別の表があるシートを COM で読むと狙った表だけを取れず、engine を変えると読み方も
+書き直しになっていた。
 
-**テーブル名だけで読む `read_table(name)` を、両方の engine に用意した。** Excel のテーブル名はブック
-全体で一意なので、シート名を書かなくても 1 つに決まる。値の規則（見出しの検査・空行を除く・`types`
-に無い列は文字列）は `ExcelTable.read()` と同じ関数（`table_from_rows`）を通す。
+**`Excel` に、テーブル名だけで扱う `read_table` / `replace_table` / `append_table` を置いた。** Excel の
+テーブル名はブック全体で一意なので、シート名を書かなくても 1 つに決まる。シート名が要るのは
+`write` で表を新しく作るときだけ。Access の `db.read_table("T_…")` と同じ並びにした。
+`read_table` は両方の engine で使え、値の規則（見出しの検査・空行を除く・`types` に無い列は文字列）は
+`ExcelTable.read()` と同じ関数（`table_from_rows`）を通す。書き込みは openpyxl だけ。
 
 **COM に `Sheet` 全体を対応させる案は採らなかった。** `Sheet` はセル・書式・テーブル作成まで
 openpyxl 前提で、COM で作り直すと大きい。COM を使うのは重いブックを読むときなので、読む入口を
-共通にすれば足りる。書き込みは今まで通り openpyxl の `sheet().table()`。
+共通にすれば足りる。
+
+**`excel.table(name)` が `ExcelTable` を返す形も採らなかった。** COM では `ExcelTable`（openpyxl の
+シートを持つ）を作れず、COM 用に読むだけの別クラスが要る。メソッドにすれば、COM で書こうとしたとき
+「engine='com' では使えません」と同じ場所で止められる。
 
 **COM の値をそろえた。** COM は整数も `1001.0`、日時はタイムゾーン付きで返すため、同じセルでも
 engine によって `"1001"` と `"1001.0"` に分かれていた（openpyxl 経路の `ExcelTable.read()` でも、数式の

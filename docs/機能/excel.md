@@ -15,10 +15,22 @@ with Excel("顧客.xlsx", read_only=True) as excel:
     rows = excel.read_table("PY_T_顧客")  # テーブル名だけで読める
 ```
 
-## 表を読む（`read_table`）
+## 表を名前で読み書きする
 
-**表を読むときは `excel.read_table("テーブル名")`。** Excel のテーブル名はブック全体で重複しないので、
-シート名は要らない。`engine="openpyxl"`（既定）でも `engine="com"` でも同じ書き方・同じ値で読める。
+**表はテーブル名だけで指定する。** Excel のテーブル名はブック全体で重複しないので、シート名は要らない
+（シート名が要るのは、`write` で表を新しく作るときだけ）。Access の `db.read_table("T_…")` と同じ並び。
+
+| やりたいこと | 書き方 | engine="com" |
+|---|---|---|
+| 読む | `excel.read_table("顧客")` | 使える（同じ値） |
+| 中身を全部置き換える | `excel.replace_table("PY_T_顧客", table)` | 使えない（`TableError`） |
+| 末尾に足す | `excel.append_table("PY_T_顧客", rows)` | 使えない |
+| 無ければ作り、あれば置き換える | `excel.write("PY_顧客", "PY_T_顧客", table)` | 使えない |
+
+書き込みは、シート `PY_`・テーブル `PY_T_` の表だけ（それ以外は `ExcelError`）。
+数式を値で上書きしてよいときは `allow_formula_overwrite=True` を渡す（`replace_table` / `append_table`）。
+
+読むときは `engine="openpyxl"`（既定）でも `engine="com"` でも同じ書き方・同じ値で読める。
 
 ```python
 with Excel("顧客.xlsx", read_only=True) as excel:
@@ -36,7 +48,6 @@ with Excel("重い.xlsx", engine="com", local_copy=False) as excel:
 
 - COM は整数も `1001.0` で返し、日時にタイムゾーンが付くが、`Excel` は openpyxl で読んだときと同じ
   `1001` / タイムゾーンなしの日時にそろえて返す（`read` / `read_table` / 数式のための COM 切り替えのどれでも）
-- **書き込む**（`replace` / `append`）ときは `excel.sheet("PY_…").table("PY_T_…")` を使う
 
 ## どのクラスを使うか
 
@@ -103,7 +114,7 @@ with Excel("顧客.xlsx", read_only=True) as excel:
     rows = excel.read_table("クエリ1")
 ```
 
-**書き込みは自分の接頭辞の表だけ。** `ExcelTable.replace()` / `append()` は
+**書き込みは自分の接頭辞の表だけ。** `replace_table()` / `append_table()`（`ExcelTable.replace()` / `append()` も）は
 書き込み前に「シートが `PY_` で始まり、テーブルが `PY_T_` で始まる」を確かめ、
 違えば `ExcelError` で止まる（他の仕組みが作った表へ Python が書き込まないため）。
 
@@ -264,7 +275,7 @@ with Excel("重い.xlsx", engine="com", local_copy=False) as excel:
 
 | 使える | 使えない |
 |---|---|
-| `read()`・`read_table()`・`list_sheets()`・`count_sheets()`・`last_row(sheet_name)`・`has_sheet(name)`・`excel.com_handler`（`run_macro` / `refresh_all` / `save_as` などの COM 固有 API への入口） | `sheet()`・`create_sheet()`・`find_sheet()`・`save()`・`run_macro()`・`convert_range_to_table()` |
+| `read()`・`read_table()`・`list_sheets()`・`count_sheets()`・`last_row(sheet_name)`・`has_sheet(name)`・`excel.com_handler`（`run_macro` / `refresh_all` / `save_as` などの COM 固有 API への入口） | `sheet()`・`create_sheet()`・`find_sheet()`・`write()`・`replace_table()`・`append_table()`・`save()`・`run_macro()`・`convert_range_to_table()` |
 
 - pywin32 が無い PC では `engine="com"` 自体を import 段階で使えない。openpyxl 経路は
   pywin32 非依存なので、普段は `engine="openpyxl"` のままで良い。

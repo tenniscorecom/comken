@@ -1,4 +1,4 @@
-"""``Excel.read_table(name)`` — テーブル名だけで読む（openpyxl / COM 共通）のテスト。"""
+"""テーブル名だけで読み書きする read_table / replace_table / append_table のテスト。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ import pytest
 from openpyxl import Workbook
 from openpyxl.worksheet.table import Table as OpenPyXLTable
 
-from comken.exceptions import ExcelError
+from comken.core.table import Table
+from comken.exceptions import ExcelError, TableError
 from comken.toolbox.excel import Excel
 
 
@@ -58,6 +59,42 @@ class TestOpenpyxl:
         assert "テーブルが見つかりません: 顧客" in message
         assert "クエリ1" in message
         assert "PY_T_顧客" in message
+
+
+class TestWriteByName:
+    def test_replace_table_finds_sheet_by_table_name(self, tmp_path) -> None:
+        path = tmp_path / "book.xlsx"
+        _make_book(path)
+
+        with Excel(path) as excel:
+            excel.replace_table("PY_T_顧客", Table(["ID", "担当"], [{"ID": 2001, "担当": "高橋"}]))
+        with Excel(path, read_only=True) as excel:
+            assert excel.read_table("PY_T_顧客") == [{"ID": "2001", "担当": "高橋"}]
+
+    def test_append_table_adds_rows(self, tmp_path) -> None:
+        path = tmp_path / "book.xlsx"
+        _make_book(path)
+
+        with Excel(path) as excel:
+            excel.append_table("PY_T_顧客", {"ID": 1002, "担当": "高橋"})
+        with Excel(path, read_only=True) as excel:
+            assert excel.read_table("PY_T_顧客").column("担当") == ["佐藤", "高橋"]
+
+    @pytest.mark.parametrize("method", ["replace_table", "append_table"])
+    def test_table_without_prefix_is_not_written(self, tmp_path, method: str) -> None:
+        """ODBC・人が作った表（接頭辞なし）へは、名前で指定しても書き込まない。"""
+        path = tmp_path / "book.xlsx"
+        _make_book(path)
+
+        with Excel(path) as excel, pytest.raises(ExcelError, match="PY_"):
+            getattr(excel, method)("クエリ1", [{"ID": 1, "名前": "x"}])
+
+    def test_missing_table_lists_existing_names(self, tmp_path) -> None:
+        path = tmp_path / "book.xlsx"
+        _make_book(path)
+
+        with Excel(path) as excel, pytest.raises(ExcelError, match="クエリ1"):
+            excel.replace_table("PY_T_無い", Table(["ID"], []))
 
 
 # ---- COM（Excel 実機を使わず、ListObject を偽物で差し込む） ----
@@ -130,6 +167,13 @@ class TestCom:
 
         with pytest.raises(ExcelError, match="同じ見出し"):
             _com_excel(tmp_path, handler).read_table("顧客")
+
+    @pytest.mark.parametrize("method", ["replace_table", "append_table"])
+    def test_write_is_refused(self, tmp_path, method: str) -> None:
+        handler = _com_handler_with_tables(_fake_list_object("PY_T_顧客", (("ID",),)))
+
+        with pytest.raises(TableError, match="openpyxl"):
+            getattr(_com_excel(tmp_path, handler), method)("PY_T_顧客", [{"ID": 1}])
 
 
 @pytest.mark.parametrize(

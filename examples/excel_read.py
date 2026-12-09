@@ -25,7 +25,8 @@ logger = logging.getLogger(__name__)
 
 def main() -> None:
     with Excel(EXCEL_PATH) as excel:
-        excel.create_sheet(SHEET_NAME).create_table(
+        excel.write(
+            SHEET_NAME,
             TABLE_NAME,
             Table(
                 ["商品コード", "商品名", "在庫数"],
@@ -37,7 +38,7 @@ def main() -> None:
         )
 
     with Excel(EXCEL_PATH, read_only=True) as excel:
-        records = excel.sheet(SHEET_NAME).table().read()
+        records = excel.read_table(TABLE_NAME)
 
     logger.info("辞書で読んだ先頭行: %s", records[0])
     logger.info("読み取り: %d 件", len(records))
