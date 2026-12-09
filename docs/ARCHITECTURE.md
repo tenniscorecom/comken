@@ -20,31 +20,31 @@
 
 ## 2. レイヤー構成
 
-層は **直下 / core / toolbox / services** の 4 段。
+層は上から **services / toolbox / core / 直下** の 4 段。
 
 | 層 | 役割 | 主な置き場 |
 |---|---|---|
-| 直下 | 何にも依存しない共通語彙（例外・実行モード） | `comken/exceptions/`・`comken/runtime.py` |
-| core | 直下にだけ依存する部品（外にあるものを触らない） | `comken/core/` 配下 |
-| toolbox | 外にあるもの（Excel・CSV・ブラウザ・Salesforce 等）を触る道具 | `comken/toolbox/` 配下 |
 | services | core / toolbox の機能を組み合わせて、まとまった業務処理を実現する | `comken/services/`（現在 `salesforce_downloader` など） |
+| toolbox | 外にあるもの（Excel・CSV・ブラウザ・Salesforce 等）を触る道具 | `comken/toolbox/` 配下 |
+| core | 直下にだけ依存する部品（外にあるものを触らない） | `comken/core/` 配下 |
+| 直下 | 何にも依存しない共通語彙（例外・実行モード） | `comken/exceptions/`・`comken/runtime.py` |
 
 **services には複数プロジェクトから読む側（履歴の読み書き・履歴 CSV の列定義・契約として共有するパス等）だけを置く。** 実際にレコードを fetch する / ブラウザを起動する / Outlook を操作するといった **実行の** コードは comken には置かず、各プロジェクト（`Salesforceレポートダウンローダー`・`顧客前日差分` 等）の責務にする。comken が Salesforce レポートを直接取りに行くと、プロジェクト側の管理表や RPA 基盤の入口と二重になり、片方を直したときにもう片方が古いまま動き続けて検知できなくなるため。services に書くのは「プロジェクトAとBが同じ履歴CSVを矛盾なく共有する」ための共通語彙（読み書き・列・ロック・置き場所）に限定する。
 
-依存方向は **下から上にだけ向ける**。上の層は下の層に依存してよいが、下の層は上の層に依存しない。
+依存は **上から下へだけ向ける**。上の層は下の層に依存してよいが、下の層は上の層に依存しない。
 
 ```mermaid
-flowchart BT
-    root["直下<br/>exceptions・runtime"]
-    core["core<br/>外を触らない部品"]
-    toolbox["toolbox<br/>Excel・CSV・ブラウザ・Salesforce など外を触る道具"]
-    services["services<br/>複数プロジェクトで共有する読む側"]
+flowchart TD
     project["利用プロジェクト"]
-    core --> root
-    toolbox --> core
-    services --> toolbox
+    services["services<br/>複数プロジェクトで共有する読む側"]
+    toolbox["toolbox<br/>Excel・CSV・ブラウザ・Salesforce など外を触る道具"]
+    core["core<br/>外を触らない部品"]
+    root["直下<br/>exceptions・runtime"]
     project --> services
     project --> toolbox
+    services --> toolbox
+    toolbox --> core
+    core --> root
 ```
 
 矢印は「import してよい向き」。上の層は、矢印をたどった先の層すべてを import してよい（例: toolbox → 直下）。
