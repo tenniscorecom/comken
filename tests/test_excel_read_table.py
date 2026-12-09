@@ -1,0 +1,149 @@
+"""``Excel.read_table(name)`` — テーブル名だけで読む（openpyxl / COM 共通）のテスト。"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+from openpyxl import Workbook
+from openpyxl.worksheet.table import Table as OpenPyXLTable
+
+from comken.exceptions import ExcelError
+from comken.toolbox.excel import Excel
+
+
+def _make_book(path: Path) -> None:
+    """2 枚のシートに 1 つずつテーブルがあるブックを作る。"""
+    workbook = Workbook()
+    first = workbook.active
+    assert first is not None
+    first.title = "Sheet1"
+    first.append(["タイトル行（表の外）"])
+    first.append(["ID", "名前"])
+    first.append([1001, "山田"])
+    first.add_table(OpenPyXLTable(displayName="クエリ1", ref="A2:B3"))
+    second = workbook.create_sheet("PY_顧客")
+    second.append(["ID", "担当"])
+    second.append([1001, "佐藤"])
+    second.add_table(OpenPyXLTable(displayName="PY_T_顧客", ref="A1:B2"))
+    workbook.save(path)
+
+
+class TestOpenpyxl:
+    def test_reads_table_on_any_sheet_by_name_only(self, tmp_path) -> None:
+        path = tmp_path / "book.xlsx"
+        _make_book(path)
+
+        with Excel(path, read_only=True) as excel:
+            assert excel.read_table("クエリ1") == [{"ID": "1001", "名前": "山田"}]
+            assert excel.read_table("PY_T_顧客") == [{"ID": "1001", "担当": "佐藤"}]
+
+    def test_same_result_as_sheet_table_read(self, tmp_path) -> None:
+        path = tmp_path / "book.xlsx"
+        _make_book(path)
+
+        with Excel(path, read_only=True, types={"ID": int}) as excel:
+            assert excel.read_table("クエリ1") == excel.sheet("Sheet1").table("クエリ1").read()
+
+    def test_missing_table_lists_existing_names(self, tmp_path) -> None:
+        path = tmp_path / "book.xlsx"
+        _make_book(path)
+
+        with Excel(path, read_only=True) as excel, pytest.raises(ExcelError) as caught:
+            excel.read_table("顧客")
+
+        message = str(caught.value)
+        assert "テーブルが見つかりません: 顧客" in message
+        assert "クエリ1" in message
+        assert "PY_T_顧客" in message
+
+
+# ---- COM（Excel 実機を使わず、ListObject を偽物で差し込む） ----
+
+win32com = pytest.importorskip("win32com")
+
+from comken.toolbox.windows.excel_com import (  # noqa: E402
+    ExcelCOMHandler,
+    to_plain_value,
+)
+
+
+def _fake_list_object(name: str, values: tuple[tuple[object, ...], ...]) -> MagicMock:
+    list_object = MagicMock()
+    list_object.Name = name
+    list_object.Range.Value = values
+    return list_object
+
+
+def _com_handler_with_tables(*list_objects: MagicMock) -> ExcelCOMHandler:
+    """``_wb.Worksheets[*].ListObjects`` だけを持つ ``ExcelCOMHandler`` を作る。"""
+    worksheet = MagicMock()
+    worksheet.ListObjects = list(list_objects)
+    handler = ExcelCOMHandler.__new__(ExcelCOMHandler)
+    handler._wb = MagicMock()
+    handler._wb.Worksheets = [worksheet]
+    return handler
+
+
+def _com_excel(tmp_path, handler: ExcelCOMHandler, *, types=None) -> Excel:
+    path = tmp_path / "book.xlsx"
+    path.write_bytes(b"")
+    excel = Excel(path, engine="com", local_copy=False, types=types)
+    excel._com_handler = handler
+    excel._is_open = True
+    excel._is_closed = False
+    return excel
+
+
+class TestCom:
+    def test_reads_like_openpyxl(self, tmp_path) -> None:
+        """COM の 1001.0 は openpyxl と同じ "1001" になり、空の行は除かれる。"""
+        handler = _com_handler_with_tables(
+            _fake_list_object(
+                "顧客",
+                (("ID", "名前", "金額"), (1001.0, "山田", 1.5), (None, None, None)),
+            )
+        )
+
+        result = _com_excel(tmp_path, handler).read_table("顧客")
+
+        assert result == [{"ID": "1001", "名前": "山田", "金額": "1.5"}]
+
+    def test_typed_column_gets_int_not_float(self, tmp_path) -> None:
+        handler = _com_handler_with_tables(_fake_list_object("顧客", (("ID",), (1001.0,))))
+
+        result = _com_excel(tmp_path, handler, types={"ID": lambda value: value}).read_table("顧客")
+
+        assert result.column("ID") == [1001]
+        assert type(result.column("ID")[0]) is int
+
+    def test_missing_table_lists_existing_names(self, tmp_path) -> None:
+        handler = _com_handler_with_tables(_fake_list_object("クエリ1", (("ID",),)))
+
+        with pytest.raises(ExcelError, match=r"顧客.*クエリ1"):
+            _com_excel(tmp_path, handler).read_table("顧客")
+
+    def test_duplicate_header_raises(self, tmp_path) -> None:
+        handler = _com_handler_with_tables(_fake_list_object("顧客", (("ID", "ID"), (1.0, 2.0))))
+
+        with pytest.raises(ExcelError, match="同じ見出し"):
+            _com_excel(tmp_path, handler).read_table("顧客")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (1001.0, 1001),
+        (1.5, 1.5),
+        ("1001.0", "1001.0"),
+        (None, None),
+        (datetime(2026, 12, 9, 10, 30, tzinfo=UTC), datetime(2026, 12, 9, 10, 30)),  # noqa: DTZ001
+    ],
+)
+def test_to_plain_value(value: object, expected: object) -> None:
+    result = to_plain_value(value)
+
+    assert result == expected
+    assert type(result) is type(expected)

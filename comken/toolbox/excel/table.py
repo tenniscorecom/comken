@@ -4,14 +4,15 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 from openpyxl.formula.translate import Translator
 from openpyxl.utils.cell import range_boundaries
 from openpyxl.worksheet.worksheet import Worksheet
 
 from comken.core.table.model import Table
-from comken.core.types import Value
+from comken.core.types import TypeMap, Value
 from comken.exceptions import ExcelError, InvalidTableInputError, TableError
 
 if TYPE_CHECKING:
@@ -97,6 +98,44 @@ def _table_column_mismatch_error(table_name: str, missing: list[str]) -> ExcelEr
     )
 
 
+def table_from_rows(rows: Sequence[tuple[Any, ...]], types: TypeMap, label: str) -> Table:
+    """テーブル範囲の行（1行目が見出し）から ``Table`` を作る。
+
+    ``ExcelTable.read`` と ``Excel.read_table`` の COM 経路が使う。エンジンが違っても
+    同じ規則で ``Table`` にするため、ここに 1 か所にまとめる。
+
+    - 見出しに空のセル・重複があれば ``ExcelError``
+    - 全部空の行は除く
+    - ``types`` にある列は値をそのまま渡して変換し、それ以外の列は ``str`` にする
+      （空は ``""``）
+
+    Args:
+        rows: 見出し行を含む行のリスト。
+        types: 列名 → 変換関数（``Excel(types=...)``）。
+        label: エラーメッセージに出す名前（シート名など）。
+    """
+    if not rows:
+        raise ExcelError(_empty_excel_table_message(label, "テーブル範囲を読み取れませんでした"))
+    # ref が定義する列数をそのまま使う。末尾の空見出しを切り捨てると、
+    # テーブル定義の壊れを見逃し、後ろの列データを失うため。
+    headers = list(rows[0])
+    empty_columns = [index for index, header in enumerate(headers, 1) if header is None]
+    if empty_columns:
+        raise ExcelError(_empty_header_message(empty_columns))
+    duplicate_headers = [header for header in dict.fromkeys(headers) if headers.count(header) > 1]
+    if duplicate_headers:
+        raise ExcelError(_duplicate_header_message(duplicate_headers))
+    result = [
+        {
+            str(header): ("" if value is None else value if str(header) in types else str(value))
+            for header, value in zip(headers, row, strict=True)
+        }
+        for row in rows[1:]
+        if any(value is not None for value in row)
+    ]
+    return Table([str(header) for header in headers], result, types=types)
+
+
 class ExcelTable:
     """Excel のテーブルを1つの表として操作する。
 
@@ -162,45 +201,15 @@ class ExcelTable:
                     min_row=min_row, max_row=max_row, min_col=min_col, max_col=max_col
                 )
             ]
-        if not rows:
-            raise ExcelError(
-                _empty_excel_table_message(
-                    self._worksheet.title, "テーブル範囲を読み取れませんでした"
-                )
-            )
-        # ref が定義する列数をそのまま使う。末尾の空見出しを切り捨てると、
-        # テーブル定義の壊れを見逃し、後ろの列データを失うため。
-        headers = list(rows[0])
-        empty_columns = [index for index, header in enumerate(headers, 1) if header is None]
-        if empty_columns:
-            raise ExcelError(_empty_header_message(empty_columns))
-        duplicate_headers = [
-            header for header in dict.fromkeys(headers) if headers.count(header) > 1
-        ]
-        if duplicate_headers:
-            raise ExcelError(_duplicate_header_message(duplicate_headers))
-        result = [
-            {
-                str(header): (
-                    ""
-                    if value is None
-                    else value
-                    if str(header) in self._excel._types
-                    else str(value)
-                )
-                for header, value in zip(headers, row, strict=True)
-            }
-            for row in rows[1:]
-            if any(value is not None for value in row)
-        ]
+        table = table_from_rows(rows, self._excel._types, self._worksheet.title)
         logger.debug(
             "ExcelTable.read: 読み込み完了: sheet=%s table=%s columns=%d rows=%d",
             self._worksheet.title,
             self._name,
-            len(headers),
-            len(result),
+            len(table.columns),
+            len(table),
         )
-        return Table([str(header) for header in headers], result, types=self._excel._types)
+        return table
 
     def replace(
         self,

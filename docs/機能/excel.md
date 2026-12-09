@@ -12,8 +12,31 @@ with Excel("顧客.xlsx") as excel:
     excel.write("PY_顧客", "PY_T_顧客", Table(["顧客ID", "氏名"], [{"顧客ID": "001", "氏名": "山田"}]))
 
 with Excel("顧客.xlsx", read_only=True) as excel:
-    rows = excel.sheet("PY_顧客").table("PY_T_顧客").read()
+    rows = excel.read_table("PY_T_顧客")  # テーブル名だけで読める
 ```
+
+## 表を読む（`read_table`）
+
+**表を読むときは `excel.read_table("テーブル名")`。** Excel のテーブル名はブック全体で重複しないので、
+シート名は要らない。`engine="openpyxl"`（既定）でも `engine="com"` でも同じ書き方・同じ値で読める。
+
+```python
+with Excel("顧客.xlsx", read_only=True) as excel:
+    customers = excel.read_table("顧客")
+
+with Excel("重い.xlsx", engine="com", local_copy=False) as excel:
+    customers = excel.read_table("顧客")  # 同じ書き方
+```
+
+| | `read_table("名前")` | `read("シート名")` |
+|---|---|---|
+| 読む範囲 | テーブルの範囲だけ（表の外のタイトル行などは混ざらない） | シートの使用範囲全体 |
+| 値 | `types=` に無い列は文字列（`Sheet.table().read()` と同じ） | セルの値のまま |
+| engine | openpyxl / COM の両方で同じ | openpyxl / COM の両方で同じ |
+
+- COM は整数も `1001.0` で返し、日時にタイムゾーンが付くが、`Excel` は openpyxl で読んだときと同じ
+  `1001` / タイムゾーンなしの日時にそろえて返す（`read` / `read_table` / 数式のための COM 切り替えのどれでも）
+- **書き込む**（`replace` / `append`）ときは `excel.sheet("PY_…").table("PY_T_…")` を使う
 
 ## どのクラスを使うか
 
@@ -72,12 +95,12 @@ with Excel("一覧.xlsx", read_only=True) as excel:
 
 ### 読むだけの表は接頭辞が無くても読める
 
-`Sheet.table()` は**どのシートでも**呼べる。接頭辞は補わず、渡された名前をそのまま
-探すので、ODBC のクエリや人が作った表も `table("クエリ1")` で読み取れる。
+接頭辞は補わず、渡された名前をそのまま探すので、ODBC のクエリや人が作った表も
+`read_table("クエリ1")` で読み取れる。
 
 ```python
 with Excel("顧客.xlsx", read_only=True) as excel:
-    rows = excel.sheet("Sheet1").table("クエリ1").read()
+    rows = excel.read_table("クエリ1")
 ```
 
 **書き込みは自分の接頭辞の表だけ。** `ExcelTable.replace()` / `append()` は
@@ -118,7 +141,8 @@ with Excel("顧客.xlsx") as excel:
 | `Sheet.read_value(cell)` | 1セル | 値 | COM で計算する | 特定のセルを1つ読む |
 | `Sheet.read_range(...)` | 指定した範囲 | `Table` | COM で計算する | 範囲を表として読む |
 | `Excel.read(sheet_name)` | シートの使用範囲全体 | `Table` | COM で計算する | 見出し付きのシートを丸ごと読む |
-| `ExcelTable.read()` | 構造化テーブルの中だけ | `Table` | COM で計算する | `table("名前")` の表を読む |
+| `Excel.read_table(name)` | 構造化テーブルの中だけ | `Table` | COM で計算する | テーブル名だけで読む（engine によらず同じ） |
+| `ExcelTable.read()` | 構造化テーブルの中だけ | `Table` | COM で計算する | `sheet(…).table("名前")` の表を読む |
 | `Sheet.read_column(col)` | 1列 | `Table` | COM で計算する | 同名の見出しが複数ある列を1本ずつ読む |
 | `Sheet.iter_rows()` | シート全体を1行ずつ | 行の `dict` を1つずつ | `ExcelError` で止まる | 数万件以上の大きなシート |
 | `Sheet.read_formula(cell)` | 1セル | 数式の文字列 | — | 数式かどうかを調べる |
@@ -240,7 +264,7 @@ with Excel("重い.xlsx", engine="com", local_copy=False) as excel:
 
 | 使える | 使えない |
 |---|---|
-| `read()`・`list_sheets()`・`count_sheets()`・`last_row(sheet_name)`・`has_sheet(name)`・`excel.com_handler`（`run_macro` / `refresh_all` / `save_as` などの COM 固有 API への入口） | `sheet()`・`create_sheet()`・`find_sheet()`・`save()`・`run_macro()`・`convert_range_to_table()` |
+| `read()`・`read_table()`・`list_sheets()`・`count_sheets()`・`last_row(sheet_name)`・`has_sheet(name)`・`excel.com_handler`（`run_macro` / `refresh_all` / `save_as` などの COM 固有 API への入口） | `sheet()`・`create_sheet()`・`find_sheet()`・`save()`・`run_macro()`・`convert_range_to_table()` |
 
 - pywin32 が無い PC では `engine="com"` 自体を import 段階で使えない。openpyxl 経路は
   pywin32 非依存なので、普段は `engine="openpyxl"` のままで良い。

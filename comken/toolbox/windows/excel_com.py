@@ -14,6 +14,7 @@ openpyxl では対応できない以下の操作に使う:
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
@@ -204,6 +205,31 @@ class ExcelCOMHandler(FileBase):
         """指定シートの矩形範囲だけを計算済みの値で返す。"""
         return _range_values(
             self._sheet(sheet_name), int(min_row), int(min_col), int(max_row), int(max_col)
+        )
+
+    @measure
+    def read_table_rows(self, table_name: str) -> list[tuple[Any, ...]]:
+        """Excel のテーブル（ListObject）の範囲を、見出し行を含む行のリストで返す。
+
+        テーブル名はブック全体で重複しないので、シート名は要らない。値は COM が
+        返したまま（数値は ``float``）。``Table`` にするのは呼び出し側
+        （``Excel.read_table``）。
+
+        Args:
+            table_name: Excel のテーブル名。
+
+        Raises:
+            ExcelError: その名前のテーブルがブックに無いとき（あるテーブル名を出す）。
+        """
+        names: list[str] = []
+        for worksheet in self._wb.Worksheets:
+            for list_object in worksheet.ListObjects:
+                if list_object.Name == table_name:
+                    return _values_to_rows(list_object.Range.Value)
+                names.append(list_object.Name)
+        raise ExcelError(
+            f"テーブルが見つかりません: {table_name}  存在するテーブル: {names}\n"
+            "対処: エラーに表示された既存テーブル名を確認してください。"
         )
 
     @measure
@@ -447,6 +473,40 @@ def _block_values(ws: Any, first_row: int, last_row: int, last_col: int) -> list
     if not isinstance(values[0], tuple):
         return [values]
     return [tuple(row) for row in values]
+
+
+def _values_to_rows(values: Any) -> list[tuple[Any, ...]]:
+    """``Range.Value`` の戻り値を行のタプルのリストにそろえる（1セルだとスカラーで返るため）。"""
+    if not isinstance(values, tuple):
+        return [(values,)]
+    if values and not isinstance(values[0], tuple):
+        return [values]
+    return [tuple(row) for row in values]
+
+
+def to_plain_value(value: Any) -> Any:
+    """COM が返した値を、openpyxl で読んだときと同じ形にそろえる。
+
+    ``Excel`` クラスはエンジンによらず同じ値を返すため、COM 経路の値をこれに通す。
+
+    - 整数の ``float``（``1001.0``）→ ``int``（openpyxl は整数のセルを ``int`` で返す）
+    - ``pywintypes`` の日時（タイムゾーン付き）→ タイムゾーンなしの ``datetime``
+    - それ以外はそのまま
+    """
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, datetime):
+        # openpyxl と同じくタイムゾーンなしで扱う
+        return datetime(  # noqa: DTZ001
+            value.year,
+            value.month,
+            value.day,
+            value.hour,
+            value.minute,
+            value.second,
+            value.microsecond,
+        )
+    return value
 
 
 def _range_values(

@@ -36,7 +36,7 @@ from comken.exceptions import (
 from comken.runtime import dry_run_log, is_dry_run
 from comken.toolbox.excel.computed import ComputedValueReader
 from comken.toolbox.excel.sheet import Sheet
-from comken.toolbox.excel.table import ExcelTable
+from comken.toolbox.excel.table import ExcelTable, table_from_rows
 from comken.toolbox.excel.table_validation import validate_range_for_table
 
 if TYPE_CHECKING:
@@ -590,10 +590,12 @@ class Excel:
         if self._is_dirty:
             self._prepare_com_working_copy()
         self._sync_working_file()
-        from comken.toolbox.windows.excel_com import ExcelCOMHandler
+        from comken.toolbox.windows.excel_com import ExcelCOMHandler, to_plain_value
 
         with ExcelCOMHandler(self._working_path, local_copy_threshold_mb=0) as excel_com:
-            return excel_com.read_block(sheet_name, min_col, min_row, max_col, max_row)
+            rows = excel_com.read_block(sheet_name, min_col, min_row, max_col, max_row)
+        # openpyxl で読んだときと同じ値にそろえる（COM は整数も 1001.0 で返すため）
+        return [tuple(to_plain_value(value) for value in row) for row in rows]
 
     @property
     def com_handler(self) -> ExcelCOMHandler:
@@ -970,8 +972,18 @@ class Excel:
         if self._engine == "com":
             # engine='com' は「COM 専用で読む」前提なので ``force_com`` は実質無効。
             # 受け取って無視しても害はないため、エラーにはせず握りつぶす。
+            from comken.toolbox.windows.excel_com import to_plain_value
+
             assert self._com_handler is not None  # _ensure_open の後に必ず設定済み
-            table = self._com_handler.read(sheet_name, header_row=header_row)
+            com_table = self._com_handler.read(sheet_name, header_row=header_row)
+            # openpyxl 経路と同じ値にそろえる（COM は整数も 1001.0 で返すため）
+            table = Table(
+                com_table.columns,
+                [
+                    {column: to_plain_value(value) for column, value in row.items()}
+                    for row in com_table
+                ],
+            )
             logger.debug(
                 "read を実行しました (COM): sheet=%s header_row=%d rows=%d",
                 sheet_name,
@@ -1003,6 +1015,52 @@ class Excel:
             len(data_rows),
         )
         return Table(headers, data_rows)
+
+    def read_table(self, name: str, *, force_com: bool = False) -> Table:
+        """Excel のテーブルをテーブル名だけで読み、``Table`` で返す。
+
+        テーブル名はブック全体で重複しないので、シート名は要らない。
+        ``engine="openpyxl"`` でも ``engine="com"`` でも同じ書き方・同じ値で読める
+        （COM の ``1001.0`` は ``1001`` に、日時はタイムゾーンなしにそろえる）。
+        値の規則は ``Sheet.table(name).read()`` と同じ（``types`` に無い列は文字列）。
+
+        書き込む（``replace`` / ``append``）ときは ``sheet("PY_…").table("PY_T_…")`` を使う。
+
+        Args:
+            name: Excel のテーブル名（接頭辞は補わない）。
+            force_com: ``True`` でキャッシュを無視して Excel 実機で再計算した値を読む
+                （openpyxl のとき。COM のときは常に Excel の値を読む）。
+
+        Raises:
+            ExcelError: その名前のテーブルがブックに無い（あるテーブル名を出す）。
+                見出しに空のセル・重複がある。
+
+        Example:
+            >>> with Excel("顧客.xlsx", read_only=True) as excel:  # doctest: +SKIP
+            ...     customers = excel.read_table("顧客")
+        """
+        self._ensure_open()
+        if self._engine == "com":
+            from comken.toolbox.windows.excel_com import to_plain_value
+
+            assert self._com_handler is not None  # _ensure_open の後に必ず設定済み
+            rows = [
+                tuple(to_plain_value(value) for value in row)
+                for row in self._com_handler.read_table_rows(name)
+            ]
+            table = table_from_rows(rows, self._types, name)
+            logger.debug("read_table を実行しました (COM): table=%s rows=%d", name, len(table))
+            return table
+        self._ensure_normal_workbook()
+        assert self._workbook is not None
+        for worksheet in self._workbook.worksheets:
+            if name in worksheet.tables:
+                return ExcelTable(self, worksheet, name).read(force_com=force_com)
+        names = [table for worksheet in self._workbook.worksheets for table in worksheet.tables]
+        raise ExcelError(
+            f"テーブルが見つかりません: {name}  存在するテーブル: {names}\n"
+            "対処: エラーに表示された既存テーブル名を確認してください。"
+        )
 
     def _ensure_open(self) -> None:
         if not self._is_open or self._is_closed:
