@@ -114,4 +114,4 @@ if is_excel_running():
 ## 関連
 
 - [README](../../README.md) — ライブラリ全体の概要と環境構築
-- 公開 API — 型ヒント付き署名・引数・戻り値・例外（`python tools\export_for_chat.py` で生成。git では管理しない）
+- 公開 API — 型ヒント付き署名・引数・戻り値・例外（`python tools\export_for_chat.py` で生成）

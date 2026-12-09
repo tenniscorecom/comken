@@ -69,12 +69,12 @@ with Excel(r"C:\作業\report.xlsx") as excel:
 | 何が用意されているか探す | このREADMEの「[モジュール一覧](#モジュール一覧)」 |
 | モジュールの使い方を知る | [CSV](docs/機能/csv.md)・[Excel](docs/機能/excel.md)・[Access](docs/機能/access.md)・[Outlook](docs/機能/outlook.md)・[Windows](docs/機能/windows.md)・[ブラウザ](docs/機能/browser.md)・[Salesforce](docs/機能/salesforce.md)・[core の部品](docs/機能/core.md)・[認証情報](docs/機能/credentials.md)・[日付・営業日・年度](docs/機能/dates.md)・[Salesforceレポートダウンローダー](docs/機能/salesforce-downloader.md) |
 | **初めて外部システムにつなぐ** | ID とパスワードの[登録](docs/機能/credentials.md#登録初回だけ) → [Salesforce につないで確かめる](docs/機能/salesforce.md#つないで確かめるコマンド) |
-| 引数・戻り値・例外を正確に知る | 公開 API（`python tools\export_for_chat.py` で `docs/自動生成/API.md` を生成。git 管理外） |
+| 引数・戻り値・例外を正確に知る | 公開 API（`python tools\export_for_chat.py` で `docs/自動生成/API.md` を生成） |
 | エラーが出た | [エラー対応ガイド](docs/ERRORS.md)（エラー表は **自動生成**） |
 | 動くコードを見る | [examples](examples/README.md) |
 | なぜこの設計なのか知る | [設計判断の歴史](docs/HISTORY.md) |
 | コードを書く規約 / comken 本体を直す | [共通](docs/CONVENTIONS_COMMON.md)（入口）・[Python](docs/CONVENTIONS_PYTHON.md)・[VBA](docs/CONVENTIONS_VBA.md)・[comken 固有](docs/CONVENTIONS.md) |
-| 開発してリリースする | [ARCHITECTURE.md「開発とリリース」](docs/ARCHITECTURE.md#11-開発とリリース)（タグを打つ → 共有サーバーで checkout） |
+| 開発してリリースする | [ARCHITECTURE.md「開発とリリース」](docs/ARCHITECTURE.md#11-開発とリリース)（版を付けて共有サーバーを切り替える） |
 | comken を使うツールを作る | `python -m comken init プロジェクト名` で雛形を作る（作られた `README.md` が中を案内する）。外部 AI に作らせるときは[作り方](docs/新規プロジェクトの作り方.md) |
 | コードを読む・レビューする | [コードを読む順番](docs/CONVENTIONS.md#13-コードを読む順番) |
 

@@ -509,11 +509,11 @@ raise ExcelError(f"シート「{name}」が見つかりません。存在する�
 
 この章で守ること:
 - 変更時に Ruff / format / pytest / Markdown リンク検査を実行する
-- 実行件数や監査日を文書へ転記せず、CI と Git 履歴を正本にする
+- 実行件数や監査日を文書へ転記せず、CI と変更履歴を正本にする
 - Excel / Outlook / Selenium / Salesforce / DPAPI など外部境界の差異は実機で確認する
 
 変更時はRuff、フォーマット、pytest、Markdownリンク検査を実行する。実行件数や監査日を
-文書へ転記するとすぐ古くなるため、結果はCIとGit履歴を正本にする。
+文書へ転記するとすぐ古くなるため、結果はCIと変更履歴を正本にする。
 
 次の境界はモックだけでは保証できない。関連機能を変更したリリースでは実機で確認する。
 
@@ -601,6 +601,6 @@ raise ExcelError(f"シート「{name}」が見つかりません。存在する�
 
 - [共通規約](CONVENTIONS_COMMON.md) / [Python 規約](CONVENTIONS_PYTHON.md) / [VBA 規約](CONVENTIONS_VBA.md)
 - [README](../README.md) — comken 全体の使い方
-- 公開 API — 型ヒント付き署名・引数・戻り値・例外（`python tools\export_for_chat.py` で生成。git では管理しない）
+- 公開 API — 型ヒント付き署名・引数・戻り値・例外（`python tools\export_for_chat.py` で生成）
 - [設計書](ARCHITECTURE.md) — 現在の設計
 - [設計判断の履歴](HISTORY.md) — 理由・却下した案

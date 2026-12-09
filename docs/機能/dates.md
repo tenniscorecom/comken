@@ -6,7 +6,7 @@ RPA 置き換えプロジェクトで「いま取るべきレポートか」を�
 
 実装本体は `comken/core/dates/` 配下にある（外部ライブラリに依存しない）。
 内閣府の祝日 CSV と会社休日ルールを合成した「会社用カレンダー CSV」を
-`comken/core/dates/data/company_calendar.csv` に **git 管理下で同梱** しており、
+`comken/core/dates/data/company_calendar.csv` に **同梱** しており、
 **Python 実行時と VBA 側の両方が同じ 1 ファイルを読む**。自動ダウンロード機能は無い。
 
 ライブラリは **既定カレンダー 1 本だけ** を公開する。利用者が独自のカレンダーを
@@ -101,12 +101,12 @@ COMPANY_HOLIDAYS_EXTRA = ()  # その年だけの臨時休業。date(2026, 12, 2
   古くなった年の行は消してよい（消しても過去の判定が変わるだけで、運用に
   影響しない）
 - 編集したら `python -m comken holidays` を実行して
-  `company_calendar.csv` を更新しコミットする
+  `company_calendar.csv` を更新し、comken をリリースする
 
 ## 生成物（`company_calendar.csv`）
 
 国民の祝日と会社休日を 1 ファイルに合成した「会社用カレンダー CSV」。
-`comken/core/dates/data/company_calendar.csv` に **git 管理下** で置かれる。
+`comken/core/dates/data/company_calendar.csv` に同梱している。
 
 | 列 | 形式 | 内容 |
 |---|---|---|
@@ -148,7 +148,7 @@ End Function
 ' 使い方: If cal.Exists(Format(d, "yyyy-mm-dd")) Then ... （祝日・会社休日）
 ```
 
-ファイルは git 管理下の正本で、共有サーバーのチェックアウト（リリースタグ）にある `company_calendar.csv` を、Python と同じパスのまま参照する。タグを切り替えるまで内容は変わらないので、Python と VBA は常に同じカレンダーを読む。
+共有サーバーの comken にある `company_calendar.csv` を、Python と同じパスのまま参照する。comken の版を切り替えるまで内容は変わらないので、Python と VBA は常に同じカレンダーを読む。
 **収録範囲外の日付は「祝日ではない」扱いになる**（下の「範囲外の扱い」を参照）。
 
 ## 年 1 回の更新手順
@@ -161,9 +161,7 @@ End Function
    上書きする（文字コード CP932 のまま。中身を変換しない）
 3. `python -m comken holidays` を実行して
    `comken/core/dates/data/company_calendar.csv` を再生成する
-4. `syukujitsu.csv` と `company_calendar.csv` をまとめてコミットし、push する
-5. リリースタグを打つ（共有サーバーのチェックアウトは**リリース済みのタグだけ**に保つ運用のため。`docs/ARCHITECTURE.md` の「パッケージ構成と配置・運用」を参照）
-6. 共有サーバー側で、そのタグをチェックアウトして配布する（**ブランチをチェックアウトしない**）
+4. comken をリリースする（[開発とリリース](../ARCHITECTURE.md#リリース時)）。共有サーバーを新しい版へ切り替えた時点で全プロジェクトに効く
 
 ## 会社休日変更手順
 
@@ -172,7 +170,7 @@ End Function
 1. `comken/core/dates/build.py` 冒頭の `COMPANY_HOLIDAYS` /
    `COMPANY_HOLIDAYS_EXTRA` を直す
 2. `python -m comken holidays` を実行する
-3. `company_calendar.csv` の更新をコミットする
+3. comken をリリースする（上と同じ）
 
 ## 範囲外の扱い
 

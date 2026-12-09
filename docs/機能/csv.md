@@ -90,5 +90,5 @@ with CSV("ヘッダーなし.csv", columns=["顧客ID", "氏名"]) as csv:
 ## 関連
 
 - [README](../../README.md) — ライブラリ全体の概要
-- 公開 API — 型ヒント付き署名・引数・戻り値・例外（`python tools\export_for_chat.py` で生成。git では管理しない）
+- 公開 API — 型ヒント付き署名・引数・戻り値・例外（`python tools\export_for_chat.py` で生成）
 

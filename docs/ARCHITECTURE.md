@@ -3,7 +3,7 @@
 > この文書は comken の **現在の設計** を書く。
 > 経緯・却下した代替案・理由は [`HISTORY.md`](HISTORY.md) を参照する。
 > API の使い方（引数・戻り値・例外）は docstring が一次情報で、
-> `自動生成/API.md` はそこから `tools/export_for_chat.py` で生成する（git 管理外）。
+> `自動生成/API.md` はそこから `tools/export_for_chat.py` で生成する。
 > コーディング規約は [`CONVENTIONS_COMMON.md`](CONVENTIONS_COMMON.md)（入口）を参照。
 
 ## 1. 基本方針
@@ -326,15 +326,7 @@ browser/
 
 値の置き場所は **「値を使う場所」**（クラス定義の隣）に閉じる（`settings.ini` / `settings.py` へは集約しない。理由は [`HISTORY.md`](HISTORY.md) §14）。書き換え忘れは必ず組織接続エラー・フォルダ未発見エラーになるので、仮名のまま黙って動いて間違った結果を出すことはない。
 
-共有サーバーではこの 3 ファイルを **`git update-index --skip-worktree`** で切り替えから守る（配置時に 1 回だけ）。タグ切り替え時にこのファイルに変更が入っていると checkout が止まるので、そのときだけ `--no-skip-worktree` で解除し手で合わせる。
-
-```bat
-git update-index --skip-worktree comken/toolbox/salesforce/sites/solution_sandbox.py
-git update-index --skip-worktree comken/toolbox/salesforce/sites/solution.py
-git update-index --skip-worktree comken/services/salesforce_downloader/paths.py
-```
-
-これで手元の書き換えが消えず、うっかり push することもない。
+共有サーバーでは、版を切り替えてもこの 3 ファイルの書き換えが消えないようにしておく（配置時に 1 回だけ。手順は [「11. 開発とリリース」](#11-開発とリリース)）。
 
 ### 参照方式: 共有サーバーを直接参照
 
@@ -342,24 +334,13 @@ comken は共有サーバー上の 1 か所に置き、各プロジェクトは�
 
 ```mermaid
 flowchart LR
-    dev["手元のクローン<br/>master にコミット"] -->|"push・タグ"| remote["リモート"]
-    remote -->|"git fetch --tags<br/>git checkout vX.Y.Z"| share["共有サーバーの comken<br/>（タグだけを指す）"]
+    dev["手元で開発"] -->|"リリース"| share["共有サーバーの comken<br/>（リリースした版だけを置く）"]
     share -->|"PYTHONPATH で直接 import"| a["プロジェクト A"]
     share --> b["プロジェクト B"]
     share --> c["…"]
 ```
 
-共有サーバーのチェックアウトは **リリース済みのタグだけ** に保つ。共有サーバーでブランチをチェックアウトしないこと（その瞬間に全プロジェクトへ伝播するため）。タグだけを指していれば、`master` に何をコミットしても本番へ流れない。
-
-**タグへの切り替え手順**（→ [「11. 開発とリリース」](#11-開発とリリース)）:
-
-```bat
-pushd \\server\share\tools\comken
-git fetch --tags
-git tag -l                 :: 出ているタグを確認する
-git checkout v2.0.0        :: 切り替えたいタグ（上で確認した最新版）
-popd
-```
+共有サーバーには **リリースした版だけ** を置く。開発中のものを置くと、その瞬間に全プロジェクトへ伝わる（切り替え手順は [「11. 開発とリリース」](#11-開発とリリース)）。
 
 **切り替えた瞬間に、次に import した全プロジェクトが新しい版になる。** 更新のたびの配布作業はない。問題が出たら前のタグへ戻せば、同じように全プロジェクトが戻る。
 
@@ -377,10 +358,8 @@ comken を別の共有フォルダへ移したときは、各プロジェクト�
 
 ### 開発中（毎日）
 
-1. 手元のクローンで `master` にコミットする
-2. `python -m pytest -q` ・ `python -m ruff check .` ・ `python -m ruff format --check .` を通す
-3. 公開 API・例外を変える変更の後には `python tools\export_for_chat.py` で [`ERRORS.md`](ERRORS.md) を再生成する（`自動生成/API.md` は git 管理外なので、必要な場所で同じコマンドを実行して作る）
-4. push する
+1. `python -m pytest -q` ・ `python -m ruff check .` ・ `python -m ruff format --check .` を通す
+2. 公開 API・例外を変える変更の後には `python tools\export_for_chat.py` で [`ERRORS.md`](ERRORS.md) を再生成する
 
 実プロジェクトで開発版を試したいときは、そのコマンドプロンプト限りで `PYTHONPATH` を手元のクローンに切り替える。`setx` でユーザー環境変数を書き換えない（戻し忘れると PC が永久に開発版で動き続ける）。
 
@@ -388,19 +367,37 @@ comken を別の共有フォルダへ移したときは、各プロジェクト�
 
 1. `comken/__init__.py` の `__version__` を 1 行変更（**定義はここだけ**）
 2. 上のテスト・lint を回す
-3. `python tools\export_for_chat.py` で [`ERRORS.md`](ERRORS.md) を再生成する（`自動生成/API.md` は git 管理外なので、必要な場所で同じコマンドを実行して作る）
-4. コミットしてタグを打ち、push（`git tag vX.Y.Z && git push --tags`）
-5. 共有サーバーで `git fetch --tags && git checkout vX.Y.Z` を実行する
-   （共有サーバーでの作業手順の詳細は [「10. パッケージ構成と配置・運用」](#10-パッケージ構成と配置運用)）
+3. `python tools\export_for_chat.py` で [`ERRORS.md`](ERRORS.md) を再生成する
+4. その版にタグ（`vX.Y.Z`）を付けて公開する
+5. 共有サーバーの comken をそのタグへ切り替える（下のコマンド）
 
 5 を実行するまで本番は変わらない。1〜4 は好きなときにやってよい。
 
 ```mermaid
 flowchart LR
-    v["1. __version__ を上げる"] --> t["2. テスト・lint"] --> e["3. ERRORS.md を再生成"] --> tag["4. コミット・タグ・push"]
-    tag -.->|"ここまでは本番に影響しない"| sw["5. 共有サーバーで<br/>タグを checkout"]
+    v["1. __version__ を上げる"] --> t["2. テスト・lint"] --> e["3. ERRORS.md を再生成"] --> tag["4. タグを付けて公開"]
+    tag -.->|"ここまでは本番に影響しない"| sw["5. 共有サーバーを<br/>その版へ切り替え"]
     sw --> prod["次に import した<br/>全プロジェクトが新しい版"]
 ```
+
+5 の切り替えコマンド:
+
+```bat
+pushd \\server\share\tools\comken
+git fetch --tags
+git checkout vX.Y.Z
+popd
+```
+
+配置時に書き換えた 3 ファイル（[10 章](#配置時に書き換える3ファイル)）は、最初に 1 回だけ次を実行しておくと、切り替えても消えない:
+
+```bat
+git update-index --skip-worktree comken/toolbox/salesforce/sites/solution_sandbox.py
+git update-index --skip-worktree comken/toolbox/salesforce/sites/solution.py
+git update-index --skip-worktree comken/services/salesforce_downloader/paths.py
+```
+
+この 3 ファイルに新しい版で変更が入っていると切り替えが止まる。そのときだけ `--no-skip-worktree` で解除し、手で合わせる。
 
 ### SemVer
 
@@ -430,7 +427,7 @@ flowchart LR
 
 BO と intranet でバージョンを分けることはしない（版を分けても「どちらが最新か」の問題は解決しない）。環境ごとの差は、同じタグを使ったうえで各環境が使える機能・依存の範囲で扱う。
 
-ロールバックは共有サーバーで前のタグに戻すだけ。次に import した時点で全プロジェクトが戻る。
+ロールバックは共有サーバーを前の版へ切り替えるだけ。次に import した時点で全プロジェクトが戻る。
 
 ## 12. 関連ドキュメント
 
@@ -440,6 +437,6 @@ BO と intranet でバージョンを分けることはしない（版を分け�
 - [`機能/`](機能/): 機能ごとの使い方・仕様（`csv.md`・`excel.md`・`browser.md`・`salesforce.md` など）。入口は [`README.md`](../README.md) の「モジュール一覧」
 - [`HISTORY.md`](HISTORY.md): 設計判断の **経緯・却下した代替案・理由** だけを集めた文書。現状の説明はここに書かない
 - [`CONVENTIONS_COMMON.md`](CONVENTIONS_COMMON.md): **コーディング規約**の入口（言語共通）。Python は [`CONVENTIONS_PYTHON.md`](CONVENTIONS_PYTHON.md)、VBA は [`CONVENTIONS_VBA.md`](CONVENTIONS_VBA.md)、comken 固有は [`CONVENTIONS.md`](CONVENTIONS.md)
-- `自動生成/API.md`: 公開 API の署名・docstring（**生成物**・git 管理外。`tools/export_for_chat.py` で作る）
+- `自動生成/API.md`: 公開 API の署名・docstring（**生成物**。`tools/export_for_chat.py` で作る）
 - [`ERRORS.md`](ERRORS.md): 例外クラスと非エンジニア向けの対処（**生成物**、手で編集しない）
 - [`README.md`](../README.md): 入口とモジュール一覧

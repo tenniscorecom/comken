@@ -973,6 +973,6 @@ comken/toolbox/browser/sites/cms/
 
 ## 関連
 
-- 公開 API — 型ヒント付き署名・引数・戻り値・例外（`python tools\export_for_chat.py` で生成。git では管理しない）
+- 公開 API — 型ヒント付き署名・引数・戻り値・例外（`python tools\export_for_chat.py` で生成）
 - [エラー対応ガイド](../ERRORS.md#ブラウザedge-自動操作のエラー) — エラー名から対処を引く
 - `comken/toolbox/browser/sites/cms/` — サイト実装の見本
