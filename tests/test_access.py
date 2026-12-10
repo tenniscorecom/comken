@@ -14,9 +14,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from comken import dry_run
+from comken.core.files import ops
 from comken.exceptions import AccessError, UnsupportedFileSuffixError
 from comken.toolbox.access import AccessDatabase
 from comken.toolbox.access import handler as access_handler
+from tests.file_times import set_created_seconds_ago
 
 # Access の TempVars に入る日時はタイムゾーン無し（Access 側と同じ形のため）
 _DAY_START = datetime(2026, 10, 1)  # noqa: DTZ001  # 業務日時として naive で扱う
@@ -715,10 +717,7 @@ class TestAccessLocalCopyCleanup:
         stale_folder = _temp_folder / f"{access_handler.LOCAL_COPY_FOLDER_PREFIX}old"
         stale_folder.mkdir()
         (stale_folder / "database.accdb").write_bytes(b"old")
-        stale_time = (
-            datetime.now(UTC) - timedelta(seconds=access_handler.STALE_LOCAL_COPY_SECONDS + 60)
-        ).timestamp()
-        os.utime(stale_folder, (stale_time, stale_time))
+        set_created_seconds_ago(stale_folder, ops.STALE_LOCAL_COPY_SECONDS + 60)
         # 同時に動いている別の実行のコピーは新しいので残す
         running_folder = _temp_folder / f"{access_handler.LOCAL_COPY_FOLDER_PREFIX}running"
         running_folder.mkdir()

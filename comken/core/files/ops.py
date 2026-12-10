@@ -1,6 +1,7 @@
 """comken/core/files/ops.py — ファイルのコピー・移動、置き場所の取得、一時ファイル管理。"""
 
 import logging
+import os
 import shutil
 import sys
 import tempfile
@@ -21,6 +22,11 @@ logger = logging.getLogger(__name__)
 # 手放す前に消すと「別のプロセスが使用中です」で失敗する
 LOCAL_COPY_RELEASE_TIMEOUT_SECONDS = 10.0
 LOCAL_COPY_RELEASE_INTERVAL_SECONDS = 0.5
+# Excel の作業コピーの名前の頭。消せずに残ったものを、comken のものと見分けて片付けるため
+EXCEL_WORKING_COPY_PREFIX = "comken_excel_"
+# これより古いローカルコピーは、終わった実行の残骸とみなして消す。
+# 同時に動いている別の実行のコピーを消さないよう、1日空ける
+STALE_LOCAL_COPY_SECONDS = 24 * 60 * 60
 
 
 def project_dir() -> Path:
@@ -112,11 +118,7 @@ def copy_to_local_if_large(path: str | Path, threshold_mb: float) -> tuple[Path,
         return src, None
     if src.stat().st_size <= threshold_mb * 1024 * 1024:
         return src, None
-    # クラス側に open できる名前（パス）が必要なので NamedTemporaryFile で
-    # 名前だけ確保してすぐ閉じ、呼び出し側がパスから開ける状態にする。
-    tmp = tempfile.NamedTemporaryFile(suffix=src.suffix, delete=False)  # noqa: SIM115 — withで包むと閉じた瞬間に削除されるため使わない
-    tmp_path = Path(tmp.name)
-    tmp.close()
+    tmp_path = new_excel_working_copy_path(src.suffix)
     try:
         shutil.copy2(src, tmp_path)
     except Exception:
@@ -155,6 +157,55 @@ def local_copy(path: str | Path) -> Iterator[Path]:
         yield tmp_path
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+def new_excel_working_copy_path(suffix: str) -> Path:
+    """Excel の作業コピーを置く空ファイルを一時フォルダに作り、そのパスを返す（内部用）。
+
+    名前は ``comken_excel_`` で始める。消せずに残ったものを見分けて片付けられるようにするため。
+    作る前に、前回までの実行で残った古い作業コピーを片付ける。
+
+    利用者が呼ぶものではないので ``__all__`` には入れない。
+
+    Args:
+        suffix: 作業コピーの拡張子（例: ``.xlsx``）。
+    """
+    remove_stale_local_copies(EXCEL_WORKING_COPY_PREFIX)
+    # クラス側に open できる名前（パス）が必要なので、名前だけ確保してすぐ閉じる
+    fd, name = tempfile.mkstemp(prefix=EXCEL_WORKING_COPY_PREFIX, suffix=suffix)
+    os.close(fd)
+    return Path(name)
+
+
+def remove_stale_local_copies(prefix: str) -> None:
+    """前回までの実行で消せずに残ったローカルコピー（ファイルかフォルダ）を片付ける（内部用）。
+
+    一時フォルダの中で ``prefix`` で始まり、作ってから ``STALE_LOCAL_COPY_SECONDS`` より
+    たったものだけ消す。まだ使われていて消せないものは、次の機会に回す。
+
+    利用者が呼ぶものではないので ``__all__`` には入れない。
+
+    Args:
+        prefix: 片付けるローカルコピーの名前の頭（例: ``comken_excel_``）。
+    """
+    cutoff = time.time() - STALE_LOCAL_COPY_SECONDS
+    removed_count = 0
+    for stale_path in Path(tempfile.gettempdir()).glob(f"{prefix}*"):
+        try:
+            # 更新日時では判断しない。copy2 は元ファイルの更新日時を引き継ぐので、
+            # 作ったばかりの（別の実行が使っている）作業コピーまで古く見えてしまう
+            if stale_path.stat().st_birthtime > cutoff:
+                continue
+            if stale_path.is_dir():
+                shutil.rmtree(stale_path)
+            else:
+                stale_path.unlink()
+            removed_count += 1
+        except OSError as e:
+            # 別の実行がまだ開いているなどで消せないものは次回に回す
+            logger.debug("残っていたローカルコピーを削除できませんでした: %s（%s）", stale_path, e)
+    if removed_count:
+        logger.info("前回までに残っていたローカルコピーを%d件削除しました。", removed_count)
 
 
 def remove_local_copy(path: Path) -> bool:

@@ -504,11 +504,11 @@ class TestCopyToLocalIfLarge:
 
         with (
             patch("comken.core.files.ops.shutil.copy2", side_effect=OSError("copy failed")),
-            patch("comken.core.files.ops.tempfile.NamedTemporaryFile") as named_temp,
+            patch("comken.core.files.ops.new_excel_working_copy_path") as new_working_copy_path,
         ):
             reserved = tmp_path / "reserved.xlsx"
             reserved.touch()
-            named_temp.return_value.name = str(reserved)
+            new_working_copy_path.return_value = reserved
             with pytest.raises(OSError, match="copy failed"):
                 copy_to_local_if_large(src, threshold_mb=1)
 

@@ -5,9 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import shutil
-import tempfile
 import warnings
 from pathlib import Path
 from types import TracebackType
@@ -22,7 +20,12 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from comken.core.columns import num_to_col
 from comken.core.files import atomic_write
-from comken.core.files.ops import copy_to_local_if_large, remove_local_copy, to_path
+from comken.core.files.ops import (
+    copy_to_local_if_large,
+    new_excel_working_copy_path,
+    remove_local_copy,
+    to_path,
+)
 from comken.core.table.model import Table
 from comken.core.timer import measure
 from comken.core.types import Row, TypeMap
@@ -120,9 +123,7 @@ def _force_local_copy(path: Path) -> tuple[Path, Path]:
     （書き込み経路）はサイズに関わらず作業コピーを使うのが要件。保存時に
     元へ書き戻す関係上、tmp のライフサイクルは呼び出し側が持つ。
     """
-    fd, name = tempfile.mkstemp(suffix=path.suffix)
-    os.close(fd)
-    tmp_path = Path(name)
+    tmp_path = new_excel_working_copy_path(path.suffix)
     shutil.copy2(path, tmp_path)
     logger.debug("作業コピーを作成しました: src=%s tmp=%s", path, tmp_path)
     return tmp_path, tmp_path
@@ -1263,9 +1264,7 @@ class Excel:
                 self._working_path,
             )
             return
-        fd, name = tempfile.mkstemp(suffix=self.path.suffix or ".xlsx")
-        os.close(fd)
-        self._working_path = Path(name)
+        self._working_path = new_excel_working_copy_path(self.path.suffix or ".xlsx")
         self._local_copy_path = self._working_path
         self._working_copy_is_stale = False
         logger.debug(

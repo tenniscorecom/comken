@@ -233,6 +233,8 @@ flowchart TD
 `ExcelTable.read()` はExcelテーブルの `ref` 内だけを読み、常に `Table` を返します。保存済みの数式キャッシュがない場合だけ内部でCOMへ切り替えます。キャッシュの有無にかかわらず再計算した値が必要なら `read(force_com=True)` を使います。シート全体を `Table` としてCOMで読む公開APIはありません。
 
 `Excel(path)` はUNCパス（`\\server\share\...`）なら書き込み時だけ自動的にローカルコピーを使います（`local_copy=True` で強制、`local_copy=False` で無効化）。
+ローカルコピーは一時フォルダに `comken_excel_*` という名前で作り、閉じるときに Excel が手放すのを最大10秒待って消します。
+消せずに残ったものは、1日以上たってから次にローカルコピーを作るときに片付けます。
 
 **openpyxl で保存すると消えるものがあるブックは、保存せずに止めます。** openpyxl が読み書きしない
 次のものが元のブックにあると、保存の直前に `ExcelError` を出し、元ファイルは変えません（dry-run でも止めます）。
