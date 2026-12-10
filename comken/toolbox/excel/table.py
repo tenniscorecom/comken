@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -104,7 +104,9 @@ def frame_from_rows(rows: Sequence[tuple[Any, ...]], dtype: Any, label: str) -> 
     - 見出しに空のセル・重複があれば ``ExcelError``
     - 全部空の行は除く
     - 値はセルの型のまま入れ、列の型は pandas が決める。空のセルは欠損値（NaN / None）
-    - ``dtype`` があれば ``DataFrame.astype`` でその型にする（``Excel(dtype=...)``）
+    - ``dtype`` があれば、その列はセルの値からその型にする（``Excel(dtype=...)``）。
+      pandas が推測した後で変えると、空のセルがある整数の列は小数になっていて
+      ``"1001.0"`` になるため、推測する前のセルの値に ``astype`` をかける
 
     Args:
         rows: 見出し行を含む行のリスト。
@@ -123,8 +125,18 @@ def frame_from_rows(rows: Sequence[tuple[Any, ...]], dtype: Any, label: str) -> 
     if duplicate_headers:
         raise ExcelError(_duplicate_header_message(duplicate_headers))
     data = [list(row) for row in rows[1:] if any(value is not None for value in row)]
-    frame = pd.DataFrame(data, columns=[str(header) for header in headers])
-    return frame if dtype is None else frame.astype(dtype)
+    columns = [str(header) for header in headers]
+    frame = pd.DataFrame(data, columns=columns)
+    if dtype is None:
+        return frame
+    typed = pd.DataFrame(data, columns=columns, dtype=object).astype(dtype)
+    if not isinstance(dtype, Mapping):
+        return typed
+    # 型を指定しなかった列は、指定しないときと同じく pandas の推測に任せる
+    for column in columns:
+        if column not in dtype:
+            typed[column] = frame[column]
+    return typed
 
 
 def cell_value(value: Any) -> Any:

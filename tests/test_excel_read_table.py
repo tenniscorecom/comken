@@ -54,6 +54,27 @@ class TestOpenpyxl:
             pd.testing.assert_frame_equal(by_name, excel.sheet("Sheet1").table("クエリ1").read())
         assert by_name["ID"].tolist() == ["1001"]
 
+    def test_dtype_str_keeps_integer_ids_when_column_has_blank(self, tmp_path) -> None:
+        """空のセルがある整数の列も、``dtype=str`` なら ``"1001"``（``"1001.0"`` にしない）。"""
+        path = tmp_path / "blank.xlsx"
+        with Excel(path) as excel:
+            excel.write(
+                "PY_顧客",
+                "PY_T_顧客",
+                pd.DataFrame(
+                    {"ID": [1001, None, 1003], "件数": [1, None, 3], "名前": ["a", "b", "c"]}
+                ),
+            )
+
+        with Excel(path, read_only=True, dtype={"ID": str}) as excel:
+            frame = excel.read_table("PY_T_顧客")
+
+        assert frame["ID"].tolist()[0] == "1001"
+        assert frame["ID"].tolist()[2] == "1003"
+        assert frame["ID"].isna().tolist() == [False, True, False]
+        # 型を指定していない列は、これまでどおり pandas が推測する
+        assert frame["件数"].dtype == "float64"
+
     def test_missing_table_lists_existing_names(self, tmp_path) -> None:
         path = tmp_path / "book.xlsx"
         _make_book(path)
