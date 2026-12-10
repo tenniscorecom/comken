@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from copy import copy
 from typing import TYPE_CHECKING, Any
 
+import pandas as pd
 from openpyxl import Workbook
 from openpyxl.styles import PatternFill
 from openpyxl.utils.cell import coordinate_from_string, range_boundaries
@@ -17,7 +18,6 @@ from openpyxl.worksheet.table import TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
 from comken.core.columns import col_to_num, num_to_col
-from comken.core.table.model import Table
 from comken.core.types import Row
 from comken.exceptions import (
     ExcelError,
@@ -26,7 +26,7 @@ from comken.exceptions import (
     TableError,
 )
 from comken.toolbox.excel.computed import ComputedValueReader
-from comken.toolbox.excel.table import ExcelTable
+from comken.toolbox.excel.table import ExcelTable, frame_to_rows
 
 if TYPE_CHECKING:
     from comken.toolbox.excel.workbook import Excel
@@ -92,22 +92,23 @@ class Sheet:
             return None
         return ExcelTable(self._excel, self._worksheet, name)
 
-    def create_table(self, name: str, table: Table, start_cell: str = "A1") -> ExcelTable:
+    def create_table(self, name: str, frame: pd.DataFrame, start_cell: str = "A1") -> ExcelTable:
         """Python管理用の実テーブルを新規作成する。
 
         シート名は ``PY_``、``name`` は ``PY_T_`` で始まる名前だけを受け付ける
         （Python が書き換える表を、ODBC や人が作った表と分けるため）。接頭辞は
         comken が補わないので、呼び出し側が接頭辞込みで書く。
 
-        ``start_cell`` は見出しの左上セルです。作成直後の Table はメモリ上の
-        現在値で、Excel ファイルへの保存は Excel の save/with 契約で後から行います。
+        ``frame`` の列名が見出し、行がデータになる（index は書かない）。欠損値（NaN など）は
+        空のセルとして書く。``start_cell`` は見出しの左上セル。Excel ファイルへの保存は
+        Excel の save/with 契約で後から行う。
         """
         self._excel._ensure_python_sheet_name(
             self._worksheet.title,
             f'create_sheet("{self._excel.PY_PREFIX}{self._worksheet.title}")',
         )
         self._ensure_python_table_name(
-            name, f'create_table("{Sheet.PY_TABLE_PREFIX}{name}", table)'
+            name, f'create_table("{Sheet.PY_TABLE_PREFIX}{name}", frame)'
         )
         self._validate_table_name(name)
         workbook = self._excel._workbook
@@ -117,14 +118,13 @@ class Sheet:
                 f"テーブル「{name}」は既に存在します。\n"
                 "別のテーブル名を指定してください。\n"
                 f"無ければ作り、あれば置き換える場合は "
-                f'write("{self._worksheet.title}", "{name}", table) を使ってください。\n'
+                f'write("{self._worksheet.title}", "{name}", frame) を使ってください。\n'
                 f"既存のテーブルを置き換える場合は "
-                f'table("{name}").replace(table) を使ってください。'
+                f'table("{name}").replace(frame) を使ってください。'
             )
-        if not isinstance(table, Table):
-            raise InvalidTableInputError("create_table には Table を指定してください。")
-        if not table.columns:
-            raise InvalidTableInputError("列がないTableはExcelテーブルにできません。")
+        columns, rows = frame_to_rows(frame, "create_table")
+        if not columns:
+            raise InvalidTableInputError("列がない DataFrame は Excel テーブルにできません。")
         try:
             start_column, start_row = coordinate_from_string(start_cell)
             start_column_number = col_to_num(start_column)
@@ -135,20 +135,16 @@ class Sheet:
             self._worksheet.title,
             name,
             start_cell,
-            len(table.columns),
-            len(table),
+            len(columns),
+            len(rows),
         )
-        for column, header in enumerate(table.columns, start_column_number):
+        for column, header in enumerate(columns, start_column_number):
             self._worksheet.cell(start_row, column, header)
-        for row_number, row in enumerate(table.to_rows(), start_row + 1):
-            for column, header in enumerate(table.columns, 1):
-                self._worksheet.cell(
-                    row_number,
-                    start_column_number + column - 1,
-                    row.get(header, ""),
-                )
-        end_row = max(start_row + len(table.to_rows()), start_row + 1)
-        end_column = start_column_number + len(table.columns) - 1
+        for row_number, row in enumerate(rows, start_row + 1):
+            for column, header in enumerate(columns, start_column_number):
+                self._worksheet.cell(row_number, column, row[header])
+        end_row = max(start_row + len(rows), start_row + 1)
+        end_column = start_column_number + len(columns) - 1
         # Excel の実テーブル範囲は、無関係なセルではなく見出し・データから計算します。
         ref = f"{start_cell.upper()}:{num_to_col(end_column)}{end_row}"
         excel_table = OpenPyXLTable(displayName=name, ref=ref)
@@ -293,8 +289,8 @@ class Sheet:
             len(values),
         )
 
-    def read_range(self, cell_range: str, *, force_com: bool = False) -> Table:
-        """指定範囲の先頭行を見出しとして ``Table`` で読む。
+    def read_range(self, cell_range: str, *, force_com: bool = False) -> pd.DataFrame:
+        """指定範囲の先頭行を見出しとして DataFrame で読む（空のセルは欠損値）。
 
         数式セルがある範囲では保存済み計算値、無ければ COM で再計算した値を返す。
         ``force_com=True`` でキャッシュを無視して Excel 実機で強制再計算させる。
@@ -346,13 +342,11 @@ class Sheet:
                 else:
                     rows = cached_rows
         else:
-            rows = [
-                tuple("" if cell.value is None else cell.value for cell in row) for row in cells
-            ]
+            rows = [tuple(cell.value for cell in row) for row in cells]
         if not rows:
-            return Table([], [])
+            return pd.DataFrame()
         headers = [str(value) for value in rows[0]]
-        data_rows = [dict(zip(headers, row, strict=True)) for row in rows[1:]]
+        data_rows = [list(row) for row in rows[1:]]
         logger.debug(
             "read_range: sheet=%s range=%s headers=%d data_rows=%d",
             self._worksheet.title,
@@ -360,7 +354,7 @@ class Sheet:
             len(headers),
             len(data_rows),
         )
-        return Table(headers, data_rows)
+        return pd.DataFrame(data_rows, columns=headers)
 
     @staticmethod
     def _validate_header_row(header_row: int) -> None:
@@ -378,8 +372,10 @@ class Sheet:
                 "\n対処: 見出し行の行番号（1 始まり）を指定してください。"
             )
 
-    def read_column(self, col: str, *, header_row: int = 1, force_com: bool = False) -> Table:
-        """指定した1列だけを見出し付きで ``Table`` として読む。
+    def read_column(
+        self, col: str, *, header_row: int = 1, force_com: bool = False
+    ) -> pd.DataFrame:
+        """指定した1列だけを見出し付きで DataFrame として読む。
 
         `read_range(f"{col}1:{col}{最終行}")` の「最終行を求めて範囲文字列を
         組み立てる」定型作業をまとめただけの薄いラッパー。最終行はシートの
@@ -387,10 +383,10 @@ class Sheet:
 
         見出しが同じ列が複数本あるシート（例: 同時レッスンの「お客様ID」が
         列ごとに繰り返し出てくる）で、列を1本ずつ指定して読みたいときに使う。
-        シート全体を ``read_range``/``read()`` すると同名見出しの重複で
-        ``TableError`` になるが、1列ずつなら重複しないので通る。
+        シート全体を ``read_range``/``read()`` すると同名見出しが重複した列になるが、
+        1列ずつなら重複しない。
 
-            ids = sheet.read_column("G").column("お客様ID")
+            ids = sheet.read_column("G")["お客様ID"]
         """
         self._excel._ensure_open()
         self._validate_header_row(header_row)

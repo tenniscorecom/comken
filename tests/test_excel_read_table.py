@@ -6,13 +6,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pandas as pd
 import pytest
 from openpyxl import Workbook
 from openpyxl.worksheet.table import Table as OpenPyXLTable
 
-from comken.core.table import Table
 from comken.exceptions import ExcelError, TableError
 from comken.toolbox.excel import Excel
+
+
+def _records(frame: pd.DataFrame) -> list[dict]:
+    return frame.to_dict("records")
 
 
 def _make_book(path: Path) -> None:
@@ -38,15 +42,17 @@ class TestOpenpyxl:
         _make_book(path)
 
         with Excel(path, read_only=True) as excel:
-            assert excel.read_table("クエリ1") == [{"ID": "1001", "名前": "山田"}]
-            assert excel.read_table("PY_T_顧客") == [{"ID": "1001", "担当": "佐藤"}]
+            assert _records(excel.read_table("クエリ1")) == [{"ID": 1001, "名前": "山田"}]
+            assert _records(excel.read_table("PY_T_顧客")) == [{"ID": 1001, "担当": "佐藤"}]
 
     def test_same_result_as_sheet_table_read(self, tmp_path) -> None:
         path = tmp_path / "book.xlsx"
         _make_book(path)
 
-        with Excel(path, read_only=True, types={"ID": int}) as excel:
-            assert excel.read_table("クエリ1") == excel.sheet("Sheet1").table("クエリ1").read()
+        with Excel(path, read_only=True, dtype={"ID": str}) as excel:
+            by_name = excel.read_table("クエリ1")
+            pd.testing.assert_frame_equal(by_name, excel.sheet("Sheet1").table("クエリ1").read())
+        assert by_name["ID"].tolist() == ["1001"]
 
     def test_missing_table_lists_existing_names(self, tmp_path) -> None:
         path = tmp_path / "book.xlsx"
@@ -67,18 +73,18 @@ class TestWriteByName:
         _make_book(path)
 
         with Excel(path) as excel:
-            excel.replace_table("PY_T_顧客", Table(["ID", "担当"], [{"ID": 2001, "担当": "高橋"}]))
+            excel.replace_table("PY_T_顧客", pd.DataFrame({"ID": [2001], "担当": ["高橋"]}))
         with Excel(path, read_only=True) as excel:
-            assert excel.read_table("PY_T_顧客") == [{"ID": "2001", "担当": "高橋"}]
+            assert _records(excel.read_table("PY_T_顧客")) == [{"ID": 2001, "担当": "高橋"}]
 
     def test_append_table_adds_rows(self, tmp_path) -> None:
         path = tmp_path / "book.xlsx"
         _make_book(path)
 
         with Excel(path) as excel:
-            excel.append_table("PY_T_顧客", {"ID": 1002, "担当": "高橋"})
+            excel.append_table("PY_T_顧客", pd.DataFrame({"ID": [1002], "担当": ["高橋"]}))
         with Excel(path, read_only=True) as excel:
-            assert excel.read_table("PY_T_顧客").column("担当") == ["佐藤", "高橋"]
+            assert excel.read_table("PY_T_顧客")["担当"].tolist() == ["佐藤", "高橋"]
 
     @pytest.mark.parametrize("method", ["replace_table", "append_table"])
     def test_table_without_prefix_is_not_written(self, tmp_path, method: str) -> None:
@@ -87,14 +93,14 @@ class TestWriteByName:
         _make_book(path)
 
         with Excel(path) as excel, pytest.raises(ExcelError, match="PY_"):
-            getattr(excel, method)("クエリ1", [{"ID": 1, "名前": "x"}])
+            getattr(excel, method)("クエリ1", pd.DataFrame({"ID": [1], "名前": ["x"]}))
 
     def test_missing_table_lists_existing_names(self, tmp_path) -> None:
         path = tmp_path / "book.xlsx"
         _make_book(path)
 
         with Excel(path) as excel, pytest.raises(ExcelError, match="クエリ1"):
-            excel.replace_table("PY_T_無い", Table(["ID"], []))
+            excel.replace_table("PY_T_無い", pd.DataFrame(columns=["ID"]))
 
 
 # ---- COM（Excel 実機を使わず、ListObject を偽物で差し込む） ----
@@ -124,10 +130,10 @@ def _com_handler_with_tables(*list_objects: MagicMock) -> ExcelCOMHandler:
     return handler
 
 
-def _com_excel(tmp_path, handler: ExcelCOMHandler, *, types=None) -> Excel:
+def _com_excel(tmp_path, handler: ExcelCOMHandler, *, dtype=None) -> Excel:
     path = tmp_path / "book.xlsx"
     path.write_bytes(b"")
-    excel = Excel(path, engine="com", local_copy=False, types=types)
+    excel = Excel(path, engine="com", local_copy=False, dtype=dtype)
     excel._com_handler = handler
     excel._is_open = True
     excel._is_closed = False
@@ -136,7 +142,7 @@ def _com_excel(tmp_path, handler: ExcelCOMHandler, *, types=None) -> Excel:
 
 class TestCom:
     def test_reads_like_openpyxl(self, tmp_path) -> None:
-        """COM の 1001.0 は openpyxl と同じ "1001" になり、空の行は除かれる。"""
+        """COM の 1001.0 は openpyxl と同じ 1001 になり、空の行は除かれる。"""
         handler = _com_handler_with_tables(
             _fake_list_object(
                 "顧客",
@@ -146,15 +152,15 @@ class TestCom:
 
         result = _com_excel(tmp_path, handler).read_table("顧客")
 
-        assert result == [{"ID": "1001", "名前": "山田", "金額": "1.5"}]
+        assert _records(result) == [{"ID": 1001, "名前": "山田", "金額": 1.5}]
+        assert result["ID"].dtype == "int64"
 
-    def test_typed_column_gets_int_not_float(self, tmp_path) -> None:
+    def test_dtype_is_applied(self, tmp_path) -> None:
         handler = _com_handler_with_tables(_fake_list_object("顧客", (("ID",), (1001.0,))))
 
-        result = _com_excel(tmp_path, handler, types={"ID": lambda value: value}).read_table("顧客")
+        result = _com_excel(tmp_path, handler, dtype={"ID": str}).read_table("顧客")
 
-        assert result.column("ID") == [1001]
-        assert type(result.column("ID")[0]) is int
+        assert result["ID"].tolist() == ["1001"]
 
     def test_missing_table_lists_existing_names(self, tmp_path) -> None:
         handler = _com_handler_with_tables(_fake_list_object("クエリ1", (("ID",),)))
@@ -173,7 +179,7 @@ class TestCom:
         handler = _com_handler_with_tables(_fake_list_object("PY_T_顧客", (("ID",),)))
 
         with pytest.raises(TableError, match="openpyxl"):
-            getattr(_com_excel(tmp_path, handler), method)("PY_T_顧客", [{"ID": 1}])
+            getattr(_com_excel(tmp_path, handler), method)("PY_T_顧客", pd.DataFrame({"ID": [1]}))
 
 
 @pytest.mark.parametrize(

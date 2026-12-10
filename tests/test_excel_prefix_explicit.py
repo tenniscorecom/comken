@@ -9,11 +9,11 @@
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from openpyxl import Workbook
 from openpyxl.worksheet.table import Table as OpenPyXLTable
 
-from comken.core.table import Table
 from comken.exceptions import ExcelError
 from comken.toolbox.excel import Excel
 
@@ -43,29 +43,29 @@ class TestPrefixIsRequiredForWriting:
         with Excel(path) as excel:
             sheet = excel.create_sheet("PY_顧客")
             with pytest.raises(ExcelError) as caught:
-                sheet.create_table("顧客", Table(["ID"], [{"ID": "001"}]))
+                sheet.create_table("顧客", pd.DataFrame([{"ID": "001"}], columns=["ID"]))
 
         message = str(caught.value)
         assert "PY_T_ で始まっていません" in message
-        assert 'create_table("PY_T_顧客", table)' in message
+        assert 'create_table("PY_T_顧客", frame)' in message
 
     def test_write_without_sheet_prefix_raises(self, tmp_path) -> None:
         """接頭辞無しのシート名での ``write`` は止まり、正しい書き方を示す。"""
         with Excel(tmp_path / "book.xlsx") as excel, pytest.raises(ExcelError) as caught:
-            excel.write("顧客", "PY_T_顧客", Table(["ID"], [{"ID": "001"}]))
+            excel.write("顧客", "PY_T_顧客", pd.DataFrame([{"ID": "001"}], columns=["ID"]))
 
         message = str(caught.value)
         assert "PY_ で始まっていません" in message
-        assert 'write("PY_顧客", "PY_T_顧客", table)' in message
+        assert 'write("PY_顧客", "PY_T_顧客", frame)' in message
 
     def test_write_without_table_prefix_raises(self, tmp_path) -> None:
         """接頭辞無しのテーブル名での ``write`` は止まり、正しい書き方を示す。"""
         with Excel(tmp_path / "book.xlsx") as excel, pytest.raises(ExcelError) as caught:
-            excel.write("PY_顧客", "顧客", Table(["ID"], [{"ID": "001"}]))
+            excel.write("PY_顧客", "顧客", pd.DataFrame([{"ID": "001"}], columns=["ID"]))
 
         message = str(caught.value)
         assert "PY_T_ で始まっていません" in message
-        assert 'write("PY_顧客", "PY_T_顧客", table)' in message
+        assert 'write("PY_顧客", "PY_T_顧客", frame)' in message
 
 
 class TestUnprefixedTableIsReadable:
@@ -80,7 +80,7 @@ class TestUnprefixedTableIsReadable:
             table = excel.sheet("Sheet1").table("クエリ1")
             rows = table.read()
 
-        assert rows.to_rows() == [{"ID": "001", "名前": "山田"}]
+        assert rows.to_dict("records") == [{"ID": "001", "名前": "山田"}]
 
     def test_replace_without_prefix_raises_and_leaves_file_unchanged(self, tmp_path) -> None:
         """接頭辞無しの表への ``replace`` は止まり、ファイルは変わらない。"""
@@ -91,7 +91,9 @@ class TestUnprefixedTableIsReadable:
         def replace_foreign_table() -> None:
             # 例外が with を抜けて「保存しない」経路を通すよう、内側の with を残す。
             with Excel(path) as excel:
-                excel.sheet("Sheet1").table("クエリ1").replace([{"ID": "002", "名前": "佐藤"}])
+                excel.sheet("Sheet1").table("クエリ1").replace(
+                    pd.DataFrame([{"ID": "002", "名前": "佐藤"}])
+                )
 
         with pytest.raises(ExcelError) as caught:
             replace_foreign_table()
@@ -107,7 +109,9 @@ class TestUnprefixedTableIsReadable:
 
         def append_foreign_table() -> None:
             with Excel(path) as excel:
-                excel.sheet("Sheet1").table("クエリ1").append({"ID": "002", "名前": "佐藤"})
+                excel.sheet("Sheet1").table("クエリ1").append(
+                    pd.DataFrame([{"ID": "002", "名前": "佐藤"}])
+                )
 
         with pytest.raises(ExcelError) as caught:
             append_foreign_table()
@@ -127,7 +131,7 @@ class TestUnprefixedTableIsReadable:
 
         def replace_foreign_table() -> None:
             with Excel(path) as excel:
-                excel.sheet("PY_顧客").table("クエリ1").replace([{"ID": "002"}])
+                excel.sheet("PY_顧客").table("クエリ1").replace(pd.DataFrame([{"ID": "002"}]))
 
         with pytest.raises(ExcelError) as caught:
             replace_foreign_table()
@@ -144,14 +148,18 @@ class TestNamesAreUsedAsGiven:
         path = tmp_path / "book.xlsx"
         with Excel(path) as excel:
             excel.write(
-                "PY_顧客", "PY_T_顧客", Table(["ID", "名前"], [{"ID": "001", "名前": "山田"}])
+                "PY_顧客",
+                "PY_T_顧客",
+                pd.DataFrame([{"ID": "001", "名前": "山田"}], columns=["ID", "名前"]),
             )
 
         with Excel(path, read_only=True) as excel:
             assert "PY_顧客" in excel.list_sheets()
             sheet = excel.sheet("PY_顧客")
             assert list(sheet._worksheet.tables) == ["PY_T_顧客"]
-            assert sheet.table("PY_T_顧客").read().to_rows() == [{"ID": "001", "名前": "山田"}]
+            assert sheet.table("PY_T_顧客").read().to_dict("records") == [
+                {"ID": "001", "名前": "山田"}
+            ]
 
     def test_create_sheet_uses_the_name_as_given(self, tmp_path) -> None:
         """``create_sheet`` は渡した名前そのままのシートを作る（重ねない）。"""
@@ -167,7 +175,7 @@ class TestNamesAreUsedAsGiven:
         path = tmp_path / "book.xlsx"
         with Excel(path) as excel:
             sheet = excel.create_sheet("PY_顧客")
-            sheet.create_table("PY_T_顧客", Table(["ID"], [{"ID": "001"}]))
+            sheet.create_table("PY_T_顧客", pd.DataFrame([{"ID": "001"}], columns=["ID"]))
 
         with Excel(path, read_only=True) as excel:
             sheet = excel.sheet("PY_顧客")

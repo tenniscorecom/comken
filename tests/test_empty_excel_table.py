@@ -2,9 +2,9 @@
 
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 
-from comken.core.table import Table
 from comken.exceptions import (
     ExcelError,
     TableError,
@@ -12,12 +12,16 @@ from comken.exceptions import (
 from comken.toolbox.excel import Excel
 
 
+def _records(frame: pd.DataFrame) -> list[dict]:
+    return frame.to_dict("records")
+
+
 def test_read_raises_when_range_read_returns_no_rows(tmp_path) -> None:
     """COM 等でテーブル範囲の読み取りが 0 行のときに例外を投げる。"""
     path = tmp_path / "no_data.xlsx"
     with Excel(path) as excel:
         table = excel.create_sheet("PY_Users").create_table(
-            "PY_T_Users", Table(["id"], [{"id": 1}])
+            "PY_T_Users", pd.DataFrame([{"id": 1}], columns=["id"])
         )
         # 数式を入れて COM 経路を強制する
         table._worksheet["B2"] = "=A2*2"
@@ -40,7 +44,7 @@ def test_read_uses_header_error_when_header_row_is_empty(tmp_path) -> None:
     path = tmp_path / "no_header.xlsx"
     with Excel(path) as excel:
         table = excel.create_sheet("PY_Users").create_table(
-            "PY_T_Users", Table(["id"], [{"id": 1}])
+            "PY_T_Users", pd.DataFrame([{"id": 1}], columns=["id"])
         )
 
         with (
@@ -56,13 +60,15 @@ def test_replace_on_empty_table_adds_first_data_row(tmp_path) -> None:
     """データ行が 0 個の既存テーブルへ ``replace()`` しても例外が出ず、ref が縮む。"""
     path = tmp_path / "empty.xlsx"
     with Excel(path) as excel:
-        table = excel.create_sheet("PY_Users").create_table("PY_T_Users", Table(["id", "name"], []))
+        table = excel.create_sheet("PY_Users").create_table(
+            "PY_T_Users", pd.DataFrame([], columns=["id", "name"])
+        )
         assert table.count() == 0
         # 既存テストでカバー済みの「後から 0 行で置換」とは別に、最初に 0 行の
         # テーブルへ ``replace()`` する場合の経路を検証する。 ``new_max_row`` が
         # ``min_row + max(len(rows), 1)`` で 1 行分に丸められる分岐を通る。
-        table.replace(Table(["id", "name"], [{"id": 1, "name": "A"}]))
-        assert table.read() == [{"id": "1", "name": "A"}]
+        table.replace(pd.DataFrame([{"id": 1, "name": "A"}], columns=["id", "name"]))
+        assert _records(table.read()) == [{"id": 1, "name": "A"}]
         # ref は A1:B2（ヘッダ + 1 行）に収まる。assert 経路を通っていないことを
         # 副次的に確かめるため、openpyxl の ref 文字列で ref の形を見る
         excel_table = excel.sheet("PY_Users").table()._worksheet.tables["PY_T_Users"]
@@ -77,12 +83,12 @@ def test_replace_with_empty_rows_raises_when_omitting_non_formula_column(
     with Excel(path) as excel:
         table = excel.create_sheet("PY_Users").create_table(
             "PY_T_Users",
-            Table(["id", "name"], [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]),
+            pd.DataFrame([{"id": 1, "name": "A"}, {"id": 2, "name": "B"}], columns=["id", "name"]),
         )
         # 旧 ref は A1:B3。非数式列「name」を省いて 0 行で置換しようとすると
         # データ欠落を防ぐために例外になる。
         with pytest.raises(ExcelError) as exc_info:
-            table.replace(Table(["id"], []))
+            table.replace(pd.DataFrame([], columns=["id"]))
         assert "name" in str(exc_info.value)
         # 既存データはそのまま残っている
         assert table._worksheet["A2"].value == 1
@@ -92,16 +98,16 @@ def test_replace_with_empty_rows_raises_when_omitting_non_formula_column(
 
 
 def test_replace_with_empty_list_raises(tmp_path) -> None:
-    """``replace([])`` で空リストを渡したときは列無しの Table として例外。"""
+    """列の無い DataFrame（``pd.DataFrame()``）で ``replace()`` すると例外。"""
     path = tmp_path / "keep_headers.xlsx"
     with Excel(path) as excel:
         table = excel.create_sheet("PY_Users").create_table(
             "PY_T_Users",
-            Table(["id", "name"], [{"id": 1, "name": "A"}]),
+            pd.DataFrame([{"id": 1, "name": "A"}], columns=["id", "name"]),
         )
         with pytest.raises(TableError) as exc_info:
-            table.replace([])
-        assert "列のないTable" in str(exc_info.value)
+            table.replace(pd.DataFrame())
+        assert "列のない DataFrame" in str(exc_info.value)
         # 既存ヘッダとデータはそのまま残っている
         assert table._worksheet["A1"].value == "id"
         assert table._worksheet["B1"].value == "name"

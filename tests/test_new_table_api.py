@@ -13,7 +13,6 @@ from comken.exceptions.tables import (
     TableDuplicateKeyError,
     TableError,
 )
-from comken.toolbox.excel import Excel
 
 
 def test_table_supports_memory_operations() -> None:
@@ -176,16 +175,6 @@ def test_table_concat_partial_types_with_untyped_other() -> None:
         {"id": "2", "name": "鈴木", "value": 20},
     ]
     assert all(isinstance(row["value"], int) for row in result.to_rows())
-
-
-def test_excel_create_table_uses_start_cell_and_its_actual_ref(tmp_path) -> None:
-    path = tmp_path / "data.xlsx"
-    with Excel(path) as excel:
-        sheet = excel.create_sheet("PY_data")
-        sheet._worksheet["A1"] = "unrelated"
-        table = sheet.create_table("PY_T_items", Table(["id"], [{"id": 1}]), "C3")
-        assert sheet._worksheet.tables["PY_T_items"].ref == "C3:C4"
-        assert table.read() == [{"id": "1"}]
 
 
 def test_table_public_rows_are_copies_and_duplicate_keys_raise() -> None:
@@ -649,17 +638,3 @@ class TestEmptyValueIsEmptyString:
         Table(["a"], [{"a": None}], types={"a": spy})
 
         assert seen == [""]
-
-    def test_excel_empty_cell_is_read_as_empty_string(self, tmp_path) -> None:
-        from comken.toolbox.excel import Excel
-
-        path = tmp_path / "book.xlsx"
-        with Excel(path) as excel:
-            excel.create_sheet("PY_T").create_table(
-                "PY_T_T",
-                Table(["id", "備考"], [{"id": "1", "備考": ""}, {"id": "2", "備考": None}]),
-            )
-        with Excel(path, read_only=True) as excel:
-            rows = excel.read("PY_T").to_rows()
-
-        assert rows == [{"id": "1", "備考": ""}, {"id": "2", "備考": ""}]

@@ -7,12 +7,12 @@ import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+import pandas as pd
 from openpyxl.formula.translate import Translator
 from openpyxl.utils.cell import range_boundaries
 from openpyxl.worksheet.worksheet import Worksheet
 
-from comken.core.table.model import Table
-from comken.core.types import TypeMap, Value
 from comken.exceptions import ExcelError, InvalidTableInputError, TableError
 
 if TYPE_CHECKING:
@@ -37,11 +37,10 @@ def _table_not_unique_error(operation: str) -> TableError:
 
 
 def _empty_columns_error() -> TableError:
-    """``TableError`` の「Table に列が無い」文言。"""
+    """``TableError`` の「DataFrame に列が無い」文言。"""
     return TableError(
-        "列のないTableはExcelテーブルにできません。"
-        "\n対処: 対象が読み取り専用でないか、指定したテーブル名が正しいか確認してください。"
-        "Table.columns に1つ以上の列名を指定してください。"
+        "列のない DataFrame は Excel テーブルに書き込めません。"
+        "\n対処: 1つ以上の列を持つ DataFrame を渡してください。"
     )
 
 
@@ -86,32 +85,30 @@ def _table_formula_overwrite_error(table_name: str, locations: list[str]) -> Exc
 
 
 def _table_column_mismatch_error(table_name: str, missing: list[str]) -> ExcelError:
-    """``ExcelError`` の「Table の列が見出しと一致しない」文言。"""
+    """``ExcelError`` の「DataFrame の列が見出しと一致しない」文言。"""
     sample = ", ".join(str(name) for name in missing)
     return ExcelError(
-        f"Excel テーブル「{table_name}」の見出しに無い列名が Table に含まれています: {sample}\n"
+        f"Excel テーブル「{table_name}」の見出しと、渡した DataFrame の列が一致しません: {sample}\n"
         "replace()/append() は既存の見出しと名前で対応付けます。"
-        "既存の見出しと一致するように Table の列を修正してください。"
-        "\n対処: 既存の見出しと一致するように渡す Table の列を修正してください。"
-        "数式で参照される列は渡さない（「金額」のように計算で決まる列を"
-        "Table に含めない、または数式を保持する前提の列として残してください）。"
+        "\n対処: 既存の見出しと一致するように DataFrame の列名を直してください。"
+        "数式で計算する列（「金額」など）は DataFrame に含めないでください（数式のまま残ります）。"
     )
 
 
-def table_from_rows(rows: Sequence[tuple[Any, ...]], types: TypeMap, label: str) -> Table:
-    """テーブル範囲の行（1行目が見出し）から ``Table`` を作る。
+def frame_from_rows(rows: Sequence[tuple[Any, ...]], dtype: Any, label: str) -> pd.DataFrame:
+    """テーブル範囲の行（1行目が見出し）から DataFrame を作る。
 
     ``ExcelTable.read`` と ``Excel.read_table`` の COM 経路が使う。エンジンが違っても
-    同じ規則で ``Table`` にするため、ここに 1 か所にまとめる。
+    同じ規則で DataFrame にするため、ここに 1 か所にまとめる。
 
     - 見出しに空のセル・重複があれば ``ExcelError``
     - 全部空の行は除く
-    - ``types`` にある列は値をそのまま渡して変換し、それ以外の列は ``str`` にする
-      （空は ``""``）
+    - 値はセルの型のまま入れ、列の型は pandas が決める。空のセルは欠損値（NaN / None）
+    - ``dtype`` があれば ``DataFrame.astype`` でその型にする（``Excel(dtype=...)``）
 
     Args:
         rows: 見出し行を含む行のリスト。
-        types: 列名 → 変換関数（``Excel(types=...)``）。
+        dtype: ``DataFrame.astype`` に渡す型の指定（``None`` なら変えない）。
         label: エラーメッセージに出す名前（シート名など）。
     """
     if not rows:
@@ -125,15 +122,44 @@ def table_from_rows(rows: Sequence[tuple[Any, ...]], types: TypeMap, label: str)
     duplicate_headers = [header for header in dict.fromkeys(headers) if headers.count(header) > 1]
     if duplicate_headers:
         raise ExcelError(_duplicate_header_message(duplicate_headers))
-    result = [
-        {
-            str(header): ("" if value is None else value if str(header) in types else str(value))
-            for header, value in zip(headers, row, strict=True)
-        }
-        for row in rows[1:]
-        if any(value is not None for value in row)
+    data = [list(row) for row in rows[1:] if any(value is not None for value in row)]
+    frame = pd.DataFrame(data, columns=[str(header) for header in headers])
+    return frame if dtype is None else frame.astype(dtype)
+
+
+def cell_value(value: Any) -> Any:
+    """DataFrame の値を、Excel のセルに書く値にする（comken 内部用）。
+
+    欠損値（NaN・None・``pd.NA``・``NaT``）は空のセル（``None``）にする。NaN をそのまま
+    渡すとセルに数値のエラーが入るため。numpy の数値と ``pd.Timestamp`` は、openpyxl・COM が
+    そのまま扱える Python の値にする。
+    """
+    if value is None or (np.ndim(value) == 0 and pd.isna(value)):
+        return None
+    if isinstance(value, pd.Timestamp):
+        return value.to_pydatetime()
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
+
+
+def frame_to_rows(frame: object, action: str) -> tuple[list[str], list[dict[str, Any]]]:
+    """書き込む DataFrame を ``(列名, セルに書く値の行)`` にする（comken 内部用）。
+
+    DataFrame 以外を渡したら ``InvalidTableInputError``。index は書かない。
+    """
+    if not isinstance(frame, pd.DataFrame):
+        raise InvalidTableInputError(
+            f"{action}には pandas の DataFrame を指定してください"
+            f"（渡された値: {type(frame).__name__}）。"
+            "\n対処: 行のリストは pd.DataFrame(rows) で DataFrame にしてから渡してください。"
+        )
+    columns = [str(column) for column in frame.columns]
+    rows = [
+        {column: cell_value(value) for column, value in zip(columns, values, strict=True)}
+        for values in frame.itertuples(index=False, name=None)
     ]
-    return Table([str(header) for header in headers], result, types=types)
+    return columns, rows
 
 
 class ExcelTable:
@@ -149,11 +175,12 @@ class ExcelTable:
         self._worksheet = worksheet
         self._name = name
 
-    def read(self, *, force_com: bool = False) -> Table:
+    def read(self, *, force_com: bool = False) -> pd.DataFrame:
         """Excelテーブルの実際の定義範囲だけを読み、値を返す。
 
         シートの使用範囲ではなく Excel が保持する ``ref`` を使うため、表の外に
-        ある無関係なセルを現在の Table に混ぜません。数式の計算結果が
+        ある無関係なセルを混ぜません。値はセルの型のまま DataFrame に入り、空のセルは
+        欠損値になります（``frame_from_rows`` を参照）。数式の計算結果が
         保存されていない場合だけ内部でCOMへ切り替えます。``force_com=True``
         はキャッシュを信頼できないブックをExcel実機で強制再計算します。
         """
@@ -201,29 +228,31 @@ class ExcelTable:
                     min_row=min_row, max_row=max_row, min_col=min_col, max_col=max_col
                 )
             ]
-        table = table_from_rows(rows, self._excel._types, self._worksheet.title)
+        frame = frame_from_rows(rows, self._excel._dtype, self._worksheet.title)
         logger.debug(
             "ExcelTable.read: 読み込み完了: sheet=%s table=%s columns=%d rows=%d",
             self._worksheet.title,
             self._name,
-            len(table.columns),
-            len(table),
+            len(frame.columns),
+            len(frame),
         )
-        return table
+        return frame
 
     def replace(
         self,
-        rows: list[dict[str, Value]] | Table,
+        frame: pd.DataFrame,
         *,
         allow_formula_overwrite: bool = False,
     ) -> None:
-        """テーブルの中身全体を置き換える。
+        """テーブルの中身全体を ``frame`` で置き換える。
+
+        欠損値（NaN など）は空のセルとして書く。index は書かない。
 
         既存データ部に人が入れた数式があると、既定では ``ExcelError``
         で止める。数式を値で潰すと依存セルや集計式が壊れたことに遅れて気づくため。
         意図的に上書きしてよいときだけ ``allow_formula_overwrite=True`` を渡す。
 
-        渡された ``Table`` が **既存の数式列を含まない** 場合、その列はそのまま
+        渡された DataFrame が **既存の数式列を含まない** 場合、その列はそのまま
         保持される。行が増えたぶんは、既存の数式を
         ``openpyxl.formula.translate.Translator`` で下方向へずらして埋める。
         行が減ったぶんは、数式セルの値を消す。
@@ -236,6 +265,17 @@ class ExcelTable:
         作った表へ Python が書き込まないため）。読むだけなら接頭辞はなくてよい。
         """
         self._excel._ensure_writable("replace")
+        columns, rows = frame_to_rows(frame, "ExcelTable の置換")
+        self._replace_rows(columns, rows, allow_formula_overwrite=allow_formula_overwrite)
+
+    def _replace_rows(
+        self,
+        passed_columns: list[str],
+        rows_list: list[dict[str, Any]],
+        *,
+        allow_formula_overwrite: bool,
+    ) -> None:
+        """``replace`` の本体。値はセルに書く値にそろえ済みの行で受け取る（内部用）。"""
         if self._name is None:
             names = list(self._worksheet.tables)
             if len(names) != 1:
@@ -258,10 +298,6 @@ class ExcelTable:
             max_row=max_row,
             headers=existing_headers,
         )
-
-        table = rows if isinstance(rows, Table) else Table(list(rows[0]) if rows else [], rows)
-        rows_list = table.to_rows()
-        passed_columns = [str(c) for c in table.columns]
 
         logger.debug(
             "ExcelTable.replace: sheet=%s table=%s columns=%d rows=%d allow_formula_overwrite=%s",
@@ -294,7 +330,7 @@ class ExcelTable:
         for row_number, row in enumerate(rows_list, min_row + 1):
             for col_name in passed_columns:
                 col_num = existing_col_by_name[col_name]
-                self._worksheet.cell(row=row_number, column=col_num, value=row.get(col_name, ""))
+                self._worksheet.cell(row=row_number, column=col_num, value=row.get(col_name))
 
         # 数式列の埋め込み・クリア
         self._fill_formula_columns(
@@ -328,19 +364,21 @@ class ExcelTable:
 
     def append(
         self,
-        rows: list[dict[str, Value]] | dict[str, Value] | Table,
+        frame: pd.DataFrame,
         *,
         allow_formula_overwrite: bool = False,
     ) -> None:
-        """Table、1行、または行リストを既存テーブルの末尾へ追加する。
+        """``frame`` の行を既存テーブルの末尾へ追加する。
 
         既存テーブルに数式列があっても、その列は保持される。渡された行に
         数式列が含まれている場合は ``ExcelError``
-        （``allow_formula_overwrite=True`` で上書き可能）。
+        （``allow_formula_overwrite=True`` で上書き可能）。欠損値（NaN など）は
+        空のセルとして書く。
 
         書き込み先は Python 管理のシート・テーブルに限る（``replace`` と同じ）。
         """
         self._excel._ensure_writable("append")
+        additions_columns, additions = frame_to_rows(frame, "ExcelTable の追記")
         if self._name is None:
             names = list(self._worksheet.tables)
             if len(names) != 1:
@@ -363,20 +401,6 @@ class ExcelTable:
             headers=existing_headers,
         )
 
-        if isinstance(rows, Table):
-            additions = rows.to_rows()
-            additions_columns = [str(c) for c in rows.columns]
-        elif isinstance(rows, dict):
-            additions = [rows]
-            additions_columns = list(rows.keys())
-        elif isinstance(rows, list):
-            additions = rows
-            additions_columns = list(rows[0].keys()) if rows else []
-        else:
-            raise InvalidTableInputError(
-                "ExcelTable の追記には Table、1行、または行リストを指定してください。"
-            )
-
         logger.debug(
             "ExcelTable.append: sheet=%s table=%s additions=%d columns=%d "
             "allow_formula_overwrite=%s",
@@ -387,6 +411,13 @@ class ExcelTable:
             allow_formula_overwrite,
         )
 
+        # 列の対応は replace と同じ: 見出しに無い列も、数式列でない列の抜けも止める
+        unknown = [c for c in additions_columns if c not in existing_headers]
+        omitted = [
+            c for c in existing_headers if c not in additions_columns and c not in formula_columns
+        ]
+        if unknown or omitted:
+            raise _table_column_mismatch_error(self._name, unknown + omitted)
         formula_in_additions = [c for c in additions_columns if c in formula_columns]
 
         # 数式列を追加しようとしていたらエラー
@@ -414,13 +445,13 @@ class ExcelTable:
         )
 
         if formula_in_additions:
-            # 数式列の値を上書きする: current に additions を結合し、replace に渡す
-            current = Table(existing_headers, current_rows)
-            current.append(additions)
-            self.replace(current, allow_formula_overwrite=True)
+            # 数式列の値を上書きする: 既存の行に足す行をつなげて、全列を書き直す
+            self._replace_rows(
+                existing_headers, current_rows + additions, allow_formula_overwrite=True
+            )
             return
 
-        # 数式列は保持する: current と additions から数式列を除外して replace に渡す
+        # 数式列は保持する: 既存の行と足す行から数式列を除いて書き直す
         non_formula_columns = [c for c in existing_headers if c not in formula_columns]
         if not non_formula_columns:
             # すべての既存列が数式列。書き込める列が無いので何もしない。
@@ -430,15 +461,11 @@ class ExcelTable:
                 self._name,
             )
             return
-        filtered_current_rows = [
-            {header: row[header] for header in non_formula_columns} for row in current_rows
+        filtered_rows = [
+            {column: row.get(column) for column in non_formula_columns}
+            for row in current_rows + additions
         ]
-        filtered_additions = [
-            {c: row[c] for c in non_formula_columns if c in row} for row in additions
-        ]
-        filtered_table = Table(non_formula_columns, filtered_current_rows)
-        filtered_table.append(filtered_additions)
-        self.replace(filtered_table)
+        self._replace_rows(non_formula_columns, filtered_rows, allow_formula_overwrite=False)
 
     def count(self) -> int:
         """データ行数を返す。"""
@@ -470,9 +497,9 @@ class ExcelTable:
         混ぜないためで、判定内容はここに集約する。
 
         Raises:
-            TableError: 列を1つも持たない ``Table`` を渡した場合。
+            TableError: 列を1つも持たない DataFrame を渡した場合。
             ExcelError: 既存の見出しに無い列名が含まれる、または
-                数式列でない既存列が渡された ``Table`` から欠けている場合、
+                数式列でない既存列が渡された DataFrame から欠けている場合、
                 ``allow_formula_overwrite`` が偽のまま数式列を上書きしようとした場合。
         """
         # このメソッドは `replace()` から呼ばれる前提で、`replace()` は冒頭の
@@ -492,7 +519,7 @@ class ExcelTable:
         if non_formula_omitted:
             raise _table_column_mismatch_error(self._name, non_formula_omitted)
 
-        # 渡された Table に数式列が含まれているならエラー
+        # 渡された DataFrame に数式列が含まれているならエラー
         if allow_formula_overwrite:
             return
         if not any(c in formula_columns for c in passed_columns):
@@ -540,14 +567,14 @@ class ExcelTable:
         max_col: int,
         max_row: int,
         headers: list[str],
-    ) -> list[dict[str, object]]:
+    ) -> list[dict[str, Any]]:
         """ワークシートから既存テーブルの行を読む（COM を使わない）。
 
         ``read()`` は数式の計算結果を再計算するために Excel 実機 (COM) を呼ぶ
         ことがある。``append()`` で数式列を保持したい場合は数式セルを読み捨てる
         ので、ここでは COM を経由せずワークシートの生の値をそのまま使う。
         """
-        result: list[dict[str, object]] = []
+        result: list[dict[str, Any]] = []
         for row in self._worksheet.iter_rows(
             min_row=min_row, max_row=max_row, min_col=min_col, max_col=max_col
         ):
@@ -555,10 +582,7 @@ class ExcelTable:
             if all(value is None for value in values):
                 continue
             result.append(
-                {
-                    str(header): ("" if value is None else value)
-                    for header, value in zip(headers, values, strict=True)
-                }
+                {str(header): value for header, value in zip(headers, values, strict=True)}
             )
         # 先頭行はヘッダーなので除く
         return result[1:] if result else []

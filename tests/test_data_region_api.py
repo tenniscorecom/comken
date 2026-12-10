@@ -7,7 +7,6 @@ import pandas as pd
 import pytest
 
 from comken import dry_run
-from comken.core.table import Table
 from comken.exceptions import ExcelError, TableError
 from comken.toolbox.csv import CSV
 from comken.toolbox.excel import Excel
@@ -65,19 +64,19 @@ class TestCSV:
 class TestExcelTable:
     def test_read_replace_count_and_blank(self, tmp_path) -> None:
         path = tmp_path / "data.xlsx"
-        rows = [{"id": 1, "name": "", "enabled": True}]
+        frame = pd.DataFrame({"id": [1], "name": [None], "enabled": [True]})
 
-        types = {"id": int, "enabled": lambda value: str(value).casefold() == "true"}
-        with Excel(path, types=types) as excel:
-            table = excel.create_sheet("PY_Users").create_table(
-                "PY_T_Users", Table(["id", "name", "enabled"], rows)
-            )
+        with Excel(path) as excel:
+            table = excel.create_sheet("PY_Users").create_table("PY_T_Users", frame)
             assert table.count() == 1
-            assert table.read() == rows
+            # 欠損値は空のセルとして書かれる（NaN や "nan" の文字は入らない）
+            assert table._worksheet["B2"].value is None
+            assert table.read().to_dict("records") == [{"id": 1, "name": None, "enabled": True}]
 
-        with Excel(path, types=types) as excel:
+        with Excel(path, dtype={"id": str}) as excel:
             assert "PY_Users" in excel.list_sheets()
-            assert excel.sheet("PY_Users").table().read() == rows
+            read = excel.sheet("PY_Users").table().read()
+        assert read["id"].tolist() == ["1"]
 
     def test_py_sheet_allows_cell_access(self, tmp_path) -> None:
         """``PY_`` のシートでもセルを読み書きできる（表示用・データ用の区別は無い）。"""
@@ -93,10 +92,12 @@ class TestExcelTable:
         with Excel(path) as excel:
             table = excel.create_sheet("PY_Users").create_table(
                 "PY_T_Users",
-                Table(["id", "name"], [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]),
+                pd.DataFrame(
+                    [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}], columns=["id", "name"]
+                ),
             )
             with pytest.raises(ExcelError) as exc_info:
-                table.replace(Table(["id"], []))
+                table.replace(pd.DataFrame([], columns=["id"]))
             # 省かれた非数式列「name」がエラーに含まれている
             assert "name" in str(exc_info.value)
             # 既存データはそのまま残っている（上書きされていない）
@@ -107,20 +108,20 @@ class TestExcelTable:
         path = tmp_path / "bounded.xlsx"
         with Excel(path) as excel:
             table = excel.create_sheet("PY_Users").create_table(
-                "PY_T_Users", Table(["id"], [{"id": 1}])
+                "PY_T_Users", pd.DataFrame([{"id": 1}], columns=["id"])
             )
             table._worksheet["C2"] = "=1+1"
             with patch.object(excel, "_read_range_with_com") as read_with_com:
                 result = table.read()
 
-            assert result.to_rows() == [{"id": "1"}]
+            assert result.to_dict("records") == [{"id": 1}]
             read_with_com.assert_not_called()
 
     def test_cached_formula_stays_on_openpyxl(self, tmp_path) -> None:
         path = tmp_path / "cached.xlsx"
         with Excel(path) as excel:
             table = excel.create_sheet("PY_Users").create_table(
-                "PY_T_Users", Table(["id", "total"], [{"id": 1, "total": 2}])
+                "PY_T_Users", pd.DataFrame([{"id": 1, "total": 2}], columns=["id", "total"])
             )
         with Excel(path) as excel:
             table = excel.sheet("PY_Users").table()
@@ -137,7 +138,7 @@ class TestExcelTable:
             ):
                 result = table.read()
 
-        assert result.to_rows() == [{"id": "1", "total": "2"}]
+        assert result.to_dict("records") == [{"id": 1, "total": 2}]
         read_with_com.assert_not_called()
 
     def test_uncalculated_formula_automatically_reads_only_table_ref_with_com(
@@ -146,7 +147,7 @@ class TestExcelTable:
         path = tmp_path / "uncalculated.xlsx"
         with Excel(path) as excel:
             excel.create_sheet("PY_Users").create_table(
-                "PY_T_Users", Table(["id", "total"], [{"id": 1, "total": "=A2*2"}])
+                "PY_T_Users", pd.DataFrame([{"id": 1, "total": "=A2*2"}], columns=["id", "total"])
             )
 
         with Excel(path) as excel:
@@ -158,21 +159,21 @@ class TestExcelTable:
             ) as read_with_com:
                 result = table.read()
 
-        assert result.to_rows() == [{"id": "1", "total": "2"}]
+        assert result.to_dict("records") == [{"id": 1, "total": 2}]
         read_with_com.assert_called_once_with("PY_Users", 1, 1, 2, 2)
 
     def test_force_com_reads_only_table_ref(self, tmp_path) -> None:
         path = tmp_path / "forced.xlsx"
         with Excel(path) as excel:
             table = excel.create_sheet("PY_Users").create_table(
-                "PY_T_Users", Table(["id"], [{"id": 1}])
+                "PY_T_Users", pd.DataFrame([{"id": 1}], columns=["id"])
             )
             with patch.object(
                 excel, "_read_range_with_com", return_value=[("id",), (2,)]
             ) as read_with_com:
                 result = table.read(force_com=True)
 
-        assert result.to_rows() == [{"id": "2"}]
+        assert result.to_dict("records") == [{"id": 2}]
         read_with_com.assert_called_once_with("PY_Users", 1, 1, 1, 2)
 
     def test_unprefixed_sheet_allows_table_read(self, tmp_path) -> None:
@@ -195,7 +196,7 @@ class TestExcelTable:
             sheet.format("A1", bold=True)
             sheet.set_background("A1", "FFFF00")
             sheet.freeze_panes("A2")
-            assert sheet.read_range("A1:B2").to_rows() == [{"name": "sales", "value": 10}]
+            assert sheet.read_range("A1:B2").to_dict("records") == [{"name": "sales", "value": 10}]
             assert sheet.read_used_range() == ("A1", "B2")
 
     def test_read_column_reads_only_the_given_column(self, tmp_path) -> None:
@@ -206,7 +207,7 @@ class TestExcelTable:
                 "A1:B3",
                 [["名前", "値"], ["a", 1], ["b", 2]],
             )
-            assert sheet.read_column("B").column("値") == [1, 2]
+            assert sheet.read_column("B")["値"].tolist() == [1, 2]
 
     def test_read_column_works_when_the_same_header_repeats_in_other_columns(
         self, tmp_path
@@ -228,8 +229,8 @@ class TestExcelTable:
                 ],
             )
 
-            first_slot = sheet.read_column("A").column("お客様ID")
-            second_slot = sheet.read_column("C").column("お客様ID")
+            first_slot = sheet.read_column("A")["お客様ID"].tolist()
+            second_slot = sheet.read_column("C")["お客様ID"].tolist()
 
             assert first_slot == [101, 102]
             assert second_slot == [201, 202]
