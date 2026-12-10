@@ -13,7 +13,6 @@ from comken.exceptions.tables import (
     TableDuplicateKeyError,
     TableError,
 )
-from comken.toolbox.csv import CSV
 from comken.toolbox.excel import Excel
 
 
@@ -177,25 +176,6 @@ def test_table_concat_partial_types_with_untyped_other() -> None:
         {"id": "2", "name": "鈴木", "value": 20},
     ]
     assert all(isinstance(row["value"], int) for row in result.to_rows())
-
-
-def test_csv_is_string_by_default_and_types_are_explicit(tmp_path) -> None:
-    path = tmp_path / "data.csv"
-    path.write_text("id,name\n1,山田\n", encoding="utf-8-sig")
-
-    with CSV(path, types={"id": int}) as csv_file:
-        assert csv_file.read() == [{"id": 1, "name": "山田"}]
-
-
-def test_csv_reads_pending_table_and_does_not_save_after_exception(tmp_path) -> None:
-    path = tmp_path / "data.csv"
-    path.write_text("id,date\n1,2026-08-22\n", encoding="utf-8-sig")
-
-    with pytest.raises(RuntimeError), CSV(path, types={"id": int}) as csv_file:
-        csv_file.replace([{"id": 2, "date": "2026-08-23"}])
-        assert csv_file.read() == [{"id": 2, "date": "2026-08-23"}]
-        raise RuntimeError
-    assert "2026-08-22" in path.read_text(encoding="utf-8-sig")
 
 
 def test_excel_create_table_uses_start_cell_and_its_actual_ref(tmp_path) -> None:

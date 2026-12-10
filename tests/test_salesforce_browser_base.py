@@ -995,7 +995,7 @@ class TestStripReportFooter:
             table = csv.read()
 
         assert len(table) == 2
-        assert table.columns == ["col1", "col2"]
+        assert list(table.columns) == ["col1", "col2"]
 
     def test_keeps_embedded_blank_line_in_quoted_value(self):
         body = _HEADER + "\n" + '"1行目\r\n\r\n3行目",x'
@@ -1102,7 +1102,7 @@ class TestStripReportFooter:
             table = csv.read()
 
         assert len(table) == 2
-        assert table.columns == ["col1", "col2"]
+        assert list(table.columns) == ["col1", "col2"]
 
 
 class TestExportReportsStripsFooter:

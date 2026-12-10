@@ -8,6 +8,7 @@ dry-run / debug は `with` ブロックでのみ切り替える。環境変数�
 
 import logging
 
+import pandas as pd
 import pytest
 
 import comken
@@ -233,7 +234,7 @@ class TestDryRun:
         """dry-run 中は CSV が書き込まれないことを確認する。"""
         path = tmp_path / "out.csv"
         with comken.dry_run(), caplog.at_level(logging.INFO), CSV(path) as csv_file:
-            csv_file.replace([{"番号": "1"}])
+            csv_file.replace(pd.DataFrame([{"番号": "1"}]))
 
         assert not path.exists()
 
@@ -255,7 +256,7 @@ class TestDryRun:
         path = tmp_path / "data.csv"
         path.write_text("番号\n1\n", encoding="utf-8-sig")
         with comken.dry_run(), CSV(path) as csv_file:
-            assert csv_file.read() == [{"番号": "1"}]
+            assert csv_file.read()["番号"].tolist() == [1]
 
     def test_nested_and_exception_restore_previous_state(self):
         """入れ子と例外の後に、入る前の状態へ戻る。"""
@@ -272,7 +273,7 @@ class TestDryRun:
         path = tmp_path / "out.csv"
         with comken.dry_run():
             with comken.dry_run(False), CSV(path) as csv_file:
-                csv_file.replace([{"番号": "1"}])
+                csv_file.replace(pd.DataFrame([{"番号": "1"}]))
             assert is_dry_run()
         assert path.exists()
 

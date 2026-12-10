@@ -5,17 +5,16 @@ from __future__ import annotations
 import csv
 import io
 import logging
-from collections.abc import Iterator
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Self, cast
+from typing import Any, Self
+
+import pandas as pd
 
 from comken.core.encoding import CP932, UTF8, UTF8_SIG, normalize_encoding
 from comken.core.files import atomic_write
 from comken.core.files.ops import to_path
-from comken.core.table.model import Table
 from comken.core.timer import measure
-from comken.core.types import Row, TypeMap, Value
 from comken.exceptions.files import (
     ComkenFileNotFoundError,
     CSVError,
@@ -150,48 +149,6 @@ def _unencodable_error(
     )
 
 
-def _encoding_mismatch_error(path: Path, detected: str) -> CSVError:
-    """``CSVError`` の「先頭で判定した文字コードと途中の行が一致しない」文言。"""
-    return CSVError(
-        f"CSV の途中から判定した文字コード {detected!r} で読めない行があります: {path}"
-        "\n対処: encoding= 引数で文字コード（cp932 / utf-8-sig / utf-8 など）を明示してください。"
-    )
-
-
-_CSV_DETECTION_HEAD_BYTES = 1024 * 1024
-
-
-def _trim_incomplete_multibyte_tail(raw: bytes) -> bytes:
-    """末尾の不完全なマルチバイトシーケンスを切り詰める。
-
-    ファイル先頭から 1 MiB を読み出したとき、その境界で UTF-8 や CP932 の
-    文字が切れていると ``raw.decode("utf-8")`` / ``raw.decode("cp932")`` が
-    失敗し、``_detect_csv_encoding`` が誤判定する（切れたバイトをゴミとして
-    扱い、違う文字コードと判定される）。末尾から「両方の codec が strict で
-    復号できる最後の位置」を見つけて切り詰めることで、境界にある曖昧さだけを
-    取り除き、判定材料はできるかぎり残す。
-    """
-    if not raw:
-        return raw
-    n = len(raw)
-    # 末尾の UTF-8 は最大 4 バイト、CP932 は最大 2 バイト。
-    # 8 バイト以内のトリムで必ず安全な位置が見つかる想定で走査する。
-    for trim in range(8):
-        if trim >= n:
-            break
-        candidate = raw[: n - trim]
-        try:
-            candidate.decode(UTF8)
-        except UnicodeDecodeError:
-            continue
-        try:
-            candidate.decode(CP932)
-        except UnicodeDecodeError:
-            continue
-        return candidate
-    return raw[: max(n - 8, 0)]
-
-
 def _detect_csv_encoding(raw: bytes) -> str | None:
     """CSV バイト列の文字コードを推定する（読み込みと書き込みで共有）。
 
@@ -289,6 +246,61 @@ def read_text(path: str | Path, *, encoding: str | None = None) -> str:
     raise _encoding_detection_error(path)
 
 
+def _validate_columns(path: Path, columns: list[str]) -> None:
+    """見出しが無い・空欄・重複を ``CSVError`` で止める（内部用）。"""
+    if not columns:
+        raise CSVError(_missing_header_message(path))
+    empty = [index for index, column in enumerate(columns, 1) if column == ""]
+    if empty:
+        raise CSVError(_invalid_header_message(path, f"空の見出しがあります（{empty}列目）。"))
+    duplicates = [column for column in dict.fromkeys(columns) if columns.count(column) > 1]
+    if duplicates:
+        raise CSVError(_invalid_header_message(path, f"重複する見出しがあります: {duplicates}"))
+
+
+def _validated_rows(
+    path: Path, text: str, columns: list[str] | None
+) -> tuple[list[str], list[list[str]]]:
+    """見出しと各行の列数を ``csv`` モジュールで確かめ、``(列名, データ行)`` を返す（内部用）。
+
+    ``columns`` が ``None`` なら 1 行目を見出しにする。``pd.read_csv`` は重複した見出しを
+    ``A.1`` と黙って直し、列が足りない行を NaN で埋めるため、読む前にここで止める。
+    行番号は「ファイル上の行番号」（``reader.line_num``）で出す。空行を読み飛ばしても、
+    利用者が見ている行とずれないようにするため。完全に空の行（ファイル末尾の余分な
+    改行など）は ``pd.read_csv`` と同じく読み飛ばす（区切りのある行は空行ではない）。
+    """
+    reader = csv.reader(io.StringIO(text))
+    rows: list[list[str]] = []
+    for values in reader:
+        if columns is None:
+            columns = values
+            _validate_columns(path, columns)
+            continue
+        if not values:
+            continue
+        if len(values) != len(columns):
+            raise _row_length_error(path, reader.line_num, len(columns), len(values))
+        rows.append(values)
+    if columns is None:
+        # UTF-8 BOM は文字ではなく署名なので、BOM だけのファイルにも見出しはない。
+        raise CSVError(_missing_header_message(path))
+    _validate_columns(path, columns)
+    return columns, rows
+
+
+def read_rows(path: str | Path) -> list[dict[str, str]]:
+    """CSV を、値を文字列のまま ``{列名: 値}`` の行で返す（comken 内部用）。
+
+    履歴 CSV のように comken 自身が書いて読む内部のファイルは、pandas に型を推測させず
+    書いた文字列のまま扱いたいので、``CSV.read()`` ではなくこちらを使う。文字コードの
+    自動判定と、見出し・列数の検査は ``CSV.read()`` と同じ。空のファイルは見出しが
+    無いので ``CSVError``。公開 API（``csv/__init__.py`` の ``__all__``）には出さない。
+    """
+    path = Path(path)
+    columns, rows = _validated_rows(path, read_text(path), None)
+    return [dict(zip(columns, values, strict=True)) for values in rows]
+
+
 def parse_text(text: str) -> list[list[str]]:
     """CSV 文字列を行ごとに ``list[str]`` へ分解する（comken 内部用）。
 
@@ -349,10 +361,18 @@ def _invalid_encoding_message(path: Path, encoding: str, error: BaseException) -
 
 
 class CSV:
-    """CSV ファイルを1つのデータ領域として読み書きする。
+    """CSV ファイルを1つのデータ領域として、DataFrame で読み書きする。
 
-    Table と同じ「行の集合」として ``Table.transfer_from()`` へ渡せる境界を提供する。
-    ヘッダーのないファイルは ``columns`` で列名を指定する。
+    読むと ``pandas.DataFrame`` を返す。値の型は ``pd.read_csv`` と同じく pandas が推測し、
+    空のセルは NaN になる。先頭のゼロを残したい列などは ``dtype=``（``pd.read_csv`` と同じ
+    指定）で文字列にする。ヘッダーのないファイルは ``columns`` で列名を指定する。
+
+    ``pd.read_csv`` を直接使わずにこのクラスを通す理由は、pandas に無い次の補正のため:
+
+    - 文字コードの自動判定（下記）
+    - 見出しの空欄・重複を止める（``pd.read_csv`` は重複した見出しを ``A.1`` と黙って直す）
+    - 列数が見出しと合わない行を、ファイル上の行番号つきで止める
+    - 書き込みを ``with`` の正常終了まで保留し、一時ファイル経由で置き換える。dry-run では書かない
 
     文字コード:
 
@@ -376,7 +396,7 @@ class CSV:
         *,
         encoding: str | None = None,
         columns: list[str] | None = None,
-        types: TypeMap | None = None,
+        dtype: Any = None,
         read_only: bool = False,
         dry_run: bool = False,
     ) -> None:
@@ -393,13 +413,13 @@ class CSV:
             except ValueError as error:
                 raise CSVError(_invalid_encoding_message(self.path, encoding, error)) from error
         self._columns = list(columns) if columns is not None else None
-        self._types = dict(types or {})
+        self._dtype = dtype
         self._read_only = read_only
         self._dry_run = dry_run
-        self._pending: Table | None = None
+        self._pending: pd.DataFrame | None = None
         # 既存ファイルへ「行を足すだけ」のときの保留。ファイルの中身は読まず、足す行だけを
         # 持つ（確定時にファイルの末尾へ書き足す）。``_plan_in_place_append`` が参照
-        self._appended: Table | None = None
+        self._appended: pd.DataFrame | None = None
         # 末尾へ書き足すときの (文字コード, 改行) 。``_appended`` と同時に入る
         self._append_plan: tuple[str, str] | None = None
         # ``with`` の中だけで操作させるため、開いたかどうかを追跡する。
@@ -429,21 +449,50 @@ class CSV:
             raise _table_not_open_error("CSV")
 
     @measure
-    def read(self) -> Table:
-        """全行を読み、指定された列だけを変換したTableを返す。
+    def read(self) -> pd.DataFrame:
+        """全行を読み、DataFrame で返す（index は 0 始まりの連番）。
 
-        ファイルの内容を**全件メモリに展開**する。行数が大きいファイル
-        （目安: 1 万行を超えるもの）は ``iter_rows()`` を使い、1 行ずつ処理する
-        ことでメモリ消費を抑える。``iter_rows()`` は列名も返さないので、
-        列名は ``read()`` または ``columns`` 引数で先に取っておく。
+        ``replace()`` / ``append()`` で保留中の内容があれば、保存前でもそれを返す。
+        保存してから読み直したときと同じ型になるよう、保留中の内容も CSV の文字列を
+        経由して読み直す（書き換えても保留中の内容は変わらない）。
         """
         self._ensure_open()
         self._materialize_appended()
         if self._pending is not None:
-            # replace/write の結果は保存前でも、同じ処理中の「現在の Table」として読める。
-            logger.debug("CSV read は保留中 Table を返します: %s", self.path)
-            return self._pending
+            # replace/append の結果は保存前でも、同じ処理中の「今の表」として読める。
+            logger.debug("CSV read は保留中の表を返します: %s", self.path)
+            columns = [str(column) for column in self._pending.columns]
+            if len(self._pending) == 0:
+                return pd.DataFrame(columns=columns)
+            return self._parse(self._pending.to_csv(index=False, header=False), columns)
         logger.debug("CSV 読み込み開始: %s", self.path)
+        text = self._file_text()
+        if text is None:
+            return pd.DataFrame(columns=self._columns)
+        columns, rows = _validated_rows(self.path, text, self._columns)
+        frame = self._parse(text, self._columns) if rows else pd.DataFrame(columns=columns)
+        logger.debug(
+            "CSV 読み込み完了: %s, %d 行, %d 列",
+            self.path,
+            len(frame),
+            len(columns),
+        )
+        return frame
+
+    def _parse(self, text: str, columns: list[str] | None) -> pd.DataFrame:
+        """検査済みの CSV 文字列を ``pd.read_csv`` で読む（内部用）。
+
+        ``columns`` を渡すと見出しの無い文字列として読み、その列名を付ける。
+        """
+        return pd.read_csv(
+            io.StringIO(text),
+            header=None if columns is not None else 0,
+            names=columns,
+            dtype=self._dtype,
+        )
+
+    def _file_text(self) -> str | None:
+        """ファイルを文字列で読む。空のファイルで ``columns=`` があれば ``None``（内部用）。"""
         if not self.path.exists():
             logger.debug("CSV ファイルが存在しません: %s", self.path)
             raise ComkenFileNotFoundError("CSV ファイル", self.path)
@@ -451,273 +500,105 @@ class CSV:
             logger.debug("CSV は空ファイルです: %s", self.path)
             if self._columns is None:
                 raise CSVError(_missing_header_message(self.path))
-            return Table(self._columns, [], types=self._types)
-        reader = csv.reader(io.StringIO(self._read_text()))
-        # 行番号は「ファイル上の行番号」（``reader.line_num``）で記録する。
-        # 空行を読み飛ばしても、利用者が見ている行とずれないようにするため。
-        raw_rows: list[tuple[int, list[str]]] = []
-        for values in reader:
-            raw_rows.append((reader.line_num, values))
-        if not raw_rows and self._columns is None:
-            # UTF-8 BOM は文字ではなく署名なので、BOM だけのファイルにも見出しはない。
-            raise CSVError(_missing_header_message(self.path))
-        columns = self._columns if self._columns is not None else raw_rows.pop(0)[1]
-        self._validate_columns(columns)
-        rows = self._rows_from_raw_rows(columns, raw_rows)
-        logger.debug(
-            "CSV 読み込み完了: %s, %d 行, %d 列",
-            self.path,
-            len(rows),
-            len(columns),
-        )
-        return Table(columns, rows, types=self._types)
+            return None
+        return self._read_text()
 
-    def _rows_from_raw_rows(
-        self, columns: list[str], raw_rows: list[tuple[int, list[str]]]
-    ) -> list[dict[str, str]]:
-        """読み取った行（行番号つき）を見出しに合わせて dict の行へ変える。
+    def _read_raw(self) -> pd.DataFrame:
+        """ファイルの中身を、値を文字列のまま DataFrame にする（追記の内部用）。
 
-        完全に空の行（ファイル末尾の余分な改行など）は読み飛ばす
-        （``iter_rows()`` と同じ扱い。区切りのある行は空行ではない）。
+        追記で全件を書き直すとき、既存の行を ``read()`` で読むと pandas の型の推測で
+        ``"0001"`` が ``1`` に、``"1.50"`` が ``1.5`` に変わって書き戻されてしまう。
+        既存の行はファイルにある文字列のまま書き戻すため、こちらで読む。
         """
-        rows: list[dict[str, str]] = []
-        for line_number, values in raw_rows:
-            if not values:
-                continue
-            if len(values) != len(columns):
-                raise _row_length_error(self.path, line_number, len(columns), len(values))
-            rows.append(dict(zip(columns, values, strict=True)))
-        return rows
-
-    def iter_rows(self) -> Iterator[Row]:
-        """CSV を 1 行ずつ ``{列名: 値}`` の dict で返すイテレーター。
-
-        ``read()`` と違ってファイル全体をメモリに展開しないため、**行数が大きい
-        CSV（数万件以上）**ではこちらを使う。``read()`` と同じく見出し行を
-        自動で解釈し、列名は ``csv.DictReader`` の動作に従う。
-
-        列名は戻り値の dict から直接取れない（イテレーターは順番に値を返す
-        だけ）。先に ``csv.read().columns`` または ``csv.columns`` 引数で
-        列名を取得しておく。
-
-        このメソッドは ``with`` の中でだけ呼ぶこと（``TableError``）。
-        文字コードの自動判定（``encoding=None`` のとき）は ``read()`` と
-        同じ ``_read_text`` を使う。
-        """
-        # generator 関数のため body は ``next()`` まで遅延評価される。
-        # ``with`` 外での呼び出しを即座に ``TableError`` で止めるため、
-        # 先に ``_ensure_open`` だけを実行する内部ヘルパーを通す。
-        self._ensure_open()
-        return self._iter_rows()
-
-    def _iter_rows(self) -> Iterator[Row]:
-        """``iter_rows()`` のジェネレータ本体（事前条件は ``_ensure_open`` が済んでいること）。"""
-        self._materialize_appended()
-        if self._pending is not None:
-            # ``read()`` と同じく保留中の Table を 1 行ずつ返す。読み取り経路で
-            # ``replace`` された結果はここでストリーム消費できる。
-            logger.debug("CSV iter_rows は保留中 Table を返します: %s", self.path)
-            yield from self._pending.to_rows()
-            return
-        logger.debug("CSV iter_rows 開始: %s", self.path)
-        if not self.path.exists():
-            raise ComkenFileNotFoundError("CSV ファイル", self.path)
-        if self.path.stat().st_size == 0:
-            if self._columns is None:
-                raise CSVError(_missing_header_message(self.path))
-            return
-        if self._encoding is None:
-            # 自動判定は先頭 1 MiB を読んで ``_detect_csv_encoding`` に渡す。
-            # ファイル全体を読み出す ``read_text`` 経由はメモリに全行を載せてしまうため、
-            # 数万件以上の CSV では避けたい。境界で切れたマルチバイト文字は
-            # ``_trim_incomplete_multibyte_tail`` で取り除いて誤判定を防ぐ。
-            with self.path.open("rb") as raw_stream:
-                head = raw_stream.read(_CSV_DETECTION_HEAD_BYTES)
-            head = _trim_incomplete_multibyte_tail(head)
-            detected = _detect_csv_encoding(head)
-            if detected is None:
-                # 判定不能（空 / 全部 ASCII）: 既存仕様の utf-8-sig を既定にする。
-                encoding = UTF8_SIG
-            elif detected == UTF8:
-                # BOM なし UTF-8。``utf-8-sig`` codec は BOM が無くても復号できる。
-                encoding = UTF8_SIG
-            else:
-                # ``utf-8-sig`` (BOM あり) / ``cp932`` の判定結果そのまま。
-                encoding = detected
-            logger.debug(
-                "CSV iter_rows: 文字コードを自動判定しました: %s, encoding=%s",
-                self.path,
-                encoding,
-            )
-            try:
-                with self.path.open("r", encoding=encoding, newline="") as text_stream:
-                    yield from self._iter_rows_from_source(text_stream)
-            except UnicodeDecodeError as error:
-                # 先頭 1 MiB から判定した文字コードで、途中のバイト列が読めない。
-                # 文字コードを明示してもらうために ``CSVError`` に揃えて送出する。
-                logger.debug(
-                    "CSV iter_rows: 自動判定した文字コードで読めませんでした: %s, encoding=%s",
-                    self.path,
-                    encoding,
-                )
-                raise _encoding_mismatch_error(self.path, encoding) from error
-            return
-        # encoding が明示されているときはファイルをストリームとして開き、
-        # 全体を読み込まずに 1 行ずつ ``DictReader`` に流す。``yield`` を含む
-        # 関数内の ``with`` は、ジェネレータの ``close()``/GC 時に自動で閉じる。
-        with self.path.open("r", encoding=self._encoding, newline="") as stream:
-            yield from self._iter_rows_from_source(stream)
-
-    def _iter_rows_from_source(self, source: io.TextIOBase) -> Iterator[Row]:
-        """``DictReader`` の ``source`` を受けて、見出し列の扱いだけを共通化する内部ヘルパー。
-
-        ``source`` は ``io.StringIO`` でも ``Path.open()`` したファイルでも
-        ``DictReader`` にとっては同じ iterable なので、AUTO 経路と明示 encoding 経路の
-        両方でこのヘルパーを共有する。
-
-        ``csv.DictReader`` は列数が合わない行を検証せず、余分な値は ``None``
-        キー配下へリストで積み、不足した列は ``None`` 値で埋めて黙って返す。
-        ``read()`` は同じ不正入力を ``CSVError`` にするため、ここでも
-        ``DictReader`` の戻り値からその2パターンを検出して揃える
-        （1行ずつの ``O(1)`` チェックなので、ストリーミングの利点は損なわない）。
-        """
-        if self._columns is None:
-            reader = csv.DictReader(source)
-        else:
-            # 列名があらかじめ決まっているときは DictReader の headers を上書きして
-            # ``csv.DictReader`` にヘッダー行を読ませない。残るのはデータ行のみ。
-            reader = csv.DictReader(source, fieldnames=self._columns)
-        # 見出し行（または columns で指定した列名）を 1 行も返さない前に検査する。
-        # 空欄・重複をそのまま通すと、後ろの列の値が黙って消える（``read()`` は
-        # 同じ検査を ``_validate_columns()`` で行う）。データ行が 0 行のファイルでも
-        # 検査されるように、行を返すループの前に行う。
-        self._validate_columns(list(reader.fieldnames or ()))
-        for row in reader:
-            # 行番号は「ファイル上の行番号」（``reader.line_num``）を使う。
-            # 空行を飛ばしても、利用者が見ている行とずれないようにするため。
-            line_number = reader.line_num
-            expected = len(reader.fieldnames or ())
-            # 型スタブ上は dict[str, str] だが、列数が多い行では csv.DictReader が
-            # 実際には None キー（restkey）へ余分な値のリストを積む。cast() で
-            # その実際のありうる形を明示し、ignore で握りつぶさない。
-            extra = cast("dict[str | None, Any]", row).pop(None, None)
-            if extra is not None:
-                raise _row_length_error(self.path, line_number, expected, expected + len(extra))
-            missing = sum(1 for value in row.values() if value is None)
-            if missing:
-                raise _row_length_error(self.path, line_number, expected, expected - missing)
-            # DictReader は None を含むキー/値を返さない(上のチェックで排除済み)ので
-            # ``dict(row)`` で十分
-            yield dict(row)
-
-    def _validate_columns(self, columns: list[str]) -> None:
-        if not columns:
-            raise CSVError(_missing_header_message(self.path))
-        empty = [index for index, column in enumerate(columns, 1) if column == ""]
-        if empty:
-            raise CSVError(
-                _invalid_header_message(self.path, f"空の見出しがあります（{empty}列目）。")
-            )
-        duplicates = [column for column in dict.fromkeys(columns) if columns.count(column) > 1]
-        if duplicates:
-            raise CSVError(
-                _invalid_header_message(self.path, f"重複する見出しがあります: {duplicates}")
-            )
+        text = self._file_text()
+        if text is None:
+            return pd.DataFrame(columns=self._columns)
+        columns, rows = _validated_rows(self.path, text, self._columns)
+        return pd.DataFrame(rows, columns=columns, dtype=object)
 
     def _read_text(self) -> str:
         # 汎用ヘルパーに判定を委譲する（履歴CSVなどからも同じロジックを使う）
         return read_text(self.path, encoding=self._encoding)
 
-    def replace(self, rows: list[dict[str, Value]] | Table) -> None:
-        """ファイルのデータ領域を全置換する。"""
+    def replace(self, frame: pd.DataFrame) -> None:
+        """ファイルの中身を ``frame`` で全置換する。確定は ``save()`` か ``with`` の正常終了。
+
+        列の無い DataFrame（``pd.DataFrame()``）を渡すと、今の列のまま行を 0 件にする。
+        列は ``columns=``、保留中の内容、既存ファイルの見出しの順に探す。
+        """
         self._ensure_open()
         if self._read_only:
             raise _read_only_write_error()
-        if not isinstance(rows, (list, Table)):
-            raise InvalidTableInputError("CSV の置換には Table または行リストを指定してください。")
+        frame = _require_frame(frame, "置換")
         self._materialize_appended()
-        if isinstance(rows, Table):
-            table = rows
-        elif rows:
-            columns = self._columns or list(rows[0])
-            table = Table(columns, rows, types=self._types)
-        else:
+        if len(frame.columns) == 0:
             columns = self._columns
             if columns is None and self._pending is not None:
-                columns = self._pending.columns
+                columns = list(self._pending.columns)
             if columns is None and self.path.exists() and self.path.stat().st_size > 0:
-                columns = self.read().columns
+                columns = list(self.read().columns)
             if columns is None:
                 raise CSVError(_columns_required_message(self.path))
-            table = Table(columns, [], types=self._types)
-        self._pending = table
+            frame = pd.DataFrame(columns=columns)
+        else:
+            _check_column_names(frame)
+        self._pending = frame.reset_index(drop=True)
         logger.debug(
             "CSV replace を保留: %s, %d 行, %d 列",
             self.path,
-            len(table),
-            len(table.columns),
+            len(frame),
+            len(frame.columns),
         )
         # replace は計画を作るだけにする。途中で例外が起きたときに、
         # それまでの一部だけがファイルへ残ると復旧しにくいためである。
 
-    def append(self, rows: list[dict[str, Value]] | dict[str, Value] | Table) -> None:
-        """行を保留して追加する。確定は save または with 正常終了で行う。
+    def append(self, frame: pd.DataFrame) -> None:
+        """行を保留して追加する。確定は ``save()`` か ``with`` の正常終了で行う。
+
+        ``frame`` の列は、ファイル（または保留中の内容）と同じ列名でなければならない
+        （並び順は問わず、ファイルの並びにそろえる）。違えば ``TableError`` で止める。
 
         既存ファイルの文字コードが見出しから決まるとき（BOM 付き UTF-8、見出しに日本語が
-        ある UTF-8 / CP932）で、``columns=`` と ``types=`` を指定していないときは、
+        ある UTF-8 / CP932）で、``columns=`` と ``dtype=`` を指定していないときは、
         **ファイルの中身を読まず**、確定のときに末尾へ書き足す（行数によらず一定の時間）。
-        それ以外は、従来どおり全件を読んで書き直す。追記のあとに ``read()`` などを
+        それ以外は、全件を読んで書き直す。追記のあとに ``read()`` などを
         呼ぶと、そこで初めてファイルを読む。
         """
         self._ensure_open()
         if self._read_only:
             raise _read_only_write_error()
-        if isinstance(rows, Table):
-            additions = rows.to_rows()
-        elif isinstance(rows, dict):
-            additions = [rows]
-        elif isinstance(rows, list):
-            additions = rows
-        else:
-            raise InvalidTableInputError(
-                "CSV の追記には Table、1行、または行リストを指定してください。"
-            )
+        frame = _require_frame(frame, "追記")
         if self._appended is not None:
-            self._appended.append(additions)
-            logger.debug(
-                "CSV append を保留（末尾へ書き足し）: %s, +%d 行", self.path, len(additions)
-            )
+            self._appended = _concat_same_columns(self._appended, frame)
+            logger.debug("CSV append を保留（末尾へ書き足し）: %s, +%d 行", self.path, len(frame))
             return
         plan = self._plan_in_place_append()
         if plan is not None:
             # ファイルの中身は読まない。足す行だけを持っておき、確定のときに末尾へ書き足す
             columns, encoding, terminator = plan
-            staged = Table(columns, [])
-            staged.append(additions)
-            self._appended = staged
+            self._appended = _concat_same_columns(pd.DataFrame(columns=columns), frame)
             self._append_plan = (encoding, terminator)
-            logger.debug(
-                "CSV append を保留（末尾へ書き足し）: %s, +%d 行", self.path, len(additions)
-            )
+            logger.debug("CSV append を保留（末尾へ書き足し）: %s, +%d 行", self.path, len(frame))
             return
-        if self._pending is not None or self.path.exists():
-            current = self.read()
+        if self._pending is not None:
+            current = self._pending
+        elif self.path.exists():
+            current = self._read_raw()
         elif self._columns is not None:
-            current = Table(self._columns, [], types=self._types)
+            current = pd.DataFrame(columns=self._columns)
         else:
             raise ComkenFileNotFoundError("CSV ファイル", self.path)
-        current.append(additions)
-        self._pending = current
+        self._pending = _concat_same_columns(current, frame)
         logger.debug(
             "CSV append を保留: %s, +%d 行 (合計 %d 行)",
             self.path,
-            len(additions),
-            len(current),
+            len(frame),
+            len(self._pending),
         )
 
     @measure
     def save(self) -> None:
-        """保留中のTableをCSVファイルへ保存する。
+        """保留中の内容を CSV ファイルへ保存する。
 
         長い処理の途中で確定したいときに使う。``with`` を分けて閉じ開きすると、
         共有サーバー上のファイルではロックや同期の問題を自分で作り出すことになるため、
@@ -738,17 +619,17 @@ class CSV:
         """既存ファイルの末尾へ、行を足すだけで済むかを調べる（内部用）。
 
         足せるときは ``(列名, 書き足す文字コード, 改行)`` を返す。足せないとき
-        （従来どおり全件を読んで書き直す）は ``None``。**ファイルの先頭だけを読み**、
+        （全件を読んで書き直す）は ``None``。**ファイルの先頭だけを読み**、
         全件は読まない。次のどれかに当たるときは ``None``:
 
-        - すでに保留中の内容がある、``columns=`` や ``types=`` を指定している
-          （見出しの無いファイル・値の変換は、全件を書き直す従来の経路が担当する）
+        - すでに保留中の内容がある、``columns=`` や ``dtype=`` を指定している
+          （見出しの無いファイル・型の指定は、全件を書き直す経路が担当する）
         - ファイルが無い・空・先頭 64 KiB に見出し行の終わりが無い・見出しの引用符が閉じていない
         - 文字コードが先頭だけでは決められない（見出しが ASCII だけで BOM も無い。全件を書き直す
           経路は、こういうファイルを UTF-8 BOM 付きにそろえる約束がある）、または ``encoding=`` の
           明示がファイルの文字コードと違う（変換して書き直す必要がある）
         """
-        if self._pending is not None or self._columns is not None or self._types:
+        if self._pending is not None or self._columns is not None or self._dtype is not None:
             return None
         try:
             if not self.path.is_file() or self.path.stat().st_size == 0:
@@ -761,31 +642,27 @@ class CSV:
         if inspected is None:
             return None
         columns, header_encoding, terminator = inspected
-        self._validate_columns(columns)
+        _validate_columns(self.path, columns)
         if self._encoding is not None and self._encoding != header_encoding:
-            # 明示した文字コードがファイルのものと違えば、変換して全件を書き直す従来の経路へ
+            # 明示した文字コードがファイルのものと違えば、変換して全件を書き直す経路へ
             return None
         # BOM はファイルの先頭にだけあればよい。書き足す分には付けない
         return columns, (UTF8 if header_encoding == UTF8_SIG else header_encoding), terminator
 
     def _flush_appended(self) -> None:
         """``_plan_in_place_append`` で保留した行を、ファイルの末尾へ書き足す（内部用）。"""
-        table, plan = self._appended, self._append_plan
+        frame, plan = self._appended, self._append_plan
         self._appended = None
         self._append_plan = None
-        if table is None or plan is None or len(table) == 0:
+        if frame is None or plan is None or len(frame) == 0:
             return
         encoding, terminator = plan
-        buffer = io.StringIO(newline="")
-        writer = csv.DictWriter(
-            buffer, fieldnames=table.columns, extrasaction="raise", lineterminator=terminator
-        )
-        writer.writerows(table.to_rows())
+        text = frame.to_csv(index=False, header=False, lineterminator=terminator)
         try:
-            payload = buffer.getvalue().encode(encoding)
+            payload = text.encode(encoding)
         except UnicodeEncodeError as exc:
             raise _unencodable_error(self.path, encoding, exc) from exc
-        logger.debug("CSV 書き足し: %s, +%d 行, encoding=%s", self.path, len(table), encoding)
+        logger.debug("CSV 書き足し: %s, +%d 行, encoding=%s", self.path, len(frame), encoding)
         with self.path.open("r+b") as binary:
             binary.seek(0, io.SEEK_END)
             if binary.tell() > 0:
@@ -797,45 +674,38 @@ class CSV:
             binary.write(payload)
 
     def _materialize_appended(self) -> None:
-        """保留した「足すだけの行」を、全件の Table（``_pending``）に展開する（内部用）。
+        """保留した「足すだけの行」を、全件の表（``_pending``）に展開する（内部用）。
 
-        追記のあとに ``read()`` / ``iter_rows()`` / ``replace()`` が呼ばれたとき、
+        追記のあとに ``read()`` / ``replace()`` が呼ばれたとき、
         「ファイルの中身 + 足した行」を返す必要があるので、そこで初めてファイルを読む。
         """
         if self._appended is None:
             return
-        additions = self._appended.to_rows()
+        additions = self._appended
         self._appended = None
         self._append_plan = None
-        current = self.read()
-        current.append(additions)
-        self._pending = current
+        self._pending = _concat_same_columns(self._read_raw(), additions)
 
-    def _write(self, table: Table) -> None:
+    def _write(self, frame: pd.DataFrame) -> None:
         encoding = self._write_encoding
         logger.debug(
             "CSV 書き込み: %s, %d 行, %d 列, encoding=%s",
             self.path,
-            len(table),
-            len(table.columns),
+            len(frame),
+            len(frame.columns),
             encoding,
         )
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # ``csv`` モジュールの既定（excel 方言）と同じ ``\r\n`` 区切りで書く。NaN は空欄になる
+        text = frame.to_csv(index=False, lineterminator="\r\n") if len(frame.columns) else ""
         try:
-            with (
-                atomic_write(self.path) as temporary_path,
-                temporary_path.open("w", encoding=encoding, newline="") as file,
-            ):
-                if not table.columns:
-                    return
-                writer = csv.DictWriter(file, fieldnames=table.columns, extrasaction="raise")
-                writer.writeheader()
-                writer.writerows(table.to_rows())
+            payload = text.encode(encoding)
         except UnicodeEncodeError as exc:
             # 保った文字コード（``encoding``）で表せない文字が含まれている。
-            # ``atomic_write`` が一時ファイルを片付けるので、元のファイルは
-            # 置き換えられずに無傷で残る。``?`` への暗黙の置換はしない。
+            # 書き始める前に止めるので、元のファイルは無傷で残る。``?`` への暗黙の置換はしない。
             raise _unencodable_error(self.path, encoding, exc) from exc
+        with atomic_write(self.path) as temporary_path:
+            temporary_path.write_bytes(payload)
 
     @property
     def _write_encoding(self) -> str:
@@ -866,4 +736,48 @@ class CSV:
     def count(self) -> int:
         """データ行数を返す。"""
         self._ensure_open()
-        return len(self._pending) if self._pending is not None else len(self.read())
+        return len(self.read())
+
+
+def _require_frame(frame: object, action: str) -> pd.DataFrame:
+    """書き込む値が DataFrame であることを確かめる（``replace`` / ``append`` の内部用）。"""
+    if not isinstance(frame, pd.DataFrame):
+        raise InvalidTableInputError(
+            f"CSV の{action}には pandas の DataFrame を指定してください"
+            f"（渡された値: {type(frame).__name__}）。"
+            "\n対処: 行のリストは pd.DataFrame(rows) で DataFrame にしてから渡してください。"
+        )
+    return frame
+
+
+def _check_column_names(frame: pd.DataFrame) -> None:
+    """書き込む DataFrame の列名に空欄・重複が無いことを確かめる（内部用）。
+
+    書いたファイルを次に読むとき、見出しの検査で止まるのを書く時点で防ぐ。
+    """
+    columns = [str(column) for column in frame.columns]
+    duplicates = [column for column in dict.fromkeys(columns) if columns.count(column) > 1]
+    if "" in columns or duplicates:
+        raise TableError(
+            f"書き込む表の列名に空欄か重複があります: {columns}"
+            "\n対処: DataFrame の列名を直してから書き込んでください。"
+        )
+
+
+def _concat_same_columns(current: pd.DataFrame, additions: pd.DataFrame) -> pd.DataFrame:
+    """``current`` の末尾に ``additions`` を足す。列名がそろっていなければ止める（内部用）。
+
+    ``pd.concat`` は列が違っても NaN で埋めて黙ってつなぐので、CSV に列のずれた行が
+    書かれないよう、ここで止める。並び順だけの違いは ``current`` の並びにそろえる。
+    """
+    if set(current.columns) != set(additions.columns) or len(additions.columns) != len(
+        current.columns
+    ):
+        raise TableError(
+            f"追記する行の列が、CSV の列と一致しません。\n"
+            f"CSV の列: {list(current.columns)}\n追記する列: {list(additions.columns)}"
+            "\n対処: 追記する DataFrame の列名を CSV の見出しにそろえてください。"
+        )
+    if len(current) == 0:
+        return additions[list(current.columns)].reset_index(drop=True)
+    return pd.concat([current, additions[list(current.columns)]], ignore_index=True)

@@ -40,13 +40,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+import pandas as pd
+
 from comken.core.dates import now, today
 from comken.core.table import Table
 from comken.core.timer import measure
 from comken.exceptions import InvalidTableInputError, ReportNotDownloadedError
 from comken.services.salesforce_downloader.history_file_lock import HistoryFileLock
 from comken.toolbox.csv import CSV
-from comken.toolbox.csv.file import encode_rows_as_bytes
+from comken.toolbox.csv.file import encode_rows_as_bytes, read_rows
 
 logger = logging.getLogger(__name__)
 
@@ -354,9 +356,7 @@ def _read_rows(path: Path) -> list[dict[str, str]]:
     if cache_key == _READ_CACHE_KEY and _READ_CACHE_ROWS is not None:
         return _READ_CACHE_ROWS
     with HistoryFileLock(path):
-        with CSV(path, read_only=True) as csv_file:
-            table = csv_file.read()
-        rows = [migrate_row(row) for row in table.to_rows()]
+        rows = [migrate_row(row) for row in read_rows(path)]
     try:
         after_stat = abs_path.stat()
     except FileNotFoundError:
@@ -594,13 +594,12 @@ def read_report(
     key: str,
     *,
     schedule_key: str | None = None,
-) -> Table:
-    """管理番号に対する、**最新の取得**のファイルを ``Table`` で返す。
+) -> pd.DataFrame:
+    """管理番号に対する、**最新の取得**のファイルを DataFrame で返す。
 
     内部で ``_find_report()`` を呼んで最新の行を引き、それが成功でファイルが
-    残っていれば ``CSV(path, read_only=True)`` で読むので、ファイルが巨大でも
-    全件メモリに展開する前に ``Table`` で受ける（呼び出し側で ``to_rows()`` /
-    ``index()`` などを使える）。
+    残っていれば ``CSV(path, read_only=True)`` で読む（値の型は ``CSV.read()`` と同じく
+    pandas が推測する）。
 
     ``schedule_key=`` を指定するとそのスケジュールキーに完全一致する行だけを
     対象とする。 ``report_path()`` と同じ判定を使う。
@@ -617,7 +616,7 @@ def read_report(
             ``None``（省略）のときは絞り込まない。
 
     Returns:
-        最新の取得が成功のとき、そのファイルから読み取った ``Table``。
+        最新の取得が成功のとき、そのファイルから読み取った DataFrame。
 
     Raises:
         ReportNotDownloadedError: 該当行が無い／最新の取得が失敗／指している
@@ -775,21 +774,14 @@ def _append(path: Path, record_dict: dict[str, object]) -> None:
             _append_one_line(path, record_dict)
             return
     # 遅い経路: 既存実装どおり全件書換え（マイグレーションまたは文字コード正規化）
-    with CSV(path, columns=None) as csv_file:
-        # ``CSV.read()`` が見出し検証（重複・空）を行う。
-        # 検証失敗時の ``CSVError`` はそのまま呼出側へ伝播する
-        table = csv_file.read()
-        if tuple(table.columns) == COLUMNS:
-            # 既に最新構成 → 既存 Table に 1 行足すだけ
-            table.append({k: str(v) for k, v in record_dict.items()})
-            csv_file.replace(table)
-            return
-        # 見出しが古い構成 → ``migrate_row`` で今の ``COLUMNS`` に揃え、
-        # そこに今回の 1 行を足して 1 回で書き直す
-        migrated_rows = [migrate_row(row) for row in table.to_rows()]
-        new_table = Table(list(COLUMNS), migrated_rows)
-        new_table.append({k: str(v) for k, v in record_dict.items()})
-        csv_file.replace(new_table)
+    # ``read_rows()`` が見出し検証（重複・空）を行う。検証失敗時の ``CSVError`` は
+    # そのまま呼出側へ伝播する。見出しが古い構成でも ``migrate_row`` で今の
+    # ``COLUMNS`` に揃え、そこに今回の 1 行を足して 1 回で書き直す。値は文字列のまま
+    # 書き戻す（pandas に型を推測させない）
+    rows = [migrate_row(row) for row in read_rows(path)]
+    rows.append(migrate_row({k: str(v) for k, v in record_dict.items()}))
+    with CSV(path) as csv_file:
+        csv_file.replace(pd.DataFrame(rows, columns=list(COLUMNS), dtype=object))
 
 
 def _write_initial_history(path: Path, record_dict: dict[str, object]) -> None:

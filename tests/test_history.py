@@ -787,7 +787,7 @@ class TestReportPathAndReadReport:
         assert report_path(entry.key) is None
 
     def test_read_report_returns_newest_table(self, history_path, tmp_path) -> None:
-        """``read_report()`` がパスを ``Table`` で返す。"""
+        """``read_report()`` が最新の取得ファイルを DataFrame で返す。"""
         entry = _entry()
         base = tmp_path / "out"
         _write_row(
@@ -799,8 +799,8 @@ class TestReportPathAndReadReport:
         )
         self._make_report_file(base, "x.csv")
 
-        table = read_report(entry.key)
-        assert list(table.to_rows()) == [{"col": "val"}]
+        frame = read_report(entry.key)
+        assert frame.to_dict("records") == [{"col": "val"}]
 
     def test_read_report_latest_is_failure_raises_with_failure_info(
         self, history_path, tmp_path
@@ -1273,9 +1273,9 @@ class TestReportPathAndReadReport:
         self._make_report_file(base, "s1300.csv")
 
         # S0900 を指定 → S0900 のファイル（古いほう）
-        assert read_report(entry.key, schedule_key="S0900").to_rows() == [{"col": "val"}]
+        assert read_report(entry.key, schedule_key="S0900").to_dict("records") == [{"col": "val"}]
         # S1300 を指定 → S1300 のファイル（新しいほう）
-        assert read_report(entry.key, schedule_key="S1300").to_rows() == [{"col": "val"}]
+        assert read_report(entry.key, schedule_key="S1300").to_dict("records") == [{"col": "val"}]
 
     # ── 「最新の取得が失敗なら古い成功には遡らない」不変条件 ──────────────
     # 旧実装（成功行の最新を選ぶ）では以下が成立しない。新仕様はこの5ケース
@@ -1603,9 +1603,9 @@ class TestReadCacheAndFastPathAppend:
 
     # ── 1. キャッシュを使い回す ────────────────────────────────────────
     def test_repeated_reads_use_cache(self, tmp_path, monkeypatch) -> None:
-        """``schedule_succeeded_today`` を 50 回続けて呼んでも ``CSV.read`` は 1 回だけ。
+        """``schedule_succeeded_today`` を 50 回続けて呼んでも履歴は 1 回だけ読む。
 
-        ``_read_rows()`` 経由の ``CSV.read`` 呼び出し回数でキャッシュを効いている
+        ``_read_rows()`` が中で呼ぶ ``read_rows`` の呼び出し回数でキャッシュが効いている
         ことを確認する。``schedule_succeeded_today`` は ``_read_rows`` だけを
         経由する経路（最も呼び出し回数の多い代表例）として使う。
         """
@@ -1640,23 +1640,23 @@ class TestReadCacheAndFastPathAppend:
                 ]
             )
 
-        # ``CSV.read`` の呼び出し回数を数える
-        from comken.toolbox.csv import CSV as _CSV
+        from comken.services.salesforce_downloader import history as history_module
 
-        original_read = _CSV.read
+        # 履歴 CSV を読む ``read_rows`` の呼び出し回数を数える
+        original_read = history_module.read_rows
         read_calls: list[Path] = []
 
-        def spy_read(self, *args, **kwargs):  # type: ignore[no-untyped-def]
-            read_calls.append(self.path)
-            return original_read(self, *args, **kwargs)
+        def spy_read(path):  # type: ignore[no-untyped-def]
+            read_calls.append(path)
+            return original_read(path)
 
-        monkeypatch.setattr(_CSV, "read", spy_read)
+        monkeypatch.setattr(history_module, "read_rows", spy_read)
 
         for _ in range(50):
             assert schedule_succeeded_today(history_path, "S000") is True
 
         # キャッシュが効いていれば 1 回だけ。されなければ 50 回以上
-        assert len(read_calls) == 1, f"CSV.read was called {len(read_calls)} times"
+        assert len(read_calls) == 1, f"read_rows was called {len(read_calls)} times"
 
     # ── 2. キャッシュの無効化 ──────────────────────────────────────────
     def test_cache_invalidates_after_own_append(self, tmp_path) -> None:
@@ -1816,19 +1816,17 @@ class TestReadCacheAndFastPathAppend:
         # キャッシュを確実に空にする
         history_module._clear_read_cache()
 
-        # レースを再現: CSV.read を呼ぶ瞬間に mtime を進める
-        from comken.toolbox.csv import CSV as _CSV
+        # レースを再現: 履歴を読む瞬間に mtime を進める
+        original_read = history_module.read_rows
 
-        original_read = _CSV.read
-
-        def racing_read(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        def racing_read(path):  # type: ignore[no-untyped-def]
             # 「ロックの中で読み込みが走っている最中」に mtime を進めて
             # before_stat と after_stat が食い違う状態を再現する。
-            st = self.path.stat()
-            os.utime(self.path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
-            return original_read(self, *args, **kwargs)
+            st = path.stat()
+            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
+            return original_read(path)
 
-        monkeypatch.setattr(_CSV, "read", racing_read)
+        monkeypatch.setattr(history_module, "read_rows", racing_read)
 
         # 呼び出し: 戻り値は返るが、キャッシュには保存されない
         assert schedule_succeeded_today(history_path, "S001") is True

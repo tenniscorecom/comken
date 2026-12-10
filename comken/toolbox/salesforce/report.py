@@ -27,6 +27,8 @@ from itertools import zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import pandas as pd
+
 from comken.core.table import Table
 from comken.core.timer import measure
 from comken.exceptions import (
@@ -664,7 +666,7 @@ class ReportAPI:
         table = self.get(report_id, filters, allow_truncated)
         csv_path = Path(path)
         with CSV(csv_path) as csv_file:
-            csv_file.replace(table)
+            csv_file.replace(pd.DataFrame(table.to_rows(), columns=table.columns))
         return csv_path
 
     @measure

@@ -2,7 +2,7 @@
 
 見出しの文字コードが決まるファイル（BOM 付き UTF-8、見出しに日本語がある UTF-8 / CP932）
 への ``append`` は、ファイルの中身を全件読まず・全件書き直さず、確定のときに末尾へ足す。
-それ以外（``columns=`` / ``types=`` の指定、見出しが ASCII だけで BOM も無いファイル、
+それ以外（``columns=`` / ``dtype=`` の指定、見出しが ASCII だけで BOM も無いファイル、
 ``encoding=`` の明示が違う、空のファイル）は、従来どおり全件を読んで書き直す。
 """
 
@@ -10,6 +10,7 @@ import csv
 import io
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 
 from comken.exceptions import CSVError, InvalidTableInputError, TableError
@@ -33,7 +34,7 @@ def _write(path, rows, *, encoding, header=("id", "name", "memo"), newline="\r\n
 
 def _append(path, rows, **kwargs) -> None:
     with CSV(path, **kwargs) as csv_file:
-        csv_file.append(rows)
+        csv_file.append(pd.DataFrame(rows if isinstance(rows, list) else [rows]))
 
 
 def _parsed(path, encoding) -> list[list[str]]:
@@ -114,9 +115,9 @@ class TestAppendInPlace:
             csv_file_module.CSV, "_flush_appended", autospec=True, side_effect=CSV._flush_appended
         ) as flush:
             with CSV(path) as csv_file:
-                csv_file.append({"id": "1", "name": "a", "memo": ""})
-                csv_file.append([{"id": "2", "name": "b", "memo": ""}])
-                csv_file.append({"id": "3", "name": "c", "memo": ""})
+                csv_file.append(pd.DataFrame([{"id": "1", "name": "a", "memo": ""}]))
+                csv_file.append(pd.DataFrame([{"id": "2", "name": "b", "memo": ""}]))
+                csv_file.append(pd.DataFrame([{"id": "3", "name": "c", "memo": ""}]))
             assert flush.call_count == 1
 
         assert [row[0] for row in _parsed(path, "utf-8-sig")] == ["id", "0", "1", "2", "3"]
@@ -125,10 +126,10 @@ class TestAppendInPlace:
         path = tmp_path / "log.csv"
         _write(path, [["0", "n", "m"]], encoding="utf-8-sig")
         with CSV(path) as csv_file:
-            csv_file.append({"id": "1", "name": "a", "memo": ""})
+            csv_file.append(pd.DataFrame([{"id": "1", "name": "a", "memo": ""}]))
             csv_file.save()
             assert [row[0] for row in _parsed(path, "utf-8-sig")] == ["id", "0", "1"]
-            csv_file.append({"id": "2", "name": "b", "memo": ""})
+            csv_file.append(pd.DataFrame([{"id": "2", "name": "b", "memo": ""}]))
 
         assert [row[0] for row in _parsed(path, "utf-8-sig")] == ["id", "0", "1", "2"]
 
@@ -137,7 +138,7 @@ class TestAppendInPlace:
         _write(path, [["0", "n", "m"]], encoding="utf-8-sig")
         before = path.read_bytes()
         with pytest.raises(RuntimeError), CSV(path) as csv_file:
-            csv_file.append({"id": "1", "name": "a", "memo": ""})
+            csv_file.append(pd.DataFrame([{"id": "1", "name": "a", "memo": ""}]))
             raise RuntimeError("途中で失敗")
 
         assert path.read_bytes() == before
@@ -155,19 +156,17 @@ class TestAppendInPlace:
         path = tmp_path / "log.csv"
         _write(path, [["0", "n", "m"]], encoding="utf-8-sig")
         with CSV(path) as csv_file:
-            csv_file.append({"id": "1", "name": "a", "memo": ""})
-            table = csv_file.read()
-            assert [row["id"] for row in table.to_rows()] == ["0", "1"]
+            csv_file.append(pd.DataFrame([{"id": "1", "name": "a", "memo": ""}]))
+            assert csv_file.read()["id"].tolist() == [0, 1]
             assert csv_file.count() == 2
-            assert [row["id"] for row in csv_file.iter_rows()] == ["0", "1"]
         assert [row[0] for row in _parsed(path, "utf-8-sig")] == ["id", "0", "1"]
 
     def test_replace_after_append_replaces_everything(self, tmp_path) -> None:
         path = tmp_path / "log.csv"
         _write(path, [["0", "n", "m"]], encoding="utf-8-sig")
         with CSV(path) as csv_file:
-            csv_file.append({"id": "1", "name": "a", "memo": ""})
-            csv_file.replace([{"id": "9", "name": "z", "memo": ""}])
+            csv_file.append(pd.DataFrame([{"id": "1", "name": "a", "memo": ""}]))
+            csv_file.replace(pd.DataFrame([{"id": "9", "name": "z", "memo": ""}]))
 
         assert _parsed(path, "utf-8-sig") == [["id", "name", "memo"], ["9", "z", ""]]
 
@@ -177,7 +176,7 @@ class TestAppendInPlace:
         _write(path, [["0", "既存", "m"]], encoding="cp932", header=("id", "名前", "memo"))
         before = path.read_bytes()
         with pytest.raises(InvalidTableInputError), CSV(path) as csv_file:
-            csv_file.append({"id": "1", "名前": "絵文字😀", "memo": ""})
+            csv_file.append(pd.DataFrame([{"id": "1", "名前": "絵文字😀", "memo": ""}]))
 
         assert path.read_bytes() == before
 
@@ -185,7 +184,7 @@ class TestAppendInPlace:
         path = tmp_path / "log.csv"
         _write(path, [["0", "n", "m"]], encoding="utf-8-sig")
         with CSV(path) as csv_file, pytest.raises(TableError):
-            csv_file.append({"id": "1", "name": "a", "memo": "", "typo": "x"})
+            csv_file.append(pd.DataFrame([{"id": "1", "name": "a", "memo": "", "typo": "x"}]))
 
 
 class TestFallsBackToFullRewrite:
@@ -198,14 +197,17 @@ class TestFallsBackToFullRewrite:
 
         assert path.read_bytes().startswith(b"\xef\xbb\xbf")
 
-    def test_types_are_applied_to_existing_rows(self, tmp_path) -> None:
-        """``types=`` を指定したときは、既存の行にも変換がかかる（従来の挙動）。"""
+    def test_dtype_rewrites_whole_file_but_keeps_existing_values(self, tmp_path) -> None:
+        """``dtype=`` を指定すると全件を書き直すが、既存の行はファイルの文字列のまま残す。"""
         path = tmp_path / "log.csv"
         _write(path, [["01", "n", "m"]], encoding="utf-8-sig")
-        with CSV(path, types={"id": int}) as csv_file:
-            csv_file.append({"id": "2", "name": "b", "memo": ""})
+        with (
+            patch.object(CSV, "_flush_appended", side_effect=AssertionError("足すだけの経路")),
+            CSV(path, dtype={"id": str}) as csv_file,
+        ):
+            csv_file.append(pd.DataFrame([{"id": "2", "name": "b", "memo": ""}]))
 
-        assert [row[0] for row in _parsed(path, "utf-8-sig")] == ["id", "1", "2"]
+        assert [row[0] for row in _parsed(path, "utf-8-sig")] == ["id", "01", "2"]
 
     def test_explicit_encoding_that_differs_stops_instead_of_appending(self, tmp_path) -> None:
         """ファイルと違う ``encoding=`` を明示したら、従来どおり読み込みで止まる。
@@ -216,7 +218,7 @@ class TestFallsBackToFullRewrite:
         _write(path, [["0", "既存", "m"]], encoding="utf-8-sig", header=("id", "名前", "memo"))
         before = path.read_bytes()
         with pytest.raises(CSVError), CSV(path, encoding="cp932") as csv_file:
-            csv_file.append({"id": "1", "名前": "新規", "memo": ""})
+            csv_file.append(pd.DataFrame([{"id": "1", "名前": "新規", "memo": ""}]))
 
         assert path.read_bytes() == before
 
@@ -225,6 +227,6 @@ class TestFallsBackToFullRewrite:
         path = tmp_path / "log.csv"
         path.write_bytes("1,a\r\n".encode("utf-8-sig"))
         with CSV(path, columns=["id", "name"]) as csv_file:
-            csv_file.append({"id": "2", "name": "b"})
+            csv_file.append(pd.DataFrame([{"id": "2", "name": "b"}]))
 
         assert _parsed(path, "utf-8-sig") == [["id", "name"], ["1", "a"], ["2", "b"]]

@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 
 from comken import dry_run
@@ -15,43 +16,50 @@ from comken.toolbox.excel import Excel
 class TestCSV:
     def test_read_replace_count_and_types(self, tmp_path) -> None:
         path = tmp_path / "data.csv"
-        rows = [
+        frame = pd.DataFrame(
             {
-                "id": 1,
-                "rate": 1.5,
-                "enabled": True,
-                "updated_at": datetime(2026, 8, 21, 10, 30, tzinfo=UTC),
-                "note": "",
+                "id": [1],
+                "rate": [1.5],
+                "enabled": [True],
+                "updated_at": [datetime(2026, 8, 21, 10, 30, tzinfo=UTC)],
+                "note": [None],
             }
-        ]
+        )
 
-        with CSV(path) as table:
-            table.replace(rows)
-            assert table.count() == 1
-            assert table.read() == rows
+        with CSV(path) as csv_file:
+            csv_file.replace(frame)
+            assert csv_file.count() == 1
+            read = csv_file.read()
+        assert read.loc[0, "id"] == 1
+        assert read.loc[0, "rate"] == 1.5
+        assert bool(read.loc[0, "enabled"]) is True
+        assert read.loc[0, "updated_at"] == "2026-08-21 10:30:00+00:00"
+        assert pd.isna(read.loc[0, "note"])
 
     def test_replace_empty_makes_empty_table(self, tmp_path) -> None:
         path = tmp_path / "data.csv"
         with CSV(path) as csv_file:
-            csv_file.replace([{"id": 1}])
+            csv_file.replace(pd.DataFrame({"id": [1]}))
 
         with CSV(path) as csv_file:
-            csv_file.replace([])
+            csv_file.replace(pd.DataFrame())
 
         with CSV(path) as csv_file:
-            assert csv_file.read() == []
+            frame = csv_file.read()
+        assert list(frame.columns) == ["id"]
+        assert len(frame) == 0
 
     def test_empty_table_preserves_header_and_dry_run_does_not_save(self, tmp_path) -> None:
         path = tmp_path / "data.csv"
         with CSV(path) as csv_file:
-            csv_file.replace(Table(["id", "name"], []))
+            csv_file.replace(pd.DataFrame(columns=["id", "name"]))
         with CSV(path) as csv_file:
-            assert csv_file.read().columns == ["id", "name"]
+            assert list(csv_file.read().columns) == ["id", "name"]
 
         with dry_run(), CSV(path) as csv_file:
-            csv_file.replace(Table(["changed"], []))
+            csv_file.replace(pd.DataFrame(columns=["changed"]))
         with CSV(path) as csv_file:
-            assert csv_file.read().columns == ["id", "name"]
+            assert list(csv_file.read().columns) == ["id", "name"]
 
 
 class TestExcelTable:

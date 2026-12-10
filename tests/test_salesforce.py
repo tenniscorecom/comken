@@ -220,7 +220,7 @@ class TestSalesforceQuery:
             returned_path = client.query_csv("SELECT Id, Name FROM Account", path)
         assert returned_path == path
         with CSV(path, read_only=True) as csv_file:
-            assert csv_file.read() == [{"Id": "1", "Name": "Acme"}]
+            assert csv_file.read().to_dict("records") == [{"Id": 1, "Name": "Acme"}]
 
 
 class TestSalesforceQueryFlatten:
@@ -808,7 +808,7 @@ class TestReportApi:
             returned_path = client.report.run_csv("00O000000000001", path)
         assert returned_path == path
         with CSV(path, read_only=True) as csv_file:
-            assert csv_file.read() == [{"名前": "A社", "金額": "1000"}]
+            assert csv_file.read().to_dict("records") == [{"名前": "A社", "金額": 1000}]
 
     def test_filters_are_posted_as_report_filters(self):
         filters = [{"column": "CREATED_DATE", "operator": "greaterThan", "value": "2026-01-01"}]

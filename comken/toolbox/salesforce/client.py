@@ -27,6 +27,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Protocol, Self
 
+import pandas as pd
 import requests
 
 from comken.core.table import Table
@@ -473,7 +474,7 @@ class SalesforceBase:
         table = self.query(soql)
         csv_path = Path(path)
         with CSV(csv_path) as csv_file:
-            csv_file.replace(table)
+            csv_file.replace(pd.DataFrame(table.to_rows(), columns=table.columns))
         return csv_path
 
     # Bulk API 2.0 Query のポーリング間隔。Salesforce 側の負荷を下げるため短すぎない値
