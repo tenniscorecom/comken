@@ -2,7 +2,7 @@
 サンプル: CSV を読んで Excel レポートを作る
 
 comken の最初の一歩としてまず動かすサンプル。
-CSV の読み込み・絞り込み・集計（CSV + Table）と、
+CSV の読み込み（CSV）・絞り込みと集計（pandas）と、
 Excel レポートの作成・見た目調整（Excel + Sheet）を通しで行う。
 
 実行方法:
@@ -35,37 +35,29 @@ logger = logging.getLogger(__name__)
 
 def main() -> None:
     with CSV(INPUT_CSV) as csv_file:
-        table = csv_file.read()
-
-    # 全行を辞書のリストで取得する（1行 = 1辞書。キーはヘッダー名、値はすべて str）
-    rows = table.to_rows()
-    logger.info("CSV 読み込み: %d 件", len(rows))
+        sales = csv_file.read()
+    # 金額のように数字だけの列は、pandas が数値として読む
+    logger.info("CSV 読み込み: %d 件", len(sales))
 
     # 条件に一致する行だけ絞り込む
-    target_rows = table.filter(lambda row: row["担当者"] == TARGET_STAFF)
+    target_rows = sales[sales["担当者"] == TARGET_STAFF]
     logger.info("%s の担当分: %d 件", TARGET_STAFF, len(target_rows))
 
-    # 列の値一覧を取り出して集計する（CSV の値は str なので数値にしてから足す）
-    total = sum(int(v) for v in table.column(AMOUNT_COL))
+    total = int(sales[AMOUNT_COL].sum())
     logger.info("全体の合計金額: %s 円", f"{total:,}")
-
-    # Excel 側で数値として扱いたい列は、書き込む前に int に変換しておく
-    # （str のまま書くと Excel 上で「文字列として保存された数値」になり集計できない）
-    excel_rows = [{**row, AMOUNT_COL: int(row[AMOUNT_COL])} for row in rows]
 
     # 「売上レポート_20260713.xlsx」のような日付付きファイル名を組み立てる
     output_path = OUTPUT_FOLDER / f"売上レポート_{today():%Y%m%d}.xlsx"
 
     with Excel(output_path) as excel:
         sheet = excel.sheet(SHEET)
-        headers = list(excel_rows[0])
-        values = [headers, *[[row[header] for header in headers] for row in excel_rows]]
+        headers = [str(column) for column in sales.columns]
+        values = [headers, *sales.astype(object).values.tolist()]
         values.append(["合計", *([""] * (len(headers) - 2)), total])
         sheet.write_range(f"A1:E{len(values)}", values)
 
         # 見た目の調整（ヘッダー色付け・合計行の強調・列幅・ヘッダー固定）
-        column_count = len(excel_rows[0])
-        for col in range(1, column_count + 1):
+        for col in range(1, len(headers) + 1):
             sheet.set_background(f"{chr(64 + col)}{HEADER_ROW}", Color.LIGHT_BLUE)
         last_row = len(values)
         sheet.format(f"A{last_row}", bold=True)

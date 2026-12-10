@@ -1,10 +1,14 @@
-"""サンプル: 列マッピングをコードの定数で渡す。"""
+"""サンプル: 列マッピングをコードの定数で渡す。
+
+CSV の列名を Excel 側の列名に付け替えて書き出す。付け替えは pandas の ``rename`` で行う。
+"""
 
 import logging
 from pathlib import Path
 
+import pandas as pd
+
 from comken.core.logger import setup_local_logging
-from comken.core.table import Table
 from comken.toolbox.csv import CSV
 from comken.toolbox.excel import Excel
 
@@ -23,29 +27,17 @@ def main() -> None:
     OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
     with CSV(SOURCE_CSV) as source_csv:
         source_csv.replace(
-            Table(
-                ["注文番号", "取引先", "金額"],
-                [{"注文番号": "A001", "取引先": "株式会社アルファ", "金額": 12000}],
-            )
+            pd.DataFrame([{"注文番号": "A001", "取引先": "株式会社アルファ", "金額": 12000}])
         )
-    with CSV(SOURCE_CSV, read_only=True, types={"金額": int}) as source_csv:
+    with CSV(SOURCE_CSV, read_only=True) as source_csv:
         source = source_csv.read()
-    destination_table = Table(
-        ["注文番号", "顧客名", "請求額"],
-        [{"注文番号": row["注文番号"], "顧客名": "", "請求額": ""} for row in source.to_rows()],
-    )
-    result = destination_table.transfer_from(
-        source,
-        mapping=TRANSFER_MAPPING,
-        read_key="注文番号",
-        write_key="注文番号",
-    )
-    working = result.table
+
+    invoices = source[["注文番号", *TRANSFER_MAPPING]].rename(columns=TRANSFER_MAPPING)
     with Excel(OUTPUT_PATH) as destination:
-        destination.create_sheet("PY_請求一覧").create_table("PY_T_請求一覧", working)
+        destination.create_sheet("PY_請求一覧").create_table("PY_T_請求一覧", invoices)
 
     logger.info("列の対応: %s（左: 転記元 → 右: 転記先）", TRANSFER_MAPPING)
-    logger.info("Excel 転記: %s（%d 件）", OUTPUT_PATH, len(working))
+    logger.info("Excel 転記: %s（%d 件）", OUTPUT_PATH, len(invoices))
 
 
 if __name__ == "__main__":

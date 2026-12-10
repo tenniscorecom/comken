@@ -3,6 +3,8 @@
 import logging
 from pathlib import Path
 
+import pandas as pd
+
 from comken.core.logger import setup_local_logging
 from comken.toolbox.csv import CSV
 from comken.toolbox.excel import Color
@@ -19,7 +21,7 @@ def main() -> None:
     # encoding は文字列で渡す（"utf8-sig" の打ち間違いは normalize_encoding が吸収する）
     # `normalize_encoding` の正本は `comken.core.encoding` 配下。
     with CSV(CSV_PATH, encoding="utf-8-sig") as csv_file:
-        csv_file.replace([{"社員番号": "001", "氏名": "山田"}])
+        csv_file.replace(pd.DataFrame([{"社員番号": "001", "氏名": "山田"}]))
     with CSV(CSV_PATH) as csv_file:
         rows = csv_file.read()
     latest = max(OUTPUT_FOLDER.glob("*.csv"), key=lambda path: path.stat().st_mtime)

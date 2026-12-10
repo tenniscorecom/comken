@@ -37,7 +37,8 @@ import logging
 from decimal import Decimal
 from pathlib import Path
 
-from comken.core.table import Table
+import pandas as pd
+
 from comken.toolbox.csv import CSV
 from comken.toolbox.salesforce.client import SalesforceBase
 from examples.advanced.salesforce_query._fake_org import FakeOpportunityOrg
@@ -59,7 +60,7 @@ STAGE_AGGREGATE_SOQL = "SELECT StageName, COUNT(Id) cnt FROM Opportunity GROUP B
 logger = logging.getLogger(__name__)
 
 
-def export_opportunities(sf: SalesforceBase, path: Path) -> Table:
+def export_opportunities(sf: SalesforceBase, path: Path) -> pd.DataFrame:
     """``bulk_query()`` で商談を大量に取得し、CSV へ保存する。
 
     bulk_query() の戻り値は **全て文字列**。書き出した CSV もそのまま
@@ -68,34 +69,27 @@ def export_opportunities(sf: SalesforceBase, path: Path) -> Table:
     まま残る（平坦化しない）。
     """
     logger.info("bulk_query() で商談を取得します")
-    table = sf.bulk_query(OPPORTUNITY_SOQL)
+    frame = sf.bulk_query(OPPORTUNITY_SOQL)
 
-    # with CSV(...) as out: の形で保存（bulk_query() の Table をそのまま書く）
+    # with CSV(...) as out: の形で保存（bulk_query() の DataFrame をそのまま書く）
     with CSV(path) as out:
-        out.replace(table)
+        out.replace(frame)
 
-    logger.info("CSV 出力: %s (%d 件)", path, len(table))
-    return table
+    logger.info("CSV 出力: %s (%d 件)", path, len(frame))
+    return frame
 
 
-def won_total(table: Table) -> Decimal:
+def won_total(frame: pd.DataFrame) -> Decimal:
     """成約 (``IsWon=true``) 案件の Amount 合計を ``Decimal`` で返す。
 
     bulk_query() の値は **全て文字列** なので ``Decimal`` に変換して足す。
 
-    注意: ``if row["IsWon"]:`` と書くと **"false" も真と判定される**。
-    空文字・``"false"`` いずれも Python では falsy ではないため、
-    ``"true"`` と明示比較する。``Amount`` が空文字 (null) のときも
-    ``Decimal("")`` はエラーになるため、 ``!= ""`` で先に除く。
+    注意: 値は ``"true"`` / ``"false"`` の文字列なので、``"true"`` と明示比較する
+    （``"false"`` も空でない文字列なので、真偽値のつもりで扱うと真になる）。
+    ``Amount`` が空文字 (null) のときは ``Decimal("")`` がエラーになるため、先に除く。
     """
-    total = Decimal("0")
-    for row in table:
-        if row["IsWon"] != "true":
-            continue
-        if row["Amount"] == "":
-            continue
-        total += Decimal(row["Amount"])
-    return total
+    won = frame[(frame["IsWon"] == "true") & (frame["Amount"] != "")]
+    return sum((Decimal(amount) for amount in won["Amount"]), Decimal("0"))
 
 
 def count_by_stage(sf: SalesforceBase) -> dict[str, int]:
@@ -106,8 +100,11 @@ def count_by_stage(sf: SalesforceBase) -> dict[str, int]:
     （集計結果は Salesforce 側でカウント済みの整数として届く）。
     """
     logger.info("query() でステージ別件数を集計します")
-    table = sf.query(STAGE_AGGREGATE_SOQL)
-    return {row["StageName"]: int(row["cnt"]) for row in table}
+    frame = sf.query(STAGE_AGGREGATE_SOQL)
+    return {
+        str(stage): int(count)
+        for stage, count in zip(frame["StageName"], frame["cnt"], strict=True)
+    }
 
 
 def _soql_quote(value: str) -> str:
@@ -131,9 +128,8 @@ def find_account(sf: SalesforceBase, name: str) -> dict | None:
     """
     logger.info("query() でアカウントを 1 件取得: %s", name)
     soql = f"SELECT Id, Name FROM Account WHERE Name = '{_soql_quote(name)}' LIMIT 1"
-    table = sf.query(soql)
-    rows = list(table)
-    return rows[0] if rows else None
+    frame = sf.query(soql)
+    return frame.iloc[0].to_dict() if len(frame) else None
 
 
 def main() -> None:
@@ -149,10 +145,10 @@ def main() -> None:
     try:
         # 1. bulk_query() で大量取得 → CSV へ保存
         # CSV パスは OUTPUT_DIR の差し替えに追随するため main() 内で組み立てる
-        table = export_opportunities(sf, OUTPUT_DIR / OPPORTUNITIES_CSV_NAME)
+        frame = export_opportunities(sf, OUTPUT_DIR / OPPORTUNITIES_CSV_NAME)
 
         # 2. 成約案件の合計金額。値は全部文字列なので Decimal に変換して足す
-        total = won_total(table)
+        total = won_total(frame)
         logger.info("成約案件の合計金額: %s 円", f"{total:,}")
 
         # 3. ステージ別件数は集計なので query() 側で取る。値は int で返る

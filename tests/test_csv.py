@@ -38,7 +38,7 @@ class TestCSV:
         assert frame["id"].tolist() == [1, 2]
         assert frame["name"].tolist() == ["山田", "鈴木"]
         assert frame.loc[0, "amount"] == 100
-        assert pd.isna(frame.loc[1, "amount"])
+        assert frame["amount"].isna().tolist() == [False, True]
 
     def test_dtype_keeps_leading_zeros(self, tmp_path) -> None:
         """``dtype=`` は ``pd.read_csv`` にそのまま渡り、先頭のゼロを残せる。"""

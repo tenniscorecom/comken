@@ -33,7 +33,7 @@ class TestCSV:
         assert read.loc[0, "rate"] == 1.5
         assert bool(read.loc[0, "enabled"]) is True
         assert read.loc[0, "updated_at"] == "2026-08-21 10:30:00+00:00"
-        assert pd.isna(read.loc[0, "note"])
+        assert read["note"].isna().tolist() == [True]
 
     def test_replace_empty_makes_empty_table(self, tmp_path) -> None:
         path = tmp_path / "data.csv"

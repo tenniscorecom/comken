@@ -1,7 +1,5 @@
 """
-サンプル: Excel のデータテーブルを読み取る
-
-辞書・タプル・ジェネレーターで表を読む方法を、生成した Excel で示す。
+サンプル: Excel のデータテーブルを DataFrame で読み取る
 
 実行方法:
     リポジトリのルートで python -m examples.excel_read
@@ -10,8 +8,9 @@
 import logging
 from pathlib import Path
 
+import pandas as pd
+
 from comken.core.logger import setup_local_logging
-from comken.core.table import Table
 from comken.toolbox.excel import Excel
 
 HERE = Path(__file__).parent
@@ -24,24 +23,20 @@ logger = logging.getLogger(__name__)
 
 
 def main() -> None:
+    stock = pd.DataFrame(
+        [
+            {"商品コード": "P001", "商品名": "コピー用紙", "在庫数": 25},
+            {"商品コード": "P002", "商品名": "ボールペン", "在庫数": 40},
+        ]
+    )
     with Excel(EXCEL_PATH) as excel:
-        excel.write(
-            SHEET_NAME,
-            TABLE_NAME,
-            Table(
-                ["商品コード", "商品名", "在庫数"],
-                [
-                    {"商品コード": "P001", "商品名": "コピー用紙", "在庫数": 25},
-                    {"商品コード": "P002", "商品名": "ボールペン", "在庫数": 40},
-                ],
-            ),
-        )
+        excel.write(SHEET_NAME, TABLE_NAME, stock)
 
     with Excel(EXCEL_PATH, read_only=True) as excel:
-        records = excel.read_table(TABLE_NAME)
+        frame = excel.read_table(TABLE_NAME)
 
-    logger.info("辞書で読んだ先頭行: %s", records[0])
-    logger.info("読み取り: %d 件", len(records))
+    logger.info("先頭行: %s", frame.iloc[0].to_dict())
+    logger.info("読み取り: %d 件", len(frame))
 
 
 if __name__ == "__main__":

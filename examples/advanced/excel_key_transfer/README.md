@@ -1,10 +1,10 @@
 # Excel キー突合転記
 
-`python -m examples.advanced.excel_key_transfer.run` で、CSV をキー検索して Excel へ転記する例を実行する。
-CSV と Excel をそれぞれ `Table` として読み、
-`destination.transfer_from(source, mapping, read_key=..., write_key=...)` 1 回で突合と転記を行う。
-戻り値の `result.table` を Excel へ書く。対応表は `{"顧客名": "取引先"}` のように
-「転記元の列名 → 転記先の列名」で書く。
+`python -m examples.advanced.excel_key_transfer.run` で、CSV をキーで突き合わせて Excel へ転記する例を実行する。
+CSV は comken の `CSV` で DataFrame として読み、突合と集計は pandas で行う。
 
-`where=lambda read_row, write_row: ...` で転記する条件を指定する。matched_count /
-transferred_count は結果オブジェクトから取得する。
+- 1 キー 1 行のマスタは `merge()` でつなぐ（XLOOKUP に相当）
+- 1 キーに複数行ある明細は、`groupby().sum()` で 1 行にまとめてからつなぐ（SUMIF に相当）
+
+`merge(..., validate="one_to_one")` を付けると、キーが重複していたときに `MergeError` で止まる。
+重複に気づかず行が増える事故を防げる。

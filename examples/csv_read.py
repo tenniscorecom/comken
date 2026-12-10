@@ -1,7 +1,7 @@
 """
-サンプル: CSV と Table の主要な読み取り方法
+サンプル: CSV を DataFrame で読み、絞り込み・検索・集計する
 
-ヘッダー名で安全に値を読む方法、セル位置で読む方法、検索・抽出・索引・グループ化を示す。
+読み取りは comken の CSV、絞り込みや集計は pandas の書き方そのままで行う。
 
 実行方法:
     リポジトリのルートで python -m examples.csv_read
@@ -28,22 +28,22 @@ def main() -> None:
         "A003,株式会社ガンマ,山田,4300\n",
         encoding="utf-8",
     )
-    with CSV(CSV_PATH) as csv_file:
-        table = csv_file.read()
-    rows = table.to_rows()
-    logger.info("全行: %d 件（先頭: %s）", len(rows), rows[0])
+    # 文字コードの判定・見出しの検査は comken が行う。金額は数値として読まれる
+    with CSV(CSV_PATH, read_only=True) as csv_file:
+        orders = csv_file.read()
+    logger.info("全行: %d 件（先頭: %s）", len(orders), orders.iloc[0].to_dict())
 
-    # ヘッダーがある CSV は列順が変わっても壊れない first() を選ぶ。
-    logger.info("最初の得意先: %s", rows[0]["得意先"])
-    found = table.index("注文番号")["A002"]
+    # 注文番号で 1 行を引く
+    found = orders.set_index("注文番号").loc["A002"]
     logger.info("A002 の担当者: %s", found["担当者"])
-    logger.info("山田の受注: %d 件", len(table.filter(lambda row: row["担当者"] == "山田")))
-    logger.info("金額列: %s", table.column("金額"))
 
-    # 重複しない注文番号は index()、複数行あり得る担当者は group_by() を使う。
-    orders = table.index("注文番号")
-    orders_by_staff = table.group_by("担当者")
-    logger.info("索引 A003: %s / 山田グループ: %d 件", orders["A003"], len(orders_by_staff["山田"]))
+    # 条件で絞り込む
+    yamada = orders[orders["担当者"] == "山田"]
+    logger.info("山田の受注: %d 件", len(yamada))
+
+    # 担当者ごとに合計する
+    totals = orders.groupby("担当者")["金額"].sum()
+    logger.info("担当者別の合計: %s", totals.to_dict())
 
 
 if __name__ == "__main__":

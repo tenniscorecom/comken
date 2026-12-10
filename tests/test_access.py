@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-import pandas as pd
 import pytest
 
 from comken import dry_run
@@ -603,7 +602,7 @@ class TestAccessDatabase:
         assert list(frame.columns) == ["ID", "名前"]
         assert frame["ID"].tolist() == [1, 2]
         assert frame.loc[0, "名前"] == "A"
-        assert pd.isna(frame.loc[1, "名前"])
+        assert frame["名前"].isna().tolist() == [False, True]
         recordset.Close.assert_called_once()
 
     def test_read_table_keeps_columns_when_empty(self, tmp_path):
