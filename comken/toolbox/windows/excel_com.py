@@ -23,7 +23,7 @@ import win32com.client
 
 from comken.core.columns import column_number
 from comken.core.files.base import FileBase
-from comken.core.files.ops import copy_to_local_if_large
+from comken.core.files.ops import copy_to_local_if_large, remove_local_copy
 from comken.core.table.model import Table
 from comken.core.timer import measure
 from comken.exceptions import (
@@ -436,25 +436,22 @@ class ExcelCOMHandler(FileBase):
                 if excel:
                     excel.Quit()
             finally:
-                # ローカルコピーは不要になったので消す。Excel がファイルロックを
-                # 握っている間に消そうとすると Windows で失敗するため try で握る。
+                # Quit() だけでは EXCEL.EXE は終わらない。COM の参照が残っている間は
+                # ローカルコピーをつかんだままなので、参照を手放してから消す
+                del excel
                 self._cleanup_tmp()
 
     def _cleanup_tmp(self) -> None:
         """ローカルコピー（_tmp）を削除する（ライブラリ内部用）。
 
         2回呼ばれても安全。削除できた場合だけ _tmp を None に戻す。
-        失敗時は次回の ``close()`` で再試行できるようパスを残すが、例外は上げない
-        （Excel がファイルロックを握っているケースがあるため）。
+        Excel がファイルを手放すまで待ってから消す。待っても消せなければ、次回の
+        ``close()`` で再試行できるようパスを残すが、例外は上げない。
         """
         tmp = self._tmp
         if tmp is None:
             return
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            logger.debug("一時ファイルを削除できませんでした: %s", tmp, exc_info=True)
-        else:
+        if remove_local_copy(tmp):
             self._tmp = None
 
 

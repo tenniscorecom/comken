@@ -22,7 +22,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from comken.core.columns import num_to_col
 from comken.core.files import atomic_write
-from comken.core.files.ops import copy_to_local_if_large, to_path
+from comken.core.files.ops import copy_to_local_if_large, remove_local_copy, to_path
 from comken.core.table.model import Table
 from comken.core.timer import measure
 from comken.core.types import Row, TypeMap
@@ -810,7 +810,9 @@ class Excel:
             self._is_closed = True
             self._is_open = False
             if self._local_copy_path is not None:
-                self._local_copy_path.unlink(missing_ok=True)
+                # engine='com' のときは Excel がまだ作業コピーをつかんでいることがあるため、
+                # 手放すまで待って消す
+                remove_local_copy(self._local_copy_path)
 
     @staticmethod
     def _close_stream_workbook(workbook: Workbook | None) -> None:

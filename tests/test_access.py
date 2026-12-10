@@ -3,6 +3,8 @@
 import inspect
 import logging
 import os
+import tempfile
+import threading
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -14,11 +16,42 @@ import pytest
 from comken import dry_run
 from comken.exceptions import AccessError, UnsupportedFileSuffixError
 from comken.toolbox.access import AccessDatabase
+from comken.toolbox.access import handler as access_handler
 
 # Access の TempVars に入る日時はタイムゾーン無し（Access 側と同じ形のため）
 _DAY_START = datetime(2026, 10, 1)  # noqa: DTZ001  # 業務日時として naive で扱う
 _NEXT_DAY_START = datetime(2026, 10, 2)  # noqa: DTZ001  # 業務日時として naive で扱う
 _AFTERNOON = datetime(2026, 10, 1, 12, 30, 45)  # noqa: DTZ001  # 業務日時として naive で扱う
+
+
+@pytest.fixture(autouse=True)
+def _temp_folder(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """ローカルコピーの置き場をテストごとの一時フォルダにする。
+
+    開くたびに前回までの残骸を片付けるので、本物の一時フォルダを触らせない。
+    tmp_path の外に作るのは、tmp_path に余計なものが無いことを確かめるテストがあるため。
+    """
+    temp_folder = tmp_path_factory.mktemp("temp")
+    monkeypatch.setattr(tempfile, "tempdir", str(temp_folder))
+    return temp_folder
+
+
+def _hold_open_on_quit(access: MagicMock, release_after_seconds: float | None) -> None:
+    """Quit() のあともコピーをつかみ続ける Access を真似る。
+
+    実機の msaccess.exe は Quit() のあとしばらくファイルを手放さない。ファイルを
+    開いたままにすると、Windows では削除が「別のプロセスが使用中」で失敗する。
+    ``release_after_seconds`` 秒後に手放す（``None`` なら手放さない）。
+    """
+
+    def quit_but_keep_file() -> None:
+        working_path = Path(access.OpenCurrentDatabase.call_args.args[0])
+        handle = working_path.open("rb")
+        access.held_handle = handle
+        if release_after_seconds is not None:
+            threading.Timer(release_after_seconds, handle.close).start()
+
+    access.Quit.side_effect = quit_but_keep_file
 
 
 def _database(tmp_path: Path) -> tuple[AccessDatabase, MagicMock]:
@@ -637,3 +670,65 @@ class TestAccessDatabase:
     def test_unsupported_suffix(self, tmp_path, suffix):
         with pytest.raises(UnsupportedFileSuffixError):
             AccessDatabase(tmp_path / f"data{suffix}")
+
+
+class TestAccessLocalCopyCleanup:
+    def test_waits_until_access_releases_local_copy(self, tmp_path):
+        path = tmp_path / "顧客.accdb"
+        path.write_bytes(b"database")
+        access = MagicMock()
+        _hold_open_on_quit(access, release_after_seconds=1.0)
+
+        with (
+            patch("comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=access),
+            AccessDatabase(path),
+        ):
+            local_copy_folder = Path(access.OpenCurrentDatabase.call_args.args[0]).parent
+
+        assert not local_copy_folder.exists()
+
+    def test_warns_without_raising_when_local_copy_stays_locked(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        monkeypatch.setattr("comken.core.files.ops.LOCAL_COPY_RELEASE_TIMEOUT_SECONDS", 0.5)
+        path = tmp_path / "顧客.accdb"
+        path.write_bytes(b"database")
+        access = MagicMock()
+        _hold_open_on_quit(access, release_after_seconds=None)
+
+        try:
+            with (
+                patch(
+                    "comken.toolbox.access.handler.win32com.client.DispatchEx",
+                    return_value=access,
+                ),
+                caplog.at_level(logging.WARNING, logger="comken.core.files.ops"),
+                AccessDatabase(path),
+            ):
+                pass
+        finally:
+            access.held_handle.close()
+
+        assert "ローカルコピーを削除できませんでした" in caplog.text
+
+    def test_removes_stale_local_copies_from_earlier_runs(self, tmp_path, _temp_folder):
+        stale_folder = _temp_folder / f"{access_handler.LOCAL_COPY_FOLDER_PREFIX}old"
+        stale_folder.mkdir()
+        (stale_folder / "database.accdb").write_bytes(b"old")
+        stale_time = (
+            datetime.now(UTC) - timedelta(seconds=access_handler.STALE_LOCAL_COPY_SECONDS + 60)
+        ).timestamp()
+        os.utime(stale_folder, (stale_time, stale_time))
+        # 同時に動いている別の実行のコピーは新しいので残す
+        running_folder = _temp_folder / f"{access_handler.LOCAL_COPY_FOLDER_PREFIX}running"
+        running_folder.mkdir()
+        path = tmp_path / "顧客.accdb"
+        path.write_bytes(b"database")
+
+        with patch(
+            "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
+        ):
+            AccessDatabase(path)._close()
+
+        assert not stale_folder.exists()
+        assert running_folder.exists()

@@ -11,10 +11,16 @@ from pathlib import Path
 
 from comken.core.text import strip_wrapping_quotes
 from comken.core.timer import measure
+from comken.core.wait import wait_until
 from comken.exceptions import FileDeletionError
 from comken.runtime import dry_run_log, is_dry_run
 
 logger = logging.getLogger(__name__)
+
+# Quit() のあと Excel / Access のプロセスが終わってファイルを手放すまで待つ秒数。
+# 手放す前に消すと「別のプロセスが使用中です」で失敗する
+LOCAL_COPY_RELEASE_TIMEOUT_SECONDS = 10.0
+LOCAL_COPY_RELEASE_INTERVAL_SECONDS = 0.5
 
 
 def project_dir() -> Path:
@@ -149,6 +155,52 @@ def local_copy(path: str | Path) -> Iterator[Path]:
         yield tmp_path
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+def remove_local_copy(path: Path) -> bool:
+    """ローカルコピー（ファイルかフォルダ）を、Office が手放すのを待ってから消す（内部用）。
+
+    ``Quit()`` を呼んでも Excel / Access のプロセスはすぐには終わらず、しばらく
+    コピーをつかんだままになる。すぐ消そうとすると「別のプロセスが使用中です」
+    （WinError 32）で失敗するので、消せるまで少しずつ間を空けてやり直す。
+
+    待っても消せなければ WARNING を出して ``False`` を返し、例外にはしない。
+    消すのは一時フォルダのコピーだけで、本来の処理も元ファイルも終わっているため。
+    例外にすると、``with`` の中で起きた本来のエラーまで覆い隠してしまう。
+
+    利用者が呼ぶものではないので ``__all__`` には入れない。
+
+    Args:
+        path: 消すローカルコピー（ファイル、またはコピーを入れたフォルダ）。
+
+    Returns:
+        消せた（もともと無かった場合を含む）なら ``True``。
+    """
+
+    def try_remove() -> bool:
+        """1回だけ消してみて、消せたかを返す。"""
+        try:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError:
+            return False
+        return True
+
+    if wait_until(
+        try_remove,
+        timeout=LOCAL_COPY_RELEASE_TIMEOUT_SECONDS,
+        interval=LOCAL_COPY_RELEASE_INTERVAL_SECONDS,
+    ):
+        return True
+    logger.warning(
+        "ローカルコピーを削除できませんでした（%s秒待ってもほかのプロセスが使用中）: %s  "
+        "処理の結果には影響しません。残ったものは一時フォルダのコピーなので、消して構いません。",
+        LOCAL_COPY_RELEASE_TIMEOUT_SECONDS,
+        path,
+    )
+    return False
 
 
 def _resolve_target(src: Path, dst: Path) -> Path:

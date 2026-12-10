@@ -7,6 +7,7 @@ import logging
 import re
 import shutil
 import tempfile
+import time
 from collections.abc import Iterator, Mapping
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -17,6 +18,7 @@ import win32com.client
 from comken.core.dates import now
 from comken.core.encoding import CP932, code_page
 from comken.core.files.base import FileBase
+from comken.core.files.ops import remove_local_copy
 from comken.core.table import Table
 from comken.core.timer import measure
 from comken.core.types import Row
@@ -36,6 +38,11 @@ BACKUP_FOLDER_NAME = "backup"
 # read_table() は全件を list にして返すため、この件数を超えるとメモリに厳しい。
 # 大量データは iter_rows() か export_csv() を使うよう、利用者へ知らせる境界。
 _LARGE_TABLE_WARNING_THRESHOLD = 50_000
+# ローカルコピーを入れる一時フォルダの名前の頭。前回までの残骸を見分けるのにも使う
+LOCAL_COPY_FOLDER_PREFIX = "comken_access_"
+# これより古いローカルコピーのフォルダは、終わった実行の残骸とみなして消す。
+# 同時に動いている別の実行のコピーを消さないよう、1日空ける
+STALE_LOCAL_COPY_SECONDS = 24 * 60 * 60
 
 # Access の TempVars に渡せる値。Access 側は null も配列も持てないため ``None`` は渡せない
 TempVarValue = str | int | float | bool | date | datetime
@@ -90,7 +97,7 @@ class AccessDatabase(FileBase):
         self._backup_dir = (
             self._path.parent / BACKUP_FOLDER_NAME if backup_dir is None else Path(backup_dir)
         )
-        self._temporary_directory: tempfile.TemporaryDirectory[str] | None = None
+        self._local_copy_folder: Path | None = None
         # COM オブジェクトは型を持たず、閉じたあとは None になる。
         # 注釈が無いと型チェッカーが None 側だけを見て「DoCmd は無い」と言う
         self._access: Any = None
@@ -102,15 +109,16 @@ class AccessDatabase(FileBase):
             _remove_expired_backups(self._backup_dir, self._path, backup_days)
 
         if local_copy:
-            self._temporary_directory = tempfile.TemporaryDirectory(prefix="comken_access_")
-            self._working_path = (
-                Path(self._temporary_directory.name) / f"database{self._path.suffix}"
-            )
+            _remove_stale_local_copies()
+            # TemporaryDirectory は使わない。消せなかったときに、後始末がプログラムの
+            # 終わりにもう一度走って失敗するため。消すのは _close() が受け持つ
+            self._local_copy_folder = Path(tempfile.mkdtemp(prefix=LOCAL_COPY_FOLDER_PREFIX))
+            self._working_path = self._local_copy_folder / f"database{self._path.suffix}"
             try:
                 shutil.copy2(self._path, self._working_path)
             except Exception as e:
-                self._temporary_directory.cleanup()
-                self._temporary_directory = None
+                remove_local_copy(self._local_copy_folder)
+                self._local_copy_folder = None
                 raise _local_copy_error(self._path, e) from e
 
         # DispatchEx は利用者が手で開いている Access とは別のプロセスを起動する。
@@ -313,10 +321,13 @@ class AccessDatabase(FileBase):
             if access:
                 access.Quit()
         finally:
-            temporary_directory = self._temporary_directory
-            self._temporary_directory = None
-            if temporary_directory:
-                temporary_directory.cleanup()
+            # Quit() だけでは msaccess.exe は終わらない。COM の参照が残っている間は
+            # コピーをつかんだままなので、参照を手放してから消す
+            del access
+            local_copy_folder = self._local_copy_folder
+            self._local_copy_folder = None
+            if local_copy_folder:
+                remove_local_copy(local_copy_folder)
 
     def _ensure_source(self, source: str) -> None:
         names = self.table_names()
@@ -378,6 +389,24 @@ class AccessDatabase(FileBase):
         logger.info("バックアップを作りました: %s", backup_path)
         # 古い控えは新しい控えができてから消す。先に消すとコピー失敗時に控えが0個になる
         _remove_expired_backups(backup_folder, self._path, backup_days, keep=backup_path)
+
+
+def _remove_stale_local_copies() -> None:
+    """前回までの実行で消せずに残ったローカルコピーのフォルダを片付ける。"""
+    cutoff = time.time() - STALE_LOCAL_COPY_SECONDS
+    temp_folder = Path(tempfile.gettempdir())
+    removed_count = 0
+    for folder in temp_folder.glob(f"{LOCAL_COPY_FOLDER_PREFIX}*"):
+        try:
+            if not folder.is_dir() or folder.stat().st_mtime > cutoff:
+                continue
+            shutil.rmtree(folder)
+            removed_count += 1
+        except OSError as e:
+            # まだ Access が開いている（別の実行が使用中）などで消せないものは次回に回す
+            logger.debug("残っていたローカルコピーを削除できませんでした: %s（%s）", folder, e)
+    if removed_count:
+        logger.info("前回までに残っていたローカルコピーを%d件削除しました。", removed_count)
 
 
 def _reserve_backup_path(folder: Path, source: Path) -> Path:
