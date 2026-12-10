@@ -30,7 +30,6 @@ from typing import Any, Protocol, Self
 import pandas as pd
 import requests
 
-from comken.core.table import Table
 from comken.core.timer import measure
 from comken.exceptions import (
     SalesforceError,
@@ -288,8 +287,7 @@ class SalesforceBase:
 
         レポートは上限 2000 行だが、SOQL に上限はない。**ページ受信のたびに**
         ``yield`` するため、全件を溜め込まずに 1 件目からすぐ処理を始められる。
-        ``query()`` はこのイテレータを ``Table`` に包む薄い層
-        （順序を「イテレータ先・Table 後」に揃えるため）。
+        ``query()`` はこのイテレータを DataFrame に包む薄い層。
 
         **返り値は平らな形にする。** 応答の参照項目は入れ子で返る
         （``{"Owner": {"Name": "山田"}}``）が、``Owner.Name`` のようにドット
@@ -417,17 +415,17 @@ class SalesforceBase:
         return records
 
     @measure
-    def query(self, soql: str) -> Table:
-        """SOQL クエリを実行して ``Table`` を返す（全件取得・ページ送り自動）。
+    def query(self, soql: str) -> pd.DataFrame:
+        """SOQL クエリを実行して DataFrame を返す（全件取得・ページ送り自動）。
 
-        ``query_rows()`` を呼んで ``Table`` に包むだけの薄い層。
+        ``query_rows()`` を呼んで DataFrame に包むだけの薄い層。
         列は SOQL からはメタデータが取れないため、**全レコードのキーの
         和集合**（出現順）から推測する。1 件目に無いキーは 2 件目以降から
         出るので、``Account.Name`` のようなドット区切りの参照項目も 2 件目に
-        入っていれば列に出る（1 件目の値は空文字）。あるレコードに無い
-        キーの値は空文字で埋める。
+        入っていれば列に出る（1 件目の値は欠損値）。あるレコードに無い
+        キーの値は欠損値（NaN）になる。
 
-        0 件のときは列が空の ``Table`` を返す（和集合が空になるため）。
+        0 件のときは列が空の DataFrame を返す（和集合が空になるため）。
         **参照項目が全レコードで null のときは、その項目は列に出ない**
         （``bulk_query()`` は CSV の見出しから列名を取るため出る）。
         列名は ``bulk_query()`` と同じ形になるが、値が全部文字列になるかは
@@ -442,7 +440,7 @@ class SalesforceBase:
             soql: 実行する SOQL クエリ文字列。
 
         Returns:
-            SOQL の結果を表す ``Table``。
+            SOQL の結果を表す DataFrame。
 
         Raises:
             SalesforceError: 副問い合わせが 2 つ以上ある場合（通信はしない）。
@@ -451,17 +449,13 @@ class SalesforceBase:
         # 0 件のときは列が空になる（和集合が空になる）。``list(records[0])`` は
         # 0 件だと例外になるため、分岐しない
         columns = _column_union(records)
-        # あるレコードに無い列の値は空文字で埋める（``Table`` は列の過不足を
-        # 検査するため、行のキーは列と一致させる）
-        rows = [{column: record.get(column, "") for column in columns} for record in records]
-        return Table(columns, rows)
+        return pd.DataFrame(records, columns=columns)
 
     @measure
     def query_csv(self, soql: str, path: str | Path) -> Path:
         """SOQL クエリを実行して、結果をそのまま CSV へ保存する。
 
-        ``query()`` が返す ``Table`` を ``CSV`` へ書き出すだけの薄い層。
-        ``Table`` 自体はファイル I/O を持たない設計（保存先の責任を分ける）ため、
+        ``query()`` が返す DataFrame を ``CSV`` へ書き出すだけの薄い層。
         SOQL の結果を直接 CSV で欲しいだけのときはこちらを使う。
 
         Args:
@@ -471,10 +465,10 @@ class SalesforceBase:
         Returns:
             保存した CSV のパス。
         """
-        table = self.query(soql)
+        frame = self.query(soql)
         csv_path = Path(path)
         with CSV(csv_path) as csv_file:
-            csv_file.replace(pd.DataFrame(table.to_rows(), columns=table.columns))
+            csv_file.replace(frame)
         return csv_path
 
     # Bulk API 2.0 Query のポーリング間隔。Salesforce 側の負荷を下げるため短すぎない値
@@ -483,8 +477,8 @@ class SalesforceBase:
     BULK_TIMEOUT_SECONDS = 1800
 
     @measure
-    def bulk_query(self, soql: str) -> Table:
-        """SOQL クエリを Bulk API 2.0 で実行し ``Table`` を返す（大量データ向け）。
+    def bulk_query(self, soql: str) -> pd.DataFrame:
+        """SOQL クエリを Bulk API 2.0 で実行し DataFrame を返す（大量データ向け）。
 
         ``query()`` は REST API を同期でページを送りながら返すため、件数が
         非常に多い取得では往復回数と 1 リクエストあたりの処理時間がともに
@@ -516,7 +510,7 @@ class SalesforceBase:
             soql: 実行する SOQL クエリ文字列。
 
         Returns:
-            SOQL の結果を表す ``Table``。列は CSV の見出し順、値は全て文字列。
+            SOQL の結果を表す DataFrame。列は CSV の見出し順、値は全て文字列。
         """
         job_id = self._bulk_create_job(soql)
         try:
@@ -543,7 +537,7 @@ class SalesforceBase:
         ``record`` 1 件を取りたい ``get()`` / レコードを更新する ``upsert()``
         など CRUD の動詞群とは目的が違うため、``describe_object()`` と
         別名で切っている。SOQL の ``query()`` と同じく「読むだけ」だが、
-        戻り値は行ではなく dict なので ``Table`` には包まない。
+        戻り値は行ではなく dict なので DataFrame には包まない。
 
         **キャッシュはしない。** 1 回の呼び出しごとに HTTP を打つ。
         結果を再利用したい呼び出し側で ``functools.lru_cache`` 相当を持たせる。
@@ -924,8 +918,8 @@ class SalesforceBase:
         except SalesforceError as exc:
             logger.warning("Bulk API 2.0 のジョブ中止に失敗しました: %s (%s)", job_id, exc)
 
-    def _bulk_fetch_results(self, job_id: str) -> Table:
-        """結果 CSV をページ送りしながら ``Table`` に組み立てる。
+    def _bulk_fetch_results(self, job_id: str) -> pd.DataFrame:
+        """結果 CSV をページ送りしながら DataFrame に組み立てる。
 
         列は **1 ページ目の見出し**から取り、2 ページ目以降の見出し行は
         捨てる。2 ページ目以降の見出しが食い違ったら ``SalesforceError``
@@ -933,7 +927,7 @@ class SalesforceBase:
 
         結果の本文が空（``None``）のときは 0 行として扱う。Salesforce は
         0 件のときに本文を空で返す場合があり、そのときに後続ページが無い
-        ケース（=1 ページ目が空）を「列も空・0 行の ``Table``」として返す。
+        ケース（=1 ページ目が空）を「列も空・0 行の DataFrame」として返す。
         """
         rows: list[dict[str, str]] = []
         columns: list[str] = []
@@ -951,9 +945,9 @@ class SalesforceBase:
             )
             if body is None:
                 # 0 件で本文が空のときは空ページとして扱う。1 ページ目なら
-                # 「列も空・0 行」の Table を返し、ループを抜ける
+                # 「列も空・0 行」の DataFrame を返し、ループを抜ける
                 if first_page:
-                    return Table([], [])
+                    return pd.DataFrame()
                 raise SalesforceError(
                     f"Bulk API 2.0 の結果取得に失敗しました: {job_id}\n"
                     "対処: 通信状況を確認し、しばらく待ってから再実行してください。"
@@ -978,7 +972,8 @@ class SalesforceBase:
                 rows.extend(page_rows)
             locator_header = response_headers.get("Sforce-Locator", "")
             if not locator_header or locator_header == "null":
-                return Table(columns, rows)
+                # 値は全て文字列のまま（型推論で先頭ゼロや長い番号を数値にしない）
+                return pd.DataFrame(rows, columns=columns, dtype=str)
             locator = locator_header
 
 

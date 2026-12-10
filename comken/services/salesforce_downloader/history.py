@@ -43,7 +43,6 @@ from pathlib import Path
 import pandas as pd
 
 from comken.core.dates import now, today
-from comken.core.table import Table
 from comken.core.timer import measure
 from comken.exceptions import InvalidTableInputError, ReportNotDownloadedError
 from comken.services.salesforce_downloader.history_file_lock import HistoryFileLock
@@ -280,8 +279,8 @@ def schedule_succeeded_today(
 
 
 @measure
-def read_history(path: str | Path) -> Table:
-    """履歴 CSV を全行読んで Table で返す。フィルタはしない。
+def read_history(path: str | Path) -> pd.DataFrame:
+    """履歴 CSV を全行読んで DataFrame で返す。フィルタはしない。
 
     **Salesforceレポートダウンローダー側からも import して使う共有 API。**
     利用プロジェクトが「今日この管理番号は成功したか」を知りたいだけなら、
@@ -291,12 +290,12 @@ def read_history(path: str | Path) -> Table:
     一覧したいケース）。
 
     **絞り込みは呼び出し側が行う。** 日付・トリガ・成否の組合せは使う側でしか
-    決まらないため、ここでは全件をそのまま Table で返す（列は全て文字列の
+    決まらないため、ここでは全件をそのまま DataFrame で返す（列は全て文字列の
     まま、型変換はしない。必要な列だけ利用側で変換する）。
     読み取りにも追記と同じロックを使うので、別プロセスが書いている途中の行を
     読まない。
 
-    ファイルが無ければ空の Table（``COLUMNS`` の列だけを持つ）を返す。
+    ファイルが無ければ空の DataFrame（``COLUMNS`` の列だけを持つ）を返す。
     見出しが古い構成でも ``migrate_row()`` で新構成に揃え直して返す
     （致命的に壊れた見出しは ``CSV`` クラスが ``CSVError`` で止める）。
 
@@ -304,16 +303,16 @@ def read_history(path: str | Path) -> Table:
         path: 履歴 CSV のパス。
 
     Returns:
-        履歴の各行を持つ Table。列は ``COLUMNS`` の順番のまま。
+        履歴の各行を持つ DataFrame。列は ``COLUMNS`` の順番のまま。
     """
     history_path = Path(path)
     if not history_path.is_file():
         logger.debug("履歴ファイル無し: path=%s, 件数=0", history_path)
-        return Table(list(COLUMNS), [])
+        return pd.DataFrame(columns=list(COLUMNS), dtype=str)
     logger.debug("履歴全件読み込み開始: path=%s", history_path)
     rows = _read_rows(history_path)
     logger.debug("履歴全件読み込み完了: path=%s, 件数=%d", history_path, len(rows))
-    return Table(list(COLUMNS), rows)
+    return pd.DataFrame(rows, columns=list(COLUMNS), dtype=str)
 
 
 def _read_rows(path: Path) -> list[dict[str, str]]:
@@ -328,9 +327,8 @@ def _read_rows(path: Path) -> list[dict[str, str]]:
 
     **返り値は読み取り専用。** 呼び出し側は dict / list を書き換えない前提。
     同一プロセス内で使い回されるため、変更すると後続の呼び出しや他の読み取り
-    経路にも影響する。 ``read_history()`` は ``Table`` を返すが、Table
-    構築時に ``dict(row)`` でコピーされるため、利用側が ``read_history()``
-    の ``to_rows()`` を書き換えても影響しない。
+    経路にも影響する。 ``read_history()`` は DataFrame を作るときに値を
+    コピーするため、利用側がその DataFrame を書き換えても影響しない。
 
     読み込みの前後で ``stat`` が変わっていたら、そのキーでキャッシュに保存
     せずそのまま返す（読んでいる間に書き込まれたかもしれない古い結果を

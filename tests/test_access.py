@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pandas as pd
 import pytest
 
 from comken import dry_run
@@ -588,19 +589,45 @@ class TestAccessDatabase:
         recordset.GetRows.assert_called_with(1000)
         recordset.Close.assert_called_once()
 
+    def test_read_table_returns_dataframe_with_null_as_missing(self, tmp_path):
+        database, access = _database(tmp_path)
+        _set_sources(access, ["T_出力"])
+        recordset = access.CurrentDb.return_value.OpenRecordset.return_value
+        recordset.Fields.Count = 2
+        recordset.Fields.Item.side_effect = [MagicMock(Name="ID"), MagicMock(Name="名前")]
+        recordset.EOF = False
+        recordset.GetRows.side_effect = [((1, 2), ("A", None)), ()]
+
+        frame = database.read_table("T_出力")
+
+        assert list(frame.columns) == ["ID", "名前"]
+        assert frame["ID"].tolist() == [1, 2]
+        assert frame.loc[0, "名前"] == "A"
+        assert pd.isna(frame.loc[1, "名前"])
+        recordset.Close.assert_called_once()
+
+    def test_read_table_keeps_columns_when_empty(self, tmp_path):
+        database, access = _database(tmp_path)
+        _set_sources(access, ["T_出力"])
+        recordset = access.CurrentDb.return_value.OpenRecordset.return_value
+        recordset.Fields.Count = 1
+        recordset.Fields.Item.return_value = MagicMock(Name="ID")
+        recordset.EOF = True
+
+        frame = database.read_table("T_出力")
+
+        assert list(frame.columns) == ["ID"]
+        assert len(frame) == 0
+
     def test_read_table_warns_when_rows_exceed_threshold(self, tmp_path, monkeypatch, caplog):
         database, access = _database(tmp_path)
         _set_sources(access, ["T_出力"])
         recordset = access.CurrentDb.return_value.OpenRecordset.return_value
         recordset.Fields.Count = 1
         recordset.Fields.Item.return_value = MagicMock(Name="ID")
+        recordset.EOF = False
+        recordset.GetRows.side_effect = [(tuple(range(20)),), ()]
         monkeypatch.setattr("comken.toolbox.access.handler._LARGE_TABLE_WARNING_THRESHOLD", 10)
-
-        def fake_iter_rows(self, source):
-            for index in range(20):
-                yield {"ID": index}
-
-        monkeypatch.setattr(AccessDatabase, "iter_rows", fake_iter_rows)
 
         with caplog.at_level(logging.WARNING, logger="comken.toolbox.access.handler"):
             result = database.read_table("T_出力")
@@ -616,13 +643,9 @@ class TestAccessDatabase:
         recordset = access.CurrentDb.return_value.OpenRecordset.return_value
         recordset.Fields.Count = 1
         recordset.Fields.Item.return_value = MagicMock(Name="ID")
+        recordset.EOF = False
+        recordset.GetRows.side_effect = [(tuple(range(5)),), ()]
         monkeypatch.setattr("comken.toolbox.access.handler._LARGE_TABLE_WARNING_THRESHOLD", 10)
-
-        def fake_iter_rows(self, source):
-            for index in range(5):
-                yield {"ID": index}
-
-        monkeypatch.setattr(AccessDatabase, "iter_rows", fake_iter_rows)
 
         with caplog.at_level(logging.WARNING, logger="comken.toolbox.access.handler"):
             result = database.read_table("T_出力")

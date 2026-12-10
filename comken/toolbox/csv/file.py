@@ -778,6 +778,7 @@ def _concat_same_columns(current: pd.DataFrame, additions: pd.DataFrame) -> pd.D
             f"CSV の列: {list(current.columns)}\n追記する列: {list(additions.columns)}"
             "\n対処: 追記する DataFrame の列名を CSV の見出しにそろえてください。"
         )
+    ordered = additions.reindex(columns=current.columns)
     if len(current) == 0:
-        return additions[list(current.columns)].reset_index(drop=True)
-    return pd.concat([current, additions[list(current.columns)]], ignore_index=True)
+        return ordered.reset_index(drop=True)
+    return pd.concat([current, ordered], ignore_index=True)

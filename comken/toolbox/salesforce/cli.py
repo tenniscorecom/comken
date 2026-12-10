@@ -140,14 +140,14 @@ def _open(args: argparse.Namespace) -> SalesforceBase:
 def _run_report(args: argparse.Namespace) -> None:
     """主用途（レポートの読み取り）が通るか確かめる。"""
     with _open(args) as sf:
-        rows = sf.report.get(args.report_id, allow_truncated=True)
-    print(f"{len(rows)} 行 取得しました")
-    if not rows:
+        frame = sf.report.get(args.report_id, allow_truncated=True)
+    print(f"{len(frame)} 行 取得しました")
+    if frame.empty:
         return
     print("列:")
-    for column in rows[0]:
+    for column in frame.columns:
         print(f"  {column}")
-    for row in rows.to_rows()[: args.rows]:
+    for row in frame.head(args.rows).to_dict("records"):
         print(f"  {row}")
 
 

@@ -142,17 +142,17 @@ def test_read_history_returns_every_row_in_order(tmp_path) -> None:
         row=HistoryRow(True, True, True, file_name="b.csv"),
     )
 
-    rows = read_history(history_path).to_rows()
+    rows = read_history(history_path).to_dict("records")
     assert [row["プロジェクト"] for row in rows] == ["P1", "P2"]
     assert rows[0]["ファイル名"] == "a.csv"
     assert rows[1]["ファイル名"] == "b.csv"
 
 
 def test_read_history_returns_empty_table_when_history_missing(tmp_path) -> None:
-    """履歴が無いときは例外を出さず、列だけ持つ空の Table を返す。"""
+    """履歴が無いときは例外を出さず、列だけ持つ空の DataFrame を返す。"""
     result = read_history(tmp_path / "無い.csv")
     assert len(result) == 0
-    assert result.columns == list(COLUMNS)
+    assert list(result.columns) == list(COLUMNS)
 
 
 def test_read_history_rejects_header_mismatch(tmp_path) -> None:
@@ -359,7 +359,7 @@ class TestRouteColumn:
             ),
         )
 
-        rows = read_history(history_path).to_rows()
+        rows = read_history(history_path).to_dict("records")
         assert len(rows) == 1
         assert rows[0]["取得経路"] == ROUTE_BROWSER_FALLBACK_TRUNCATED
 
@@ -376,7 +376,7 @@ class TestRouteColumn:
         legacy_values = _today_row_values()[: len(legacy_header)]
         _write_csv_raw(history_path, header=legacy_header, rows=[legacy_values])
 
-        rows = read_history(history_path).to_rows()
+        rows = read_history(history_path).to_dict("records")
         assert len(rows) == 1
         # 増えた列は空文字で埋められる
         assert rows[0]["取得経路"] == ""
@@ -448,7 +448,7 @@ class TestEncodingAutoDetection:
             row=HistoryRow(True, True, True, file_name="a.csv"),
         )
         # 列名・値ともに日本語が含まれるため UTF-8 経由は失敗し、CP932 で復号される
-        rows = read_history(history_path).to_rows()
+        rows = read_history(history_path).to_dict("records")
         assert len(rows) == 1
         assert rows[0]["管理番号"] == "1001"
         assert rows[0]["プロジェクト"] == "案件集計"
@@ -560,7 +560,7 @@ class TestHeaderMigration:
             rows=[[*_today_row_values(), "追加された値"]],
         )
 
-        rows = read_history(history_path).to_rows()
+        rows = read_history(history_path).to_dict("records")
         assert len(rows) == 1
         # 返り値の Table は ``COLUMNS`` の列だけを持つ（追加された列は捨てた）
         assert list(rows[0].keys()) == list(COLUMNS)
@@ -579,7 +579,7 @@ class TestHeaderMigration:
             rows=[_today_row_values()[: len(old_header)]],
         )
 
-        rows = read_history(history_path).to_rows()
+        rows = read_history(history_path).to_dict("records")
         assert len(rows) == 1
         # 抜けた列は空文字で埋められる
         assert rows[0]["エラー内容"] == ""
@@ -625,7 +625,7 @@ class TestHeaderMigration:
         ]
         _write_csv_raw(history_path, header=reordered_header, rows=[reordered_values])
 
-        rows = read_history(history_path).to_rows()
+        rows = read_history(history_path).to_dict("records")
         assert len(rows) == 1
         # ``migrate_row()`` が ``COLUMNS`` 順へ並べ直すため、列名で値を取れる
         assert rows[0]["管理番号"] == "1001"
@@ -686,7 +686,7 @@ class TestHeaderMigration:
         ]
         _write_csv_raw(history_path, header=renamed_header, rows=[renamed_values])
 
-        rows = read_history(history_path).to_rows()
+        rows = read_history(history_path).to_dict("records")
         assert len(rows) == 1
         # リネーム後の列名は ``COLUMNS`` に無いため捨てる
         assert rows[0]["ファイル名"] == ""
@@ -1512,7 +1512,7 @@ class TestAppendHistory:
         )
         table = read_history(history_path)
         assert len(table) == 1
-        row = table.to_rows()[0]
+        row = table.to_dict("records")[0]
         assert row["管理番号"] == "1001"
         assert row["ファイル名"] == "a.csv"
         assert row["実行日時"].startswith(now().strftime("%Y-%m-%d"))
@@ -1531,7 +1531,7 @@ class TestAppendHistory:
                 "ファイル名": "a.csv",
             },
         )
-        row = read_history(history_path).to_rows()[0]
+        row = read_history(history_path).to_dict("records")[0]
         # 渡さなかった列は空文字
         assert row["保存先"] == ""
         assert row["URL"] == ""
@@ -1941,7 +1941,7 @@ class TestReadCacheAndFastPathAppend:
 
         # ``実行日時`` を実際の内容で取り出し、参照実装を構成する
         table = read_history(fast_path)
-        written = table.to_rows()[-1]
+        written = table.to_dict("records")[-1]
         reference_row = {c: str(written[c]) for c in COLUMNS}
 
         # 参照実装: ``csv.DictWriter`` を直接 ``io.StringIO`` に書く
@@ -2031,7 +2031,7 @@ class TestReadCacheAndFastPathAppend:
             },
         )
 
-        rows = read_history(history_path).to_rows()
+        rows = read_history(history_path).to_dict("records")
         # ヘッダーは ``COLUMNS`` 順の 18 列へ揃え直されている
         assert list(rows[0].keys()) == list(COLUMNS)
         # 既存の 17 列→ 18 列へのマイグレーションで増えた列（取得経路）が空文字
@@ -2078,7 +2078,7 @@ class TestReadCacheAndFastPathAppend:
             f"CP932 ファイルの先頭に BOM がついていないこと: {head!r}"
         )
         # ``read_history`` が読める（``read_text`` の自動判定が CP932 を引ける）
-        rows = read_history(history_path).to_rows()
+        rows = read_history(history_path).to_dict("records")
         assert len(rows) == 2
         # 2 行目（今回追記した行）が読み取れる
         assert rows[1]["スケジュールキー"] == "S002"

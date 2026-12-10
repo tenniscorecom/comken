@@ -147,7 +147,7 @@ class TestSalesforceQuery:
         with _salesforce([page1, page2]) as (client, session, _):
             records = client.query("SELECT Id FROM Account")
 
-        assert records == [{"Id": "1"}, {"Id": "2"}]
+        assert records.to_dict("records") == [{"Id": "1"}, {"Id": "2"}]
         second_url = session.request.call_args_list[1][0][1]
         assert second_url == f"{INSTANCE_URL}{DATA_PREFIX}/query/01g000-2000"
 
@@ -296,8 +296,10 @@ class TestSalesforceQueryFlatten:
         with _salesforce([response]) as (client, _, _):
             table = client.query("SELECT Id, Owner.Name FROM Account")
 
-        assert table.columns == ["Id", "Owner.Name"]
-        assert table.to_rows() == [
+        assert list(table.columns) == ["Id", "Owner.Name"]
+        # 値の無いレコードは欠損値になる
+        assert table["Owner.Name"].isna().tolist() == [True, False]
+        assert table.fillna("").to_dict("records") == [
             {"Id": "001", "Owner.Name": ""},
             {"Id": "002", "Owner.Name": "佐藤"},
         ]
@@ -313,8 +315,8 @@ class TestSalesforceQueryFlatten:
         with _salesforce([response]) as (client, _, _):
             table = client.query("SELECT Id, Owner.Name FROM Account")
 
-        assert table.columns == ["Id"]
-        assert table.to_rows() == [{"Id": "001"}, {"Id": "002"}]
+        assert list(table.columns) == ["Id"]
+        assert table.to_dict("records") == [{"Id": "001"}, {"Id": "002"}]
 
     def test_number_and_boolean_values_keep_their_type(self):
         """数値・真偽値は文字列にせず、そのままの型で返す。"""
@@ -327,13 +329,13 @@ class TestSalesforceQueryFlatten:
         assert records == [{"Id": "001", "Amount": 100, "IsWon": True}]
 
     def test_zero_records_returns_table_without_columns(self):
-        """0 件のときは列が空の Table を返す。"""
+        """0 件のときは列が空の DataFrame を返す。"""
         response = _response(json_body={"records": [], "done": True})
         with _salesforce([response]) as (client, _, _):
             table = client.query("SELECT Id, Owner.Name FROM Account")
 
-        assert table.columns == []
-        assert table.to_rows() == []
+        assert list(table.columns) == []
+        assert table.to_dict("records") == []
 
 
 class TestSalesforceSubquery:
@@ -573,8 +575,9 @@ class TestSalesforceSubquery:
         with _salesforce([response]) as (client, _, _):
             table = client.query("SELECT Id, Name, (SELECT LastName FROM Contacts) FROM Account")
 
-        assert table.columns == ["Id", "Name", "Contacts.LastName"]
-        assert table.to_rows() == [
+        assert list(table.columns) == ["Id", "Name", "Contacts.LastName"]
+        assert table["Contacts.LastName"].isna().tolist() == [False, True]
+        assert table.fillna("").to_dict("records") == [
             {"Id": "001", "Name": "A社", "Contacts.LastName": "山田"},
             {"Id": "002", "Name": "B社", "Contacts.LastName": ""},
         ]
@@ -589,7 +592,7 @@ class TestSalesforceReauthentication:
         with _salesforce([unauthorized, success]) as (client, session, post):
             records = client.query("SELECT Id FROM Account")
 
-        assert records == [{"Id": "1"}]
+        assert records.to_dict("records") == [{"Id": "1"}]
         assert session.request.call_count == 2
         assert post.call_count == 2, "初回認証と再認証で2回トークンを取る"
         assert client.metrics.component_stats()["query"].retries == 1
@@ -608,7 +611,7 @@ class TestSalesforceReauthentication:
         ):
             records = client.query("SELECT Id FROM Account")
 
-        assert records == [{"Id": "1"}]
+        assert records.to_dict("records") == [{"Id": "1"}]
         assert session.request.call_count == 4
 
     def test_second_401_raises_instead_of_looping(self):
@@ -652,7 +655,7 @@ class TestSalesforceTransientFailures:
         ):
             records = client.query("SELECT Id FROM Account")
 
-        assert records == [{"Id": "1"}]
+        assert records.to_dict("records") == [{"Id": "1"}]
         assert session.request.call_count == 2
         sleep.assert_called_once()
         assert client.metrics.component_stats()["query"].retries == 1
@@ -766,7 +769,7 @@ class TestSalesforceCrud:
             ),
             dry_run(),
         ):
-            assert client.query("SELECT Id FROM Account") == [{"Id": "1"}]
+            assert client.query("SELECT Id FROM Account").to_dict("records") == [{"Id": "1"}]
         session.request.assert_called_once()
 
 
@@ -794,7 +797,10 @@ class TestReportApi:
         with _salesforce([_response(json_body=body)]) as (client, session, _):
             rows = client.report.get("00O000000000001")
 
-        assert rows == [{"名前": "A社", "金額": "1,000"}, {"名前": "B社", "金額": "2,000"}]
+        assert rows.to_dict("records") == [
+            {"名前": "A社", "金額": "1,000"},
+            {"名前": "B社", "金額": "2,000"},
+        ]
         url = session.request.call_args[0][1]
         assert url == (
             f"{INSTANCE_URL}{DATA_PREFIX}/analytics/reports/00O000000000001?includeDetails=true"
@@ -840,13 +846,13 @@ class TestReportApi:
         with _salesforce([_response(json_body=body)]) as (client, _, _):
             rows = client.report.get("00O000000000001", allow_truncated=True)
 
-        assert rows == [{"名前": "A社", "金額": "1"}]
+        assert rows.to_dict("records") == [{"名前": "A社", "金額": "1"}]
         assert client.metrics.truncated_reports == ["00O000000000001"]
 
     def test_summary_report_is_rejected_explicitly(self):
         """SUMMARY は明細行として取りに行く。詳細は ``TestReportSummary`` を参照。
 
-        薄い確認（SUMMARY の ``report.get()`` が ``Table`` を返せる・入口として
+        薄い確認（SUMMARY の ``report.get()`` が DataFrame を返せる・入口として
         列を持つ）のため、``_report_body`` ではなく ``_summary_body_one_level``
         を使って実物の Analytics API の形を作る。
         """
@@ -858,14 +864,16 @@ class TestReportApi:
         with _salesforce([_response(json_body=body)]) as (client, _, _):
             table = client.report.get("00O000000000001")
 
-        assert table.columns == ["種別", "名前", "金額"]
+        assert list(table.columns) == ["種別", "名前", "金額"]
 
     def test_missing_label_falls_back_to_internal_name(self):
         """表示名が取れない列は内部名をキーにする。"""
         body = _report_body([("A社", "1")])
         body["reportExtendedMetadata"]["detailColumnInfo"] = {}
         with _salesforce([_response(json_body=body)]) as (client, _, _):
-            assert client.report.get("00O000000000001") == [{"NAME": "A社", "AMOUNT": "1"}]
+            assert client.report.get("00O000000000001").to_dict("records") == [
+                {"NAME": "A社", "AMOUNT": "1"}
+            ]
 
     def test_async_run_polls_until_success(self):
         """非同期実行は完了までポーリングして結果を返す。"""
@@ -874,7 +882,7 @@ class TestReportApi:
         with _salesforce([started, done]) as (client, session, _):
             rows = client.report.run_async("00O000000000001")
 
-        assert rows == [{"名前": "A社", "金額": "1"}]
+        assert rows.to_dict("records") == [{"名前": "A社", "金額": "1"}]
         assert session.request.call_args_list[0][0][0] == "POST"
         assert session.request.call_args_list[1][0][0] == "GET"
 
@@ -921,7 +929,7 @@ class TestReportApi:
         with _salesforce([_response(json_body=body)]) as (client, _, _):
             table = client.report.get("00O000000000001")
 
-        assert table.columns == ["名前", "金額"]
+        assert list(table.columns) == ["名前", "金額"]
 
 
 def _summary_body_one_level(
@@ -1148,7 +1156,7 @@ def _matrix_body(
 
 class TestReportSummary:
     """SUMMARY のレポートは ``includeDetails=true`` で取り、各リーフの ``rows`` を
-    1 枚の ``Table`` に並べる。合計・小計（``T!T`` や中間の ``{key}!T``）は
+    1 枚の DataFrame に並べる。合計・小計（``T!T`` や中間の ``{key}!T``）は
     集計セルとして捨てる（明細の行だけ返すため）。
     """
 
@@ -1163,7 +1171,7 @@ class TestReportSummary:
             ],
         )
         with _salesforce([_response(json_body=body)]) as (client, _, _):
-            rows = client.report.get("00O000000000001").to_rows()
+            rows = client.report.get("00O000000000001").to_dict("records")
 
         assert rows == [
             {"種別": "種別A", "名前": "A1", "金額": "100"},
@@ -1216,7 +1224,7 @@ class TestReportSummary:
             ],
         )
         with _salesforce([_response(json_body=body)]) as (client, _, _):
-            rows = client.report.get("00O000000000001").to_rows()
+            rows = client.report.get("00O000000000001").to_dict("records")
 
         assert rows == [
             {"取引先名": "A社", "フェーズ": "Prospecting", "名前": "A1-Oppo-1", "金額": "10"},
@@ -1238,8 +1246,8 @@ class TestReportSummary:
         with _salesforce([_response(json_body=body)]) as (client, _, _):
             table = client.report.get("00O000000000001")
 
-        assert table.columns == ["種別", "名前", "金額"]
-        assert table.to_rows() == []
+        assert list(table.columns) == ["種別", "名前", "金額"]
+        assert table.to_dict("records") == []
 
     def test_truncated_raises_by_default_and_warns_with_allow_truncated(self):
         """SUMMARY でも 2000 行の上限は同じ（既定で例外、allow_truncated=True で警告）。"""
@@ -1264,7 +1272,7 @@ class TestReportSummary:
         with _salesforce([_response(json_body=truncated_again)]) as (client, _, _):
             rows = client.report.get("00O000000000001", allow_truncated=True)
 
-        assert rows.to_rows() == [{"種別": "種別A", "名前": "A1", "金額": "1"}]
+        assert rows.to_dict("records") == [{"種別": "種別A", "名前": "A1", "金額": "1"}]
         assert client.metrics.truncated_reports == ["00O000000000001"]
 
     def test_without_detail_columns_raises_salesforce_error(self):
@@ -1298,7 +1306,7 @@ class TestReportSummary:
         ):
             rows = client.report.run_async("00O000000000001")
 
-        assert rows.to_rows() == [{"種別": "種別A", "名前": "A1", "金額": "1"}]
+        assert rows.to_dict("records") == [{"種別": "種別A", "名前": "A1", "金額": "1"}]
         # インスタンス POST と status GET の両方に includeDetails が乗る
         post_call = session.request.call_args_list[0]
         assert post_call[1]["json"]["includeDetails"] is True
@@ -1324,8 +1332,8 @@ class TestReportSummary:
         with _salesforce([_response(json_body=body)]) as (client, _, _):
             table = client.report.get("00O000000000001")
 
-        assert table.columns == ["種別", "名前", "金額"]
-        assert table.to_rows() == [
+        assert list(table.columns) == ["種別", "名前", "金額"]
+        assert table.to_dict("records") == [
             {"種別": "種別A", "名前": "A1", "金額": "10"},
             {"種別": "種別B", "名前": "B1", "金額": "20"},
         ]
@@ -1368,8 +1376,8 @@ class TestReportSummary:
         with _salesforce([_response(json_body=body)]) as (client, _, _):
             table = client.report.get("00O000000000001")
 
-        assert table.columns == ["種別", "サブ", "名前", "金額"]
-        assert table.to_rows() == [
+        assert list(table.columns) == ["種別", "サブ", "名前", "金額"]
+        assert table.to_dict("records") == [
             {"種別": "種別A", "サブ": "サブA1", "名前": "A1-1", "金額": "10"},
             {"種別": "種別A", "サブ": "サブA2", "名前": "A2-1", "金額": "20"},
             # 1 段で止まる枝は 2 段目の列が空文字
@@ -1461,8 +1469,8 @@ class TestReportMatrix:
         with _salesforce([_response(json_body=body)]) as (client, _, _):
             table = client.report.get("00O000000000001")
 
-        assert table.columns == ["種別", "期", "名前", "金額"]
-        assert table.to_rows() == [
+        assert list(table.columns) == ["種別", "期", "名前", "金額"]
+        assert table.to_dict("records") == [
             {"種別": "種別A", "期": "期1", "名前": "A-期1", "金額": "10"},
             {"種別": "種別A", "期": "期2", "名前": "A-期2", "金額": "20"},
             {"種別": "種別B", "期": "期1", "名前": "B-期1", "金額": "30"},
@@ -1502,8 +1510,8 @@ class TestReportMatrix:
         with _salesforce([_response(json_body=body)]) as (client, _, _):
             table = client.report.get("00O000000000001")
 
-        assert table.columns == ["種別", "サブ", "期", "名前", "金額"]
-        rows = table.to_rows()
+        assert list(table.columns) == ["種別", "サブ", "期", "名前", "金額"]
+        rows = table.to_dict("records")
         assert rows == [
             {"種別": "種別A", "サブ": "サブA1", "期": "期1", "名前": "A1-期1", "金額": "10"},
             {"種別": "種別A", "サブ": "サブA1", "期": "期2", "名前": "A1-期2", "金額": "20"},
@@ -2049,8 +2057,8 @@ class TestSalesforceBulkQuery:
         ):
             table = client.bulk_query(self.SOQL)
 
-        assert table.columns == ["Id", "Name", "BillingCity"]
-        rows = table.to_rows()
+        assert list(table.columns) == ["Id", "Name", "BillingCity"]
+        rows = table.to_dict("records")
         # 全行（ページまたぎで2+1=3件）
         assert [row["Id"] for row in rows] == ["0012", "0013", "0014"]
         # 文字列のまま（"0012" が "12" に化けない）
@@ -2104,11 +2112,11 @@ class TestSalesforceBulkQuery:
         with _salesforce(responses) as (client, _, _):
             table = client.bulk_query(self.SOQL)
 
-        assert table.to_rows()[0]["Name"] == "山田"
-        assert table.to_rows()[1]["Name"] == "鈴木"
+        assert table.to_dict("records")[0]["Name"] == "山田"
+        assert table.to_dict("records")[1]["Name"] == "鈴木"
 
     def test_zero_rows_returns_table_with_columns(self):
-        """0 件（見出しだけ）でも列あり・0行の Table を返す。"""
+        """0 件（見出しだけ）でも列あり・0行の DataFrame を返す。"""
         csv_text = "Id,Name,BillingCity\n"
         responses = [
             self._job_create(),
@@ -2118,8 +2126,8 @@ class TestSalesforceBulkQuery:
         with _salesforce(responses) as (client, _, _):
             table = client.bulk_query(self.SOQL)
 
-        assert table.columns == ["Id", "Name", "BillingCity"]
-        assert table.to_rows() == []
+        assert list(table.columns) == ["Id", "Name", "BillingCity"]
+        assert table.to_dict("records") == []
 
     def test_failed_state_raises_with_error_message(self):
         """Failed で例外（errorMessage が文言に入る）。"""
@@ -2249,7 +2257,7 @@ class TestSalesforceBulkQuery:
             dry_run(),
         ):
             table = client.bulk_query(self.SOQL)
-        assert table.to_rows()[0]["Name"] == "Acme"
+        assert table.to_dict("records")[0]["Name"] == "Acme"
         session.request.assert_called()
 
 
@@ -2313,7 +2321,7 @@ class TestBulkQueryEmptyPage:
     """0 件で本文が空のときは、空ページを「0 行」として扱う。
 
     Salesforce は 0 件のときに結果 CSV の本文を空で返す場合があり、そのとき
-    1 ページ目が空なら「列も空・0 行の ``Table``」を返す。後続ページで空が
+    1 ページ目が空なら「列も空・0 行の DataFrame」を返す。後続ページで空が
     返るのは通信エラーなので、引き続き ``SalesforceError`` で止める。
     """
 
@@ -2332,7 +2340,7 @@ class TestBulkQueryEmptyPage:
         return response
 
     def test_empty_first_page_returns_empty_table(self):
-        """1 ページ目が空本文のときは列が空・0 行の ``Table`` を返す。"""
+        """1 ページ目が空本文のときは列が空・0 行の DataFrame を返す。"""
         responses = [
             _response(json_body={"id": "7500g000000001AAA", "operation": "query"}),
             _response(json_body={"id": "7500g000000001AAA", "state": "JobComplete"}),
@@ -2341,5 +2349,5 @@ class TestBulkQueryEmptyPage:
         with _salesforce(responses) as (client, _, _):
             table = client.bulk_query("SELECT Id, Name FROM Account")
 
-        assert table.columns == []
-        assert table.to_rows() == []
+        assert list(table.columns) == []
+        assert table.to_dict("records") == []

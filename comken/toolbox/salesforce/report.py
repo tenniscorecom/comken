@@ -29,7 +29,6 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-from comken.core.table import Table
 from comken.core.timer import measure
 from comken.exceptions import (
     SalesforceError,
@@ -392,8 +391,8 @@ def _parse_summary_report(
     allow_truncated: bool,
     *,
     metrics: Any | None,
-) -> Table:
-    """SUMMARY のレスポンスを ``Table`` に変換する。
+) -> pd.DataFrame:
+    """SUMMARY のレスポンスを DataFrame に変換する。
 
     各行グループの **リーフ** の ``{key}!T`` を ``factMap`` から取り、合計や中間の
     集計 ``T!T`` / 中間 ``{key}!T`` は無視する（明細の行だけ返すため）。
@@ -416,7 +415,7 @@ def _parse_summary_report(
                     (),
                 )
             )
-    return Table(ctx["columns"], rows)
+    return pd.DataFrame(rows, columns=ctx["columns"])
 
 
 def _parse_matrix_report(
@@ -425,8 +424,8 @@ def _parse_matrix_report(
     allow_truncated: bool,
     *,
     metrics: Any | None,
-) -> Table:
-    """MATRIX のレスポンスを ``Table`` に変換する。
+) -> pd.DataFrame:
+    """MATRIX のレスポンスを DataFrame に変換する。
 
     各行グループ × 各列グループの **リーフ** から ``{行key}!{列key}`` の
     ``factMap`` を取り、合計や中間の集計は無視する。
@@ -453,7 +452,7 @@ def _parse_matrix_report(
                         across_labels,
                     )
                 )
-    return Table(ctx["columns"], rows)
+    return pd.DataFrame(rows, columns=ctx["columns"])
 
 
 def _parse_grouped_report(
@@ -463,17 +462,17 @@ def _parse_grouped_report(
     *,
     metrics: Any | None,
     report_format: str,
-) -> Table:
-    """SUMMARY / MATRIX のレスポンスを ``Table`` に変換する（``report_format`` で分岐）。
+) -> pd.DataFrame:
+    """SUMMARY / MATRIX のレスポンスを DataFrame に変換する（``report_format`` で分岐）。
 
     2000 行の上限や集計キー（``T!T`` など）の扱いは TABULAR と同じだが、
     **明細を取るため ``includeDetails=true`` を投げる前提**なので、合計や小計の
     セルは無視し、**一番深いグループの ``rows`` だけ**を明細行として並べる。
 
-    戻り値の ``Table`` の列順は「行グループの列 → 列グループの列（MATRIX のみ）→
+    戻り値の DataFrame の列順は「行グループの列 → 列グループの列（MATRIX のみ）→
     明細列」。 ``detailColumns`` が空のときは「明細の列が無いレポート」なので、
     ``_report_format_error`` と同じ系統のエラーで止める（集計だけのレポートを
-    空の Table として「成功」させないため）。
+    空の DataFrame として「成功」させないため）。
     """
     if report_format == SUMMARY_FORMAT:
         return _parse_summary_report(data, report_id, allow_truncated, metrics=metrics)
@@ -482,8 +481,8 @@ def _parse_grouped_report(
 
 def _parse_tabular_report(
     data: dict[str, Any], report_id: str, allow_truncated: bool, *, metrics: Any | None
-) -> Table:
-    """TABULAR のレスポンスを ``Table`` に変換する。"""
+) -> pd.DataFrame:
+    """TABULAR のレスポンスを DataFrame に変換する。"""
     metadata = data.get("reportMetadata", {}) or {}
     extended = data.get("reportExtendedMetadata", {}) or {}
 
@@ -503,8 +502,7 @@ def _parse_tabular_report(
     labels = [column_info.get(column, {}).get("label", column) for column in columns]
 
     rows = (data.get("factMap", {}) or {}).get(DETAIL_ROWS_KEY, {}).get("rows", []) or []
-    return Table(
-        labels,
+    return pd.DataFrame(
         [
             {
                 label: _data_cell_label(row.get("dataCells", []) or [], i)
@@ -512,6 +510,7 @@ def _parse_tabular_report(
             }
             for row in rows
         ],
+        columns=labels,
     )
 
 
@@ -521,11 +520,11 @@ def _parse_report_payload(
     allow_truncated: bool,
     *,
     metrics: Any | None = None,
-) -> Table:
-    """レポート API のレスポンスを ``Table``（表示名の列 + {表示名: 値} の行）に変換する。
+) -> pd.DataFrame:
+    """レポート API のレスポンスを DataFrame（表示名の列 + {表示名: 値} の行）に変換する。
 
     0 件のときでも ``detailColumns`` / ``detailColumnInfo`` から組み立てた
-    列を ``Table`` に持たせるため、列情報が落ちない。
+    列を DataFrame に持たせるため、列情報が落ちない。
 
     ``metrics`` は切り捨てを計測するためのフック（``APIMetrics.record_truncated_report``
     互換のメソッド ``record_truncated_report(report_id)`` を持つオブジェクト）。
@@ -533,15 +532,15 @@ def _parse_report_payload(
     ときは計測をスキップする。
 
     ``reportFormat`` が ``TABULAR`` / ``SUMMARY`` / ``MATRIX`` のいずれでも、
-    一番深いグループの ``rows``（明細行）を**平らな 1 枚の Table**に並べて返す。
+    一番深いグループの ``rows``（明細行）を**平らな 1 枚の DataFrame**に並べて返す。
     それ以外の形式（MULTI_BLOCK など）は対応外なので、エラーで止める（明細行を
-    取りに行く API ではないため、無言で空の Table を返さない）。
+    取りに行く API ではないため、無言で空の DataFrame を返さない）。
 
     Returns:
-        表示名の列と行 dict を持つ ``Table``。
+        表示名の列と行 dict を持つ DataFrame。
     """
     if not isinstance(data, dict):
-        return Table([], [])
+        return pd.DataFrame()
 
     metadata = data.get("reportMetadata", {}) or {}
     report_format = metadata.get("reportFormat") or TABULAR_FORMAT
@@ -601,11 +600,11 @@ class ReportAPI:
         report_id: str,
         filters: list[dict[str, Any]] | None = None,
         allow_truncated: bool = False,
-    ) -> Table:
-        """レポートを同期実行して明細行を ``Table`` で返す（上限 2000 行）。
+    ) -> pd.DataFrame:
+        """レポートを同期実行して明細行を DataFrame で返す（上限 2000 行）。
 
         TABULAR / SUMMARY / MATRIX の 3 形式に対応し、**どの形式でも明細行を
-        一覧の Table** に並べて返す（サマリー・マトリックスは ``includeDetails=true``
+        一覧の DataFrame** に並べて返す（サマリー・マトリックスは ``includeDetails=true``
         を投げて、``groupingsDown`` / ``groupingsAcross`` の各リーフの ``rows`` を
         集める）。列は HTTP レスポンスの ``detailColumns`` から組み立てた表示名を
         使い、**0 件のときも列情報が落ちない**。
@@ -618,7 +617,7 @@ class ReportAPI:
                 （欠けたデータで処理が進むのを防ぐため）。
 
         Returns:
-            レポート明細を表す ``Table``。
+            レポート明細を表す DataFrame。
 
         Raises:
             SalesforceReportTruncatedError: 上限で切り捨てられた場合
@@ -642,8 +641,7 @@ class ReportAPI:
     ) -> Path:
         """レポートを同期実行して、結果をそのまま CSV へ保存する。
 
-        ``get()`` が返す ``Table`` を ``CSV`` へ書き出すだけの薄い層。
-        ``Table`` 自体はファイル I/O を持たない設計（保存先の責任を分ける）ため、
+        ``get()`` が返す DataFrame を ``CSV`` へ書き出すだけの薄い層。
         レポートを直接 CSV で欲しいだけのときはこちらを使う。
 
         Args:
@@ -663,10 +661,10 @@ class ReportAPI:
             SalesforceReportAccessDeniedError: レポート API への権限が無い場合
                 （HTTP 401 / 403、``get()`` から伝播）。
         """
-        table = self.get(report_id, filters, allow_truncated)
+        frame = self.get(report_id, filters, allow_truncated)
         csv_path = Path(path)
         with CSV(csv_path) as csv_file:
-            csv_file.replace(pd.DataFrame(table.to_rows(), columns=table.columns))
+            csv_file.replace(frame)
         return csv_path
 
     @measure
@@ -675,7 +673,7 @@ class ReportAPI:
         report_id: str,
         filters: list[dict[str, Any]] | None = None,
         allow_truncated: bool = False,
-    ) -> Table:
+    ) -> pd.DataFrame:
         """レポートを非同期実行して明細行を返す（**上限は同期と同じ 2000 行**）。
 
         重いレポートで同期実行がタイムアウトするときに使う。
@@ -777,8 +775,8 @@ class ReportAPI:
         report_id: str,
         filters: list[dict[str, Any]] | None,
         allow_truncated: bool,
-    ) -> Table:
-        """HTTP 取得とパースを行い ``Table`` を返す。
+    ) -> pd.DataFrame:
+        """HTTP 取得とパースを行い DataFrame を返す。
 
         サマリー・マトリックスの明細行も ``groupingsDown`` / ``groupingsAcross`` の
         リーフに分けて入っているので、``includeDetails=true`` を必ず付ける。
