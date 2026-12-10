@@ -3,7 +3,6 @@
 import inspect
 import logging
 import os
-import tempfile
 import threading
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -24,18 +23,6 @@ from tests.file_times import set_created_seconds_ago
 _DAY_START = datetime(2026, 10, 1)  # noqa: DTZ001  # 業務日時として naive で扱う
 _NEXT_DAY_START = datetime(2026, 10, 2)  # noqa: DTZ001  # 業務日時として naive で扱う
 _AFTERNOON = datetime(2026, 10, 1, 12, 30, 45)  # noqa: DTZ001  # 業務日時として naive で扱う
-
-
-@pytest.fixture(autouse=True)
-def _temp_folder(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """ローカルコピーの置き場をテストごとの一時フォルダにする。
-
-    開くたびに前回までの残骸を片付けるので、本物の一時フォルダを触らせない。
-    tmp_path の外に作るのは、tmp_path に余計なものが無いことを確かめるテストがあるため。
-    """
-    temp_folder = tmp_path_factory.mktemp("temp")
-    monkeypatch.setattr(tempfile, "tempdir", str(temp_folder))
-    return temp_folder
 
 
 def _hold_open_on_quit(access: MagicMock, release_after_seconds: float | None) -> None:
@@ -713,13 +700,13 @@ class TestAccessLocalCopyCleanup:
 
         assert "ローカルコピーを削除できませんでした" in caplog.text
 
-    def test_removes_stale_local_copies_from_earlier_runs(self, tmp_path, _temp_folder):
-        stale_folder = _temp_folder / f"{access_handler.LOCAL_COPY_FOLDER_PREFIX}old"
+    def test_removes_stale_local_copies_from_earlier_runs(self, tmp_path, temp_folder):
+        stale_folder = temp_folder / f"{access_handler.LOCAL_COPY_FOLDER_PREFIX}old"
         stale_folder.mkdir()
         (stale_folder / "database.accdb").write_bytes(b"old")
         set_created_seconds_ago(stale_folder, ops.STALE_LOCAL_COPY_SECONDS + 60)
         # 同時に動いている別の実行のコピーは新しいので残す
-        running_folder = _temp_folder / f"{access_handler.LOCAL_COPY_FOLDER_PREFIX}running"
+        running_folder = temp_folder / f"{access_handler.LOCAL_COPY_FOLDER_PREFIX}running"
         running_folder.mkdir()
         path = tmp_path / "顧客.accdb"
         path.write_bytes(b"database")

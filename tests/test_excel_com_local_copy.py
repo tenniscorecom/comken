@@ -6,13 +6,11 @@ Excel が無い PC でも動かすため、``DispatchEx`` を差し替えて偽�
 from __future__ import annotations
 
 import os
-import tempfile
 import threading
 import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
 from openpyxl import Workbook
 
 from comken.core.files import ops
@@ -22,14 +20,6 @@ from tests.file_times import set_created_seconds_ago
 
 # 実機の EXCEL.EXE が Quit() のあとファイルを手放すまでの時間の代わり
 RELEASE_AFTER_SECONDS = 1.0
-
-
-@pytest.fixture(autouse=True)
-def temp_folder(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """作業コピーの置き場をテストごとの一時フォルダにする（本物の一時フォルダを片付けさせない）。"""
-    folder = tmp_path_factory.mktemp("temp")
-    monkeypatch.setattr(tempfile, "tempdir", str(folder))
-    return folder
 
 
 def _make_stale(path: Path) -> None:
