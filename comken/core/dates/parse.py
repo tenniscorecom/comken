@@ -27,7 +27,7 @@ _DATE_TEXT_FORMATS: tuple[str, ...] = (
 def parse_cell_date(value: object) -> datetime.date | None:
     """セルの値を ``datetime.date`` に変換する。読めなければ `` ``None`` 。
 
-    Excel から ``Table`` 行を読むとき、 日付列は
+    Excel から表を読むとき、 日付列は
 
     - ``datetime.datetime`` オブジェクト（Excel の日付型セル）
     - ``datetime.date`` オブジェクト

@@ -5,7 +5,7 @@
 名前を `__all__` で公開している **いちばん浅い** パッケージ・モジュールから取る部品の説明です
 （[CONVENTIONS_PYTHON.md §3](../CONVENTIONS_PYTHON.md#3-import-の書き方)）。
 `comken` 直下にあるものは `from comken import X`、それ以外は
-`from comken.core.dates import today` / `from comken.core.table import Table` /
+`from comken.core.dates import today` / `from comken.core.text import normalize` /
 `from comken.core.timer import Timer` のように書く。
 **特定のアプリや外部サービスを触らない**ものだけがここに入る
 （Excel・CSV・ブラウザなどは `comken.toolbox`、Windows のフォルダ取得は [Windows 操作](windows.md)）。
@@ -15,10 +15,8 @@
 | ファイルを移動・コピーする | `move_file` / `copy_file` | `comken.core.files` |
 | 日付入りのファイルを探す | `find_dated_file` | `comken.core.files` |
 | ファイル名から日付を取る | `date_in_name` | `comken.core.dates` |
-| 表どうしの差分を取る | `Table.diff` / `Table.changes` | `comken.core.table` |
-| 表から表へ転記する | `Table.transfer_from` | `comken.core.table` |
-| 2 つの表をキーで突合し、一致・不一致に分ける | `Table.match` | `comken.core.table` |
-| 列の値をまとめて変える（2 倍・10 桁 0 埋め等） | `Table.map_column` / `zero_pad` | `comken.core.table` / `comken.core.text` |
+| 表を突合・集計・差分する | pandas の DataFrame（下の「表データ」） | `pandas` |
+| キーを 10 桁 0 埋めでそろえる | `zero_pad` | `comken.core.text` |
 | 秒数を待つ・条件を満たすまで待つ | `wait_seconds` / `wait_until` | `comken.core.wait` |
 | ファイルが来るまで待つ・書き終わるまで待つ | `wait_for_file` / `wait_until_stable` | `comken.core.wait` |
 | セルの値を日付にする | `parse_cell_date` | `comken.core.dates` |
@@ -80,108 +78,6 @@ path = find_dated_file(FOLDER, "売上レポート.xlsx", for_date=datetime.date
 > 紛らわしい名前が同じフォルダにある場合は、探したい名前を長くする
 > （`売上明細.csv` を探すなど）。
 
-### データ比較（Table.diff / Table.changes）
-
-CSV・Excel から読んだ行（辞書）同士の差分を取る。for ループを自分で書かなくてよい。
-**CSV の文字列と Excel の数値は同一視される**（`"1000"` と `1000` は差分にならない）ので、
-CSV ↔ Excel をまたいだ比較にそのまま使える。空は、`Table` に入れる時点で `""` にそろう
-（下の「空の値」）ので、空セルの `None` と `""` も同じ扱いになる。
-
-#### 表どうし（`Table.diff(other, key=...)`）
-
-「昨日の表」と「今日の表」をキー列で突合し、追加・削除・変更を一度に取る。
-正規化後のキー（`"1000"` と `1000`）がどちらの表でも重複していたら
-`TableDuplicateKeyError`（`Table.index()` と同じ例外）で止める。
-**黙って後の行で上書きはしない。**
-
-**空キー（`normalize` 後に `""`。`None`・空白だけを含む）は突合しない。**
-self の空キー行は `removed`、other の空キー行は `added` に、**元表の行順で**
-入る。空でないキーの重複は今まで通り `TableDuplicateKeyError` だが、
-**空キーの行は重複検査の対象外**で、同じ表に空キーが何行あってもエラーに
-ならない。Excel の ID が空欄の行が複数あるケースを自然に受け流せる。
-
-```python
-from comken.toolbox.csv import CSV
-
-with CSV("昨日.csv") as csv_file:
-    yesterday = csv_file.read()  # Table が返る
-with CSV("今日.csv") as csv_file:
-    today = csv_file.read()
-
-result = yesterday.diff(today, key="社員番号")
-result.added    # → today にだけある行（Table）
-result.removed  # → yesterday にだけある行（Table）
-result.changed  # → 値が変わったセル（Table。1 行 = 1 セルの変更）
-
-for cell in result.changed:
-    print(cell["社員番号"], cell["列"], cell["変更前"], "→", cell["変更後"])
-```
-
-例: 昨日と今日の表がこうなら
-
-| 昨日：社員番号 | 氏名 | 部署 |
-|---|---|---|
-| 001 | 山田 | 営業 |
-| 002 | 鈴木 | 総務 |
-
-| 今日：社員番号 | 氏名 | 部署 |
-|---|---|---|
-| 001 | 山田太郎 | 企画 |
-| 003 | 佐藤 | 営業 |
-
-結果はこうなる（1 つの行で 2 列変われば、`changed` は 2 行になる）。
-
-| `result.added` | `result.removed` |
-|---|---|
-| 003 佐藤 営業 | 002 鈴木 総務 |
-
-| `result.changed`：社員番号 | 列 | 変更前 | 変更後 |
-|---|---|---|---|
-| 001 | 氏名 | 山田 | 山田太郎 |
-| 001 | 部署 | 営業 | 企画 |
-
-3 つとも `Table` なので `filter` / `select` / `count` や CSV・Excel への書き出しなど、
-Table 標準の操作が直接使える。`result.changed` の `社員番号` の値は、正規化後の文字列
-（`"001"`）。変更前・変更後の行まるごとが必要なら、元の表を `yesterday.index("社員番号")`
-で引く。専用のクラスや `(前, 後)` のタプルは返さない（前と後は列名で読める）。
-キー列の名前が `列` / `変更前` / `変更後` と重なっていると `TableError`。
-
-#### 同じ表の中の履歴（`Table.changes(key=..., order_by=...)`）
-
-社員番号ごとに履歴が並んでいるとき、`order_by`（変更時刻など）で
-昇順に並べてから隣り合う行を比べる。同じ社員番号でも変更時刻が
-時系列順でないと誤判定になるため、`order_by` は省略しない方が安全。
-
-`order_by` を**省略すると、表の並び順のまま**比べる（入力順を信用する場合）。
-比較する列から `key` と `order_by` の列は除く（変更時刻は毎回違うので、
-含めると全部が「変わった」になる）。
-
-```python
-history = Table(
-    ["社員番号", "変更時刻", "部署", "役職"],
-    [
-        {"社員番号": "1001", "変更時刻": "2026-09-03", "部署": "総務", "役職": "主任"},
-        {"社員番号": "1001", "変更時刻": "2026-09-01", "部署": "営業", "役職": "一般"},
-        {"社員番号": "1001", "変更時刻": "2026-09-02", "部署": "営業", "役職": "主任"},
-    ],
-)
-
-changed = history.changes(key="社員番号", order_by="変更時刻")
-# Table.diff() の changed と同じ形（1 行 = 1 セルの変更）。変更時刻は変更後の行のもの
-# 社員番号 | 変更時刻   | 列   | 変更前 | 変更後
-# 1001     | 2026-09-02 | 役職 | 一般   | 主任
-# 1001     | 2026-09-03 | 部署 | 営業   | 総務
-```
-
-`order_by` の列に空（`""`）の行がある、または値の型が混ざって
-いて比較できない（`TypeError`）ときは `TableError` で止める。
-
-**空キー（`normalize` 後に `""`）の行は対象外**で、**そもそも比べない**
-（`Table.diff()` / `Table.transfer_from()` と同じ規則）。空キーが複数あっても
-`TableDuplicateKeyError` にはならず、空キー行の `order_by` が空でも
-エラーにしない。
-
-
 ### 待機（wait）
 
 `time.sleep` の代わりに単位を明示して書ける。「条件が満たされるまで待つ」もループを書かずに済む。
@@ -228,10 +124,9 @@ parse_cell_date(None)                                     # → None
 ### テキスト正規化（normalize / remove_spaces)
 
 業務データによくある表記揺れ（全角英数・半角カナ・全角スペース）を揃える。
-**`Table.diff()` と `Table.transfer_from()` は、キー・値を比べるときに、内部でこの `normalize` を使う**
-（`"1001"` と `1001.0`、`Ａ１` と `A1`、前後の空白の違いは同じとみなす）。
-自分で突合するコードを書くときも、この関数でそろえてから比べると「見た目は同じなのに一致しない」
-問題を防げる。
+`"1001"` と `1001.0`、`Ａ１` と `A1`、前後の空白の違いを同じ文字列にそろえる。
+突合する前にキーをこの関数でそろえると「見た目は同じなのに一致しない」問題を防げる。
+`None` と DataFrame の空のセル（NaN・`pd.NA`・NaT）は `""` になる。
 
 元に戻せない変換（NFKC）なので、**書き戻すデータには使わず、比べるときの鍵にだけ使う**。
 Python の中の文字は NFKC にそろえる方針で、Excel の `ASC` / `JIS` 関数とは別の変換
@@ -249,9 +144,10 @@ normalize(1000.0)                  # → "1000"（整数値の小数は整数に
 "　山田　太郎　".strip()           # → "山田　太郎"
 remove_spaces("０３－１２３４　５６７８")  # → "０３－１２３４５６７８"（全部除去）
 
-# 突合前にキーを正規化する例
-lookup = {normalize(k): v for k, v in lookup.items()}
-row = lookup.get(normalize(key))
+# 突合前に、キー列を正規化した列を作って merge する例
+left["キー"] = left["顧客ID"].map(normalize)
+right["キー"] = right["顧客ID"].map(normalize)
+merged = left.merge(right, on="キー", how="left")
 ```
 
 ### 引用符の除去（`strip_wrapping_quotes`）
@@ -463,190 +359,45 @@ unzip(r"C:\作業\data.zip")                           # → C:\作業\data\ に
 
 ---
 
-## 表データ（`Table`） — よく使う操作
+## 表データ（pandas の DataFrame）
 
-### 空の値は `""`（`None` は持たない）
+comken の CSV・Excel・Access・Salesforce は、表を pandas の `DataFrame` で返し、`DataFrame` を受け取る。
+絞り込み・突合・集計・差分は pandas の書き方そのままで書く。comken 独自の表クラスは持たない
+（引き継いだ人が pandas の資料をそのまま使えるようにするため）。
 
-`Table` に入れた値のうち `None` は **空文字 `""` にそろう**（`Table(...)`、`append`、
-`CSV` / Excel / Access / Salesforce から読んだ値のどれでも同じ）。
-CSV は空欄が `""`、Excel / Access は空が `None` で返ってくるので、`Table` の入口で1回だけ
-そろえて、「`None` と `""` のどちらで来るか」を利用側が気にしなくて済むようにしている。
-`types=` の変換関数が受け取る値も、`None` ではなく `""` になる。
-
-`CSV.read()` / `ExcelTable.read()` が返す `Table` は **イミュータブルに見えるが
-内部は行を保持している**。表データを扱うときに覚えておく操作をまとめる
-（網羅は公開 API を参照）。
-
-```python
-from comken.core.table import Table
-
-table = Table(["ID", "氏名"], [{"ID": "001", "氏名": "山田"}, {"ID": "002", "氏名": "鈴木"}])
-
-# 添字で行を取る（**コピー**なので書き換えても Table は変わらない）
-row = table[0]               # → {"ID": "001", "氏名": "山田"}
-row["氏名"] = "変更"          # table[0] は変わらない
-
-# 全行を回す（イテレータもコピーを返す）
-for row in table:
-    print(row["氏名"])
-
-# 行数
-len(table)                   # → 2
-
-# 全行を list[dict] で取り出す（コピー）
-rows = table.to_rows()
-```
-
-表全体は `Table`、1 行は `Row`（実体は `dict[str, Any]` の別名）です。`table[n]` /
-`for row in table` / `to_rows()` / `iter_rows()` など、行を返すものの注釈は `Row` で、
-型の名前が表と行で分かれています（実行時の動作は `dict` のままです）。
-
-注釈に使う共通の型は、`comken.core.types` から 1 行で import します。
-
-```python
-from comken.core.types import Row, TypeMap, Value
-
-def total(rows: list[Row]) -> int: ...       # 表の 1 行
-cells: dict[str, Value] = {"金額": 1000}      # セルの値（str / int / float / bool / datetime）
-converters: TypeMap = {"金額": int}           # types= に渡す「列名 → 変換する関数」
-```
-
-| やりたいこと | API |
+| やりたいこと | pandas での書き方 |
 |---|---|
-| `n` 行目を 1 件取りたい | `table[n]` |
-| 全行を回したい | `for row in table:` |
-| 行数 | `len(table)` |
-| `list[Row]`（`list[dict]`）で受け取る | `table.to_rows()` |
-| 全行を置き換え | `table.replace(rows)` |
-| 1 行 / 複数行を末尾に追加 | `table.append(row)` / `table.append(rows)` |
+| 条件で絞り込む | `df[df["担当者"] == "山田"]` |
+| 1 キー 1 行の表から値を引く（XLOOKUP） | `left.merge(master, on="注文番号", how="left", validate="many_to_one")` |
+| キーごとに合計する（SUMIF） | `df.groupby("注文番号", as_index=False)["金額"].sum()` |
+| 2 つの表の追加・削除・変更を出す | `before.merge(after, on="社員番号", how="outer", indicator=True)` |
+| 列名を付け替える | `df.rename(columns={"取引先": "顧客名"})` |
+| 列の値をまとめて変える | `df["顧客ID"] = df["顧客ID"].map(lambda v: zero_pad(v, 10))` |
 
-`Table.transfer_from()` の `result.only_in_read` / `result.only_in_write` はどちらも入力のコピーの
-`Table`。`result.table` に `append()` して新規行として追加できる
-（[Table.transfer_from()（転記）](#tabletransfer_from転記) 参照）。
+動く例は `examples/advanced/excel_key_transfer`（merge・groupby）と
+`examples/advanced/csv_diff_report`（`indicator=True` での差分）にある。
 
-### `Table.transfer_from()`（転記）
+### 型は pandas が推測する。先頭のゼロが要る列は `dtype` で文字列にする
 
-CSV / Excel / Access などを ``Table`` に統一して読む。CSV は ``CSV.read()``、
-Excel は ``Excel.read_table("テーブル名")`` で ``Table`` を取得し、転記は
-メソッド ``Table.transfer_from()`` 1 回の呼び出しで済ませる。
-**Excel の読み取りは接頭辞が無くてもできる**（ODBC や人が作った表を読むときは
-``Excel.read_table("クエリ1")``）。接頭辞が要るのは
-Python が書き換えるときだけ。
-別に ``transfer`` を import しなくても ``Table`` から直接呼べ、
-``excel_table.transfer_from(csv_table, ...)`` と書けて
-「Excel の表が CSV の表から転記を受ける」と向きが読める。
+CSV・Excel を読むと、数字だけの列は数値になる（`"0001"` は `1` になる）。社員番号・顧客ID のように
+先頭のゼロに意味がある列は、読むときに `dtype={"社員番号": str}` を渡す。
 
-```python
-from comken.core.table import Table
+空のセルは欠損値（`NaN`）になる。CSV・Excel に書くときは、欠損値（`NaN`・`None`・`NaT`・`pd.NA`）は
+空のセルとして書く。
 
-result = destination.transfer_from(
-    source,
-    mapping={"取引先": "顧客名", "金額": "請求額"},
-    read_key="注文番号", write_key="注文番号",
-)
-result.table          # 転記後の write（write と同じ列・同じ行順・同じ行数の新しい Table）
-result.only_in_read   # write に対応が無い read の行（Table・read の列構成）
-result.only_in_write  # read に対応が無い write の行（Table・write の列構成・転記前の値）
-result.matched_count  # キーが一致した組の数（where の結果と無関係）
-result.transferred_count  # そのうち where=True で実際に転記した組の数
-```
+### merge のキーは型をそろえる
 
-```mermaid
-flowchart LR
-    read["read（転記元）"] --> key{"キーで突合<br/>（normalize してから比べる）"}
-    write["write（転記先）"] --> key
-    key -->|"両方にある<br/>where が True"| copy["mapping の列を<br/>read から写す"]
-    key -->|"read にだけある"| onlyr["result.only_in_read"]
-    key -->|"write にだけある"| onlyw["result.only_in_write"]
-    copy --> table["result.table<br/>write と同じ行・同じ順<br/>（写さなかった行もそのまま入る）"]
-```
+pandas の `merge` は、キー列の型が合わないときに次のように振る舞う。
 
-戻り値は `TransferResult`。**入力の ``read`` / ``write`` は変更しない**。
-保存は CSV / Excel の ``with`` を正常終了した時に行う。
+- 文字列の列と整数の列をキーにすると `ValueError` で止まる。止まったら、両方を `dtype=str` で読むか
+  `astype(str)` でそろえる
+- 空欄があって小数になった列（`1001.0`）と整数の列（`1001`）は、正しく一致する
+- **1 つの列に文字列と数値が混ざっている（object 型の）列は、エラーにならずに一致しない。**
+  Excel で一部のセルだけ文字列で入っている列で起きる。キーを `normalize` か `zero_pad` で
+  そろえた列を作ってから merge すると防げる
 
-**``where=`` で追加の条件を指定できる**。呼び出し側は判定だけ書く
-（行を直す処理は書かない。ログは可）。`Callable[[Row, Row], bool]` で
-`True` のときだけ転記する。受け取るのは `Row` のコピー（書き換えても
-結果にも入力にも影響しない）。`where` は matched な組に対して
-1 組につき 1 回だけ呼ばれる（matched だが転記されなかった組は
-`matched_count` には入るが `transferred_count` には入らず、
-`only_in_*` にも入らない）。
-
-```python
-result = destination.transfer_from(
-    source, mapping,
-    read_key="注文番号", write_key="注文番号",
-    where=lambda read_row, write_row: read_row["金額"] > 0,
-)
-```
-
-**未一致の行は ``result.only_in_read`` / ``result.only_in_write`` に取り出される**。
-それぞれ `Table` なので、`result.table.append(...)` で新規行として追加する、
-`result.table.replace([...])` の内包表記でセルを更新する、`Table.filter()` で
-条件に合う行だけ残す、という Table 標準の操作がそのまま使える。
-
-**空キー（``""``。``None`` は Table に入れた時点で ``""`` になる）は突合対象外**。
-``0`` / ``False`` は空ではない。空キーは read / write のどちらでも ``only_in_*`` 側
-へ流れるため、write 側に空キーが複数あっても ``TableError`` にはならない。
-
-**キーは ``normalize`` でそろえてから比べる**（``Table.diff()`` と同じ規則）。
-CSV の ``"1001"`` と Excel の ``1001.0``、全角の ``Ａ１`` と半角の ``A1``、
-前後の空白の違いは同じキーとして突合する。突合に使うだけで、転記するデータは
-変えない（ただし ``write.types`` の変換だけは転記した値に 1 回かける）。先頭ゼロ付きの
-文字列（``"0001"``）は数値の ``1`` と同じにならない。空白だけのキーは空キー。
-
-**正規化後のキーが重複していたら ``TableDuplicateKeyError``**（`read` 側・`write` 側の
-どちらも。``Table.index()`` / ``Table.diff()`` と同じ例外）。どの行が勝つかを黙って決めて
-上書きしてしまうのを防ぐため。複合キーの場合は ``"カラム1,カラム2"`` の形でメッセージに出る。
-
-**1 対多は事前に ``group_by()`` で 1 行にまとめてから渡す**。`read` 側に同じキーの行が複数
-ある場合（明細など）は、``group_by()`` で合計・先頭の選択などをしてから `read` に渡す。
-`Table.transfer_from()` 自身は集約をしない。
-
-**転記した値には、転記先列の ``types=`` の変換を 1 回かける**。CSV の ``"1000"`` が文字列の
-まま `int` 列に入るのを防ぐため。転記しなかった行・列には変換をかけない。転記先の列に
-``types=`` が無ければ変換しない（型は推測しない）。変換できない値は ``TableError``。
-
-**セルの値は ``str`` / ``int`` / ``float`` / ``bool`` / ``datetime`` などの不変の値
-であること** を前提とする。``list`` や ``dict`` など変更可能な値をセルに入れた場合、
-浅いコピーによる共有は保証しない。
-
-### `Table.match()`（突合して、一致・不一致に分ける）
-
-「A の表の顧客ID と B の表の ID で、合っているもの・合っていないもの」を 1 回で取る。
-転記先の表を書き換える `transfer_from()` と違い、一致した行に相手の列を **右に足した表** を作る
-（明細に顧客マスタの列を付ける、のような使い方）。
-
-```python
-result = sales.match(customers, key="顧客ID", other_key="ID")
-result.matched     # 売上の列 + 顧客マスタの列（ID を除く）。行の順は sales の順
-result.only_self   # 顧客マスタに無い売上の行（sales の列構成）
-result.only_other  # 売上が 1 件も無い顧客の行（customers の列構成）
-```
-
-| | `self`（左）の重複キー | `other`（右）の重複キー | 空キー |
-|---|---|---|---|
-| `match()` | 許す（同じ顧客の明細それぞれに列が付く） | `TableDuplicateKeyError` | 突合せず `only_*` へ |
-
-- キーは `diff()` / `transfer_from()` と同じく `normalize` でそろえてから比べる。複合キーは列名のリスト
-- `other_key` を省くと `key` と同じ名前の列を使う
-- キー列以外に同じ名前の列が両方にあると `TableError`。`other.select(...)` で外すか `aliases=` で名前を変える
-
-### `Table.map_column()` と `zero_pad`（列の値をまとめて変える）
-
-列の全セルに関数をかけた新しい `Table` を返す。行を `for` で回して `replace()` し直さなくてよい。
-
-```python
-from comken.core.text import zero_pad
-
-doubled = table.map_column("金額", lambda value: value * 2)
-padded = table.map_column("顧客ID", lambda value: zero_pad(value, 10))  # 1001.0 → "0000001001"
-```
-
-- `"0001"` と `1` は `normalize` しても一致しないので、桁の違うキーは `match()` の前に `zero_pad` でそろえる
-- `zero_pad` は空欄を空欄のまま返す（`"0000000000"` という別のキーにしない）。Excel の `1001.0` は `1001` として扱う
-- 関数がエラーになったら `TableError`（何件目・列名・値が出る）。関数が `None` を返したら `""`
-- その列の `types=` の変換関数は結果に引き継がない（他の列はそのまま）
+キーの重複で行が増えるのを防ぐには、`merge(..., validate="many_to_one")` のように `validate` を付ける。
+重複していると `MergeError` で止まる。
 
 ---
 

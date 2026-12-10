@@ -72,7 +72,7 @@ comken を使うときのルール（import してよい名前・例外・ログ
 | テストメソッド | `test_` + snake_case | `test_reads_all_rows` |
 
 **`_` は「そのファイルの中だけで使う」印。** 同じパッケージの別ファイルから使う内部の関数・クラスには
-`_` を付けない（例: `Table.transfer_from()` が呼ぶ `transfer_tables()`）。別ファイルから `_` 付きの名前を
+`_` を付けない（例: `CSV` が使う `csv/file.py` の `read_rows()`）。別ファイルから `_` 付きの名前を
 import しない。利用者に公開するかどうかは名前ではなく `__all__`（`tests/test_facade.py` が正本）で決める。
 `tests/test_private_naming.py` が、別ファイルからの `_` 付きの使用を検出する。
 
@@ -109,7 +109,7 @@ from comken.toolbox.utils import *
 
 | 場面 | 書き方 |
 |---|---|
-| 利用側（`comken/` の外） | その名前を `__all__` で公開している **いちばん浅い** パッケージ・モジュールから取る。`from comken.core.dates import today`、`from comken.core.table import Table`、`from comken.core.timer import Timer` のように書く |
+| 利用側（`comken/` の外） | その名前を `__all__` で公開している **いちばん浅い** パッケージ・モジュールから取る。`from comken.core.dates import today`、`from comken.core.timer import Timer` のように書く |
 | ライブラリの中（`comken/` 配下） | 定義しているモジュールまで書く（`from comken.core.files.ops import project_dir` の形）。サブパッケージの `__init__.py` 経由で読まない（循環 import になりやすい） |
 
 ---
@@ -267,7 +267,7 @@ if src.stat().st_size > threshold:
 
 # 悪い例（コードを読めば分かる）
 i = i + 1  # i に 1 を加算する
-rows = f.to_rows()  # 行を読み込む
+frame = csv_file.read()  # CSV を読み込む
 ```
 
 `# noqa` / `# type: ignore` のような特殊コメントを使うときは、必ずエラーコードと理由もコメントに書く。
@@ -580,7 +580,7 @@ snake_case の世界（関数名・変数名・モジュール名・パッケー
 `TYPE_CHECKING` 内だけで import する名前を型注釈に使う場合など、注釈の遅延評価が必要な
 ファイルにだけ入れる。残す場合は、必要な理由を import の直前にコメントで書く。
 
-**型注釈のクラス名を `"Table"` のようにダブルクォーテーションで囲まない。** 前方参照や
+**型注釈のクラス名を `"ExcelTable"` のようにダブルクォーテーションで囲まない。** 前方参照や
 `TYPE_CHECKING` 内だけの import は、上の `from __future__ import annotations` で解決する。
 
 ### dataclass・定数クラス・Enum

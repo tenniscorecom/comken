@@ -16,8 +16,8 @@
    突合転記・差分レポートはインストール直後にそのまま動かせる。新規ツールの雛形もここ）
 4. **エラーが出たら** → ERRORS.md（メッセージに対処法が書いてある）
 
-comken では、どこから読んだ表も `Table` という同じ形になる。読み書きの相手が変わっても、
-間の処理（比較・転記・絞り込み）は同じ書き方で済む。
+comken では、どこから読んだ表も pandas の DataFrame になる。読み書きの相手が変わっても、
+間の処理（比較・転記・絞り込み）は pandas の同じ書き方で済む。
 
 ```mermaid
 flowchart LR
@@ -28,7 +28,7 @@ flowchart LR
         sf["Salesforce<br/>（SOQL・レポート）"]
         dl["定期取得した<br/>Salesforce レポート"]
     end
-    t["Table<br/>diff・transfer_from・filter など"]
+    t["pandas の DataFrame<br/>merge・groupby・絞り込みなど"]
     subgraph outputs["書く"]
         csv2["CSV"]
         xl2["Excel"]
@@ -49,10 +49,10 @@ from comken.toolbox.csv import CSV
 from comken.toolbox.excel import Excel
 
 with CSV(r"C:\作業\data.csv", read_only=True) as csv_file:
-    table = csv_file.read()
+    frame = csv_file.read()
 
 with Excel(r"C:\作業\report.xlsx") as excel:
-    excel.write("PY_結果", "PY_T_結果", table)
+    excel.write("PY_結果", "PY_T_結果", frame)
 ```
 
 - シート名は `PY_結果`、テーブル名は `PY_T_結果` になる（`PY_` / `PY_T_` は Python が書き換えるシート・テーブルの印。**接頭辞は自分で書く**）
@@ -85,10 +85,11 @@ with Excel(r"C:\作業\report.xlsx") as excel:
   （`dry_run` / `debug`）、ログの起動元を表す `Backoffice` / `Intranet`
 - **部品は `__all__` で公開しているいちばん浅いパッケージ・モジュールから取る。**
   `comken` 直下にあるものは `from comken import X`。それ以外は
-  `from comken.core.dates import today` / `from comken.core.table import Table` /
+  `from comken.core.dates import today` / `from comken.core.text import normalize` /
   `from comken.core.timer import Timer` のように書く。
   公開している名前の一覧は `python tools\export_for_chat.py` が作る `docs/自動生成/API.md` にある。
-- **表データは `CSV` / `Excel` と `Table` を使い、ファイル形式に依存しない処理にする**
+- **表データは `CSV` / `Excel` で読み書きし、間の処理は pandas の DataFrame で書く。**
+  ファイル形式に依存しない処理にする
   （どの機能群に依存しているかが import 行で分かる）
 - **ファイル・ブラウザ・COM は `with` で開く。** 途中で失敗しても閉じられる
 - **エラーは細かい方から受ける。** 個別（`SheetNotFoundError`）→ 分野（`ExcelError`）→
@@ -102,7 +103,6 @@ with Excel(r"C:\作業\report.xlsx") as excel:
 |---|---|
 | Config | INI ファイルの読み込み |
 | find_dated_file / date_in_name | 日付付きファイルの検索・ファイル名からの日付抽出 |
-| `Table.transfer_from` | 既存の CSV / Excel クラス間の列マッピング転記 |
 | runtime | `with debug():` / `with dry_run():` による実行モード |
 | exceptions | comken 固有の例外（エラー名別に対処可能） |
 | [CSV](docs/機能/csv.md) | CSV の読み込み・検索・抽出 |

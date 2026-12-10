@@ -60,7 +60,7 @@ ERROR_CATEGORIES = (
         ),
     ),
     ErrorCategory("ブラウザ（Edge 自動操作）のエラー", (exceptions.BrowserError,)),
-    ErrorCategory("Table のエラー", (exceptions.TableError,)),
+    ErrorCategory("表（CSV・Excel のテーブル）のエラー", (exceptions.TableError,)),
     ErrorCategory("Windows 操作のエラー", (exceptions.WindowNotFoundError,)),
 )
 DIRECT_ERROR_CATEGORIES = {

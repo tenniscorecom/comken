@@ -111,14 +111,12 @@ docstring を直してください。手で書き足すのは「まず試すこ�
 | `LoginFailedError` | ログインに失敗した（ユーザー名・パスワードが違う等） | 表示されたエラー内容（サイト側のエラーメッセージ）を確認する。DPAPI に保存した認証情報が古くなっていないか`python -m comken cred list` で確認し、必要なら`python -m comken cred gui` で登録し直す |
 | `WebDriverException` | ブラウザ操作の一般的なエラー | Edge のウィンドウをすべて閉じて再実行する |
 
-## Table のエラー
+## 表（CSV・Excel のテーブル）のエラー
 
 | エラー名 | 意味 | 自分でできる対処 |
 |---|---|---|
-| `TableError` | 表データの読み書き・転記に関するエラー。具体的な状況はメッセージに出る | 画面に表示された具体的なエラー内容を確認する |
-| `InvalidTableInputError` | Table API に対応しない入力が渡された。 | columns、rows、types の型と列名を確認する |
-| `TableColumnNotFoundError` | Table に指定された列が存在しない。 | Table.columns を確認し、存在する列名を指定する |
-| `TableDuplicateKeyError` | Table の索引または比較に使うキーが重複している。 | キー列の値を一意にしてから処理をやり直す |
+| `TableError` | 表データ（CSV・Excel のテーブル）の読み書きに関するエラー。具体的な状況はメッセージに出る | 画面に表示された具体的なエラー内容を確認する |
+| `InvalidTableInputError` | 表の読み書きに対応しない入力が渡された。 | DataFrame を渡しているか、列名と値を確認する |
 
 ## Windows 操作のエラー
 

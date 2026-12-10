@@ -159,7 +159,7 @@ class SalesforceReportFormatError(SalesforceError):
     明細を取れるのは ``TABULAR`` / ``SUMMARY`` / ``MATRIX`` の 3 形式で、
     それ以外（``MULTI_BLOCK`` などの結合レポート）は対応しないため明示的に
     止める。形式は対応内でも ``detailColumns`` が空（集計だけで明細が無い
-    サマリー / マトリックス）のときもここに入る。無言で空の ``Table`` を
+    サマリー / マトリックス）のときもここに入る。無言で空の DataFrame を
     「成功」として返さないための例外。
 
     メッセージ本文は旧来の ``SalesforceError`` の文言と同じままにしてあるため、

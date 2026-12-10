@@ -64,7 +64,7 @@ flowchart TD
 | 入口 | 基準 |
 |---|---|
 | `from comken import ...` | `len(comken.__all__)`。何をするプロジェクトかに関係なく使う土台 |
-| `from comken.<package>.<module> import ...` | `__all__` で公開している **いちばん浅い** パッケージ・モジュールから取る部品（例: `from comken.core.dates import today`、`from comken.core.table import Table`、`from comken.core.timer import Timer`）。同じ名前を 2 か所から取れる形にしない |
+| `from comken.<package>.<module> import ...` | `__all__` で公開している **いちばん浅い** パッケージ・モジュールから取る部品（例: `from comken.core.dates import today`、`from comken.core.timer import Timer`）。同じ名前を 2 か所から取れる形にしない |
 | `from comken.toolbox.excel import ...` | 各パッケージの `__all__`。外にあるものを触る道具 |
 
 `comken` 直下が第一選択。そこに無いものは、その名前を `__all__` で公開している **いちばん浅い** パッケージ・モジュールから取る。ライブラリの中（`comken/` 配下）は定義しているモジュールまで書く（`from comken.core.files.ops import project_dir`）。サブパッケージの `__init__.py` 経由で読むと循環 import になりやすい。
@@ -152,7 +152,7 @@ Excel は VBA マクロで書かれていた業務の Python 置き換えが主�
 
 テーブルは **定義を壊さず、中のデータを操作する** 方針で、`ExcelTable` のメソッドも「中のデータを書き換える」操作に限定する。テーブル名変更・削除は持たない（openpyxl では構造化参照が追随せず `#NAME?` になるため）。
 
-Excel / Excel 内の表データ連携は ``Table.transfer_from(read, mapping, read_key=..., write_key=...)`` に統一する。CSV / Excel / Access など読み取った ``Table`` を渡せば、CSV → Excel、Excel → CSV、Excel → Excel、CSV → CSV は同じ API で扱える。形式別の転記クラスは作らない。
+表データの受け渡しは pandas の DataFrame に統一する。CSV / Excel / Access / Salesforce から読んだ表はどれも DataFrame になり、転記・突合は pandas の `merge` / `rename` で書く。CSV → Excel、Excel → CSV、Excel → Excel、CSV → CSV は同じ書き方で扱える。形式別の転記クラスや独自の表クラスは作らない。
 
 `with` を必須とする（読み取り専用でも）。`with` ブロックを外れたインスタンスを触ると `TableError` で停止する。`Excel.close()` がローカル作業コピーを削除するため、`with` を使わないと一時ファイルが残り続ける。
 

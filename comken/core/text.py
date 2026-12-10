@@ -11,6 +11,8 @@
 
 import unicodedata
 
+import pandas as pd
+
 __all__ = [
     "is_enabled_mark",
     "is_true_word",
@@ -24,8 +26,8 @@ __all__ = [
 def normalize(value: object) -> str:
     """値を、比較（突合）のための文字列にそろえる。
 
-    ``Table.diff()`` のキー・値の比較と ``Table.transfer_from()`` のキーの突合は、
-    この関数でそろえてから比べる。元に戻せない変換（NFKC）なので、
+    pandas で突合する前に、キー列へ ``df[列].map(normalize)`` をかけてそろえる使い方を想定する。
+    元に戻せない変換（NFKC）なので、
     **書き戻すデータには使わず、比べるときの鍵にだけ使う**。
 
     主な変換:
@@ -43,7 +45,7 @@ def normalize(value: object) -> str:
     Returns:
         正規化後の文字列。
     """
-    if value is None:
+    if _is_missing(value):
         return ""
     if isinstance(value, float) and value.is_integer():
         value = int(value)
@@ -71,7 +73,7 @@ def zero_pad(value: object, width: int) -> str:
         >>> zero_pad("", 10)
         ''
     """
-    if value is None:
+    if _is_missing(value):
         return ""
     if isinstance(value, float) and value.is_integer():
         value = int(value)
@@ -182,3 +184,12 @@ def is_enabled_mark(value: object) -> bool:
     if is_true_word(text):
         return True
     return text in _ENABLED_MARKS
+
+
+def _is_missing(value: object) -> bool:
+    """``None`` と、DataFrame の欠損値（NaN・pd.NA・NaT）なら ``True``（内部用）。
+
+    DataFrame の列に ``.map(normalize)`` をかけると、空のセルは NaN で渡ってくる。
+    ``str(NaN)`` の ``"nan"`` を値として扱わないよう、空と同じにする。
+    """
+    return value is None or (pd.api.types.is_scalar(value) and bool(pd.isna(value)))

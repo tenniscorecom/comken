@@ -5,16 +5,11 @@
 そのモジュールに置く。
 """
 
-from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any
 
-# 表の 1 行（pandas でいう Series）。表全体は Table（DataFrame）。値は列ごとに ``types=`` で
-# 変換できるため ``Any``。CSV を読んだだけなら、値は文字列
+# 1 行ずつ返す API（``iter_rows()`` など）の 1 行。表全体は pandas の DataFrame で扱う
 Row = dict[str, Any]
 
 # セルに書き込める値（CSV・Excel 共通）
 Value = str | int | float | bool | datetime
-
-# ``types=`` に渡す「列名 → 変換する関数」の表
-TypeMap = Mapping[str, Callable[[Any], Any]]

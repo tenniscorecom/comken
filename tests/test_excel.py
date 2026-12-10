@@ -673,7 +673,7 @@ class TestSheetIterRows:
             excel.sheet("Sheet").iter_rows()
 
     def test_duplicate_header_raises_table_error(self, tmp_path: Path) -> None:
-        """見出し重複は ``TableError`` (``Table(...)`` と同じ文言)。
+        """見出し重複は ``TableError``。
 
         ``list(...)`` も ``next(...)`` もしない（呼んだ時点で発火する）。
         """

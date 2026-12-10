@@ -4,10 +4,10 @@ import ast
 from datetime import UTC, datetime
 from pathlib import Path
 
-from comken.core.types import Row, TypeMap, Value
+from comken.core.types import Row, Value
 
 _PACKAGE = Path(__file__).resolve().parent.parent / "comken"
-_DEFINED_ONLY_IN_TYPES = ("Row", "Value", "TypeMap")
+_DEFINED_ONLY_IN_TYPES = ("Row", "Value")
 
 
 def test_value_accepts_cell_values_including_datetime() -> None:
@@ -22,15 +22,14 @@ def test_value_accepts_cell_values_including_datetime() -> None:
     assert len(cells) == 5
 
 
-def test_row_and_type_map_are_plain_containers() -> None:
+def test_row_is_plain_dict() -> None:
     row: Row = {"金額": "1000"}
-    converters: TypeMap = {"金額": int}
 
-    assert converters["金額"](row["金額"]) == 1000
+    assert int(row["金額"]) == 1000
 
 
 def test_shared_types_are_defined_only_in_core_types() -> None:
-    """``Row`` / ``Value`` / ``TypeMap`` を、他のモジュールで別々に定義し直さない。
+    """``Row`` / ``Value`` を、他のモジュールで別々に定義し直さない。
 
     以前は ``Value`` が 3 か所で別々に定義され、内容もずれていた。
     """
