@@ -451,6 +451,119 @@ class TestFolderPageUpload:
         assert _key(FolderPage.UPLOAD_NEW_VERSION_BTN) not in _looked_up(driver)
 
 
+class TestFolderPageMove:
+    """move() — 項目を別のフォルダへ移す。"""
+
+    @staticmethod
+    def _dialog(
+        tmp_path: Path, destination_tree: dict[str, list[str]], stuck: str = ""
+    ) -> tuple[FolderPage, dict[tuple[str, str], list[Any]], list[str], MagicMock]:
+        """「報告書.txt」がある一覧と、移動ダイアログを持つ画面を作る。
+
+        ``destination_tree`` は「フォルダ名 → その中のフォルダ名」。"" が「すべてのファイル」。
+        ダイアログでフォルダを押すと、パンくずと一覧がそのフォルダのものに変わる。
+        ``stuck`` のフォルダは、押しても開き終わらない（パンくずと一覧が変わらない）。
+        戻り値の 3 つ目は、ダイアログで押したフォルダ名の記録。
+        """
+        opened: list[str] = []
+        move_button = _mock_element()
+        elements: dict[tuple[str, str], list[Any]] = {
+            _key(FolderPage.ROWS): [_row(_element("報告書.txt", "/file/123"))],
+            _key(FolderPage.MOVE_COPY_MENU_ITEM): [_element("Move or Copy")],
+            _key(FolderPage.MOVE_DIALOG): [_mock_element()],
+            _key(FolderPage.MOVE_BTN): [move_button],
+        }
+
+        def _open(name: str, path: list[str]) -> None:
+            crumbs = []
+            for crumb_name in ["すべてのファイル", *path]:
+                crumb = _element(crumb_name, crumb_name)  # title 属性にフォルダ名が入る
+                crumbs.append(crumb)
+            crumbs[0].click.side_effect = lambda: _open("", [])
+            elements[_key(FolderPage.MOVE_DIALOG_BREADCRUMB)] = crumbs
+            buttons = []
+            for child in destination_tree.get(name, []):
+                button = _element(child)
+                button.click.side_effect = lambda child=child: (
+                    opened.append(child),
+                    None if child == stuck else _open(child, [*path, child]),
+                )
+                buttons.append(button)
+            elements[_key(FolderPage.MOVE_DIALOG_FOLDER)] = buttons
+
+        # ダイアログは今のフォルダ（「作業中」）を開いた状態で出る
+        _open("作業中", ["作業中"])
+
+        def _on_move() -> None:
+            elements[_key(FolderPage.ROWS)] = []
+
+        move_button.click.side_effect = _on_move
+        page, _ = _make_folder_page(tmp_path, elements)
+        return page, elements, opened, move_button
+
+    def test_opens_destination_from_all_files_and_moves(self, tmp_path):
+        """「すべてのファイル」から移動先を順に開いて「移動」を押し、一覧から消えるまで待つ。"""
+        tree = {"": ["作業中", "2026年"], "2026年": ["11月", "12月"], "作業中": []}
+        page, elements, opened, move_button = self._dialog(tmp_path, tree)
+
+        page.move("報告書.txt", ["2026年", "12月"])
+
+        assert opened == ["2026年", "12月"]
+        move_button.click.assert_called_once()
+        assert elements[_key(FolderPage.ROWS)] == []
+
+    def test_does_not_move_when_destination_is_missing(self, tmp_path, monkeypatch):
+        """移動先のフォルダがダイアログに無ければ、「移動」を押さずに止める。"""
+        monkeypatch.setattr(
+            "comken.toolbox.browser.sites.box.pages.folder_page._DIALOG_FOLDER_TIMEOUT_SECONDS",
+            0,
+        )
+        tree = {"": ["2026年"], "2026年": ["11月"]}
+        page, _, _, move_button = self._dialog(tmp_path, tree)
+
+        with pytest.raises(BrowserError, match="12月"):
+            page.move("報告書.txt", ["2026年", "12月"])
+
+        move_button.click.assert_not_called()
+
+    def test_does_not_press_move_until_destination_is_opened(self, tmp_path, monkeypatch):
+        """移動先を押しても開かない（パンくずが変わらない）うちは「移動」を押さない。
+
+        押すと 1 つ手前のフォルダへ移ってしまうため。
+        """
+        monkeypatch.setattr(
+            "comken.toolbox.browser.sites.box.pages.folder_page._DIALOG_FOLDER_TIMEOUT_SECONDS",
+            0,
+        )
+        page, _, opened, move_button = self._dialog(tmp_path, {"": ["2026年"]}, stuck="2026年")
+
+        with pytest.raises(BrowserError, match="2026年"):
+            page.move("報告書.txt", ["2026年"])
+
+        assert opened == ["2026年"]
+        move_button.click.assert_not_called()
+
+    def test_raises_when_item_is_missing(self, tmp_path):
+        page, _, _, move_button = self._dialog(tmp_path, {"": []})
+
+        with pytest.raises(BrowserError, match="見つかりません"):
+            page.move("無い.txt", ["2026年"])
+
+        move_button.click.assert_not_called()
+
+    def test_raises_when_item_stays_in_list(self, tmp_path, monkeypatch):
+        """「移動」を押しても一覧から消えなければ、移せなかったとしてエラーにする。"""
+        monkeypatch.setattr(
+            "comken.toolbox.browser.sites.box.pages.folder_page._ITEM_APPEAR_TIMEOUT_SECONDS",
+            0,
+        )
+        page, _, _, move_button = self._dialog(tmp_path, {"": ["2026年"], "2026年": []})
+        move_button.click.side_effect = None
+
+        with pytest.raises(BrowserError, match="消えませんでした"):
+            page.move("報告書.txt", ["2026年"])
+
+
 class _HeadlessOptions(BoxBrowserOptions):
     """HEADLESS で起動したときの起動オプション。"""
 

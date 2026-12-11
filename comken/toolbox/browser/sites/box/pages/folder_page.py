@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
@@ -118,6 +119,31 @@ def _row_not_found_error(name: str) -> BrowserError:
     )
 
 
+def _destination_not_found_error(name: str, destination: Sequence[str]) -> BrowserError:
+    """``BrowserError`` の「移動先のフォルダが移動ダイアログに無い」文言。"""
+    path = " / ".join(destination)
+    return BrowserError(
+        f"移動先のフォルダ「{name}」が移動ダイアログに見つかりません（移動先: {path}）。\n"
+        "次を確認してください:\n"
+        "  1. 移動先は「すべてのファイル」から順にたどるフォルダ名の並びになっているか\n"
+        "  2. 名前が大文字小文字・全角半角も含めて一致しているか\n"
+        "  3. そのフォルダに、移動できる権限があるか\n"
+        "\n対処: 移動先を確認してから、もう一度実行してください（項目は移動していません）。"
+    )
+
+
+def _item_not_gone_error(name: str, timeout: float) -> BrowserError:
+    """``BrowserError`` の「移動した項目が一覧から消えない」文言。"""
+    return BrowserError(
+        f"「{name}」が一覧から消えませんでした（{timeout:.0f} 秒待ちました）。\n"
+        "移動が終わっていないか、Box に断られた可能性があります。\n"
+        "次を確認してください:\n"
+        "  1. 画面にエラーの表示が出ていないか（権限・同名の項目）\n"
+        "  2. 移動先のフォルダに項目が入っていないか\n"
+        "\n対処: Box の画面で移動できたかを確かめてから、必要ならもう一度実行してください。"
+    )
+
+
 # 項目リンクの href から id と種類を取り出す正規表現。
 # Box の項目 URL は /file/{id} と /folder/{id}（id は数字）。
 # /files/0 のように数えられない部分や /folder/ だけのものは拾わない
@@ -131,6 +157,9 @@ _LOAD_STABLE_CHECKS = 2
 
 # 操作した項目が一覧に現れるまでの待ち時間（秒）
 _ITEM_APPEAR_TIMEOUT_SECONDS = 60
+
+# 移動ダイアログで、開いたフォルダの中身が出るまでの待ち時間（秒）
+_DIALOG_FOLDER_TIMEOUT_SECONDS = 30
 
 
 @dataclass(frozen=True)
@@ -153,7 +182,7 @@ class FolderPage(AppPage):
 
     一覧の中身を読む操作（``items`` / ``find``）と、
     ファイル・フォルダに対する操作（``upload`` / ``create_folder`` /
-    ``download`` / ``delete`` / ``open_folder``）を持つ。
+    ``download`` / ``delete`` / ``move`` / ``open_folder``）を持つ。
     """
 
     PATH = "/folder"
@@ -255,6 +284,45 @@ class FolderPage(AppPage):
     # が削除確認の OK ボタン）と
     # veerDS/automation_test_jenkins の ``//button[@data-resin-target='primarybutton']``。
     CONFIRM_DELETE_BTN = Locator.css("button[data-resin-target='primarybutton']")
+
+    # 行の「…」（その他のオプション）ボタン
+    # 未確認: 推測。公開資料で行の「…」ボタンの属性を確かめられなかったため、
+    # data-resin-target と aria-label（英語・日本語）のどれかに当たるようにしている。
+    ROW_MORE_OPTIONS_BTN = Locator.css(
+        "button[data-resin-target='moreoptions'],"
+        " button[aria-label*='More Options'], button[aria-label*='More options'],"
+        " button[aria-label*='その他のオプション']"
+    )
+
+    # 「…」メニューの中の「移動またはコピー」
+    # 未確認: 推測。メニューの DOM を公開資料で確かめられなかったため、表示文字列
+    # （英語 "Move or Copy"・日本語「移動またはコピー」、どちらも推測）で拾っている。
+    MOVE_COPY_MENU_ITEM = Locator.xpath(
+        "//li[@role='menuitem'][contains(., 'Move or Copy') or contains(., '移動またはコピー')]"
+    )
+
+    # 移動ダイアログ（移動先のフォルダを選ぶダイアログ）。以下のダイアログの中の部品は、
+    # Box が公開している UI 部品 box/box-ui-elements の features/content-explorer の
+    # class 名を根拠にしている（app.box.com の移動ダイアログがこの部品で作られていることは未確認）。
+    # 根拠: src/features/content-explorer/content-explorer-modal/ContentExplorerModal.js
+    # （``className={classNames('content-explorer-modal', ...)}``）
+    MOVE_DIALOG = Locator.css(".content-explorer-modal")
+
+    # ダイアログのパンくず。先頭が「すべてのファイル」、末尾が今開いているフォルダ。
+    # title 属性にフォルダ名が入る。
+    # 根拠: src/features/content-explorer/content-explorer/ContentExplorerBreadcrumbs.js
+    # （``data-testid="breadcrumb-lnk"``、``title={folder.name}``）
+    MOVE_DIALOG_BREADCRUMB = Locator.css(".content-explorer-modal [data-testid='breadcrumb-lnk']")
+
+    # ダイアログの一覧のフォルダ名（押すとそのフォルダを開く）。ファイル名はボタンにならない。
+    # 根拠: src/features/content-explorer/item-list/ItemListName.js
+    # （フォルダのときだけ ``PlainButton`` に ``className: 'lnk item-list-name'``）
+    MOVE_DIALOG_FOLDER = Locator.css(".content-explorer-modal button.item-list-name")
+
+    # ダイアログの「移動」ボタン（今開いているフォルダへ移す）
+    # 根拠: src/features/content-explorer/content-explorer/ContentExplorerActionButtons.js
+    # （MOVE_COPY のときの ``className="content-explorer-move-button"``）
+    MOVE_BTN = Locator.css(".content-explorer-modal button.content-explorer-move-button")
 
     def items(self) -> list[BoxItem]:
         """表示中のフォルダの中身（読み込みが終わるまで読み切った分）を返す。
@@ -391,6 +459,38 @@ class FolderPage(AppPage):
         self._open_item_menu(item)
         self.click(self.CONFIRM_DELETE_BTN)
 
+    def move(self, name: str, destination: Sequence[str]) -> None:
+        """項目を別のフォルダへ移す（コピーはしない）。
+
+        行の「…」メニューから「移動またはコピー」を開き、ダイアログで
+        「すべてのファイル」から ``destination`` のフォルダを順に開いて「移動」を押す。
+        移した項目が今のフォルダの一覧から消えるまで待つ。
+
+        Args:
+            name: 移す項目の名前。
+            destination: 移動先を「すべてのファイル」から順にたどるフォルダ名の並び
+                （例: ``["2026年", "12月"]``）。空なら「すべてのファイル」の直下へ移す。
+
+        Raises:
+            BrowserError: 項目が見つからない場合、移動先のフォルダがダイアログに無い場合
+                （このときは移動しない）、移した項目が一覧から消えない場合。
+        """
+        item = self.find(name)
+        if item is None:
+            raise _item_not_found_error(name)
+
+        self._find_row(item).find_element(*self.ROW_MORE_OPTIONS_BTN).click()
+        self.click(self.MOVE_COPY_MENU_ITEM)
+        self.wait_visible(self.MOVE_DIALOG)
+        # ダイアログは今のフォルダを開いた状態で出るので、「すべてのファイル」から開き直す
+        self.click(self.MOVE_DIALOG_BREADCRUMB)
+        for folder_name in destination:
+            self._wait_for_dialog_folder(folder_name, destination).click()
+        if destination:
+            self._wait_for_dialog_opened(destination[-1], destination)
+        self.click(self.MOVE_BTN)
+        self._wait_for_item_gone(name)
+
     def open_folder(self, name: str) -> FolderPage:
         """子フォルダの画面へ移る。
 
@@ -460,6 +560,39 @@ class FolderPage(AppPage):
             return
         self.click(self.NEW_BTN)
         self.click(self.UPLOAD_MENU_ITEM)
+
+    def _wait_for_dialog_folder(self, name: str, destination: Sequence[str]) -> WebElement:
+        """移動ダイアログの一覧に、その名前のフォルダが出るまで待って返す。"""
+        deadline = time.monotonic() + _DIALOG_FOLDER_TIMEOUT_SECONDS
+        while True:
+            for button in self.find_elements(self.MOVE_DIALOG_FOLDER):
+                if button.text.strip() == name:
+                    return button
+            if time.monotonic() >= deadline:
+                raise _destination_not_found_error(name, destination)
+            time.sleep(_POLL_INTERVAL_SECONDS)
+
+    def _wait_for_dialog_opened(self, name: str, destination: Sequence[str]) -> None:
+        """移動ダイアログで、そのフォルダが開かれる（パンくずの末尾になる）まで待つ。
+
+        開く前に「移動」を押すと、1 つ手前のフォルダへ移ってしまうため。
+        """
+        deadline = time.monotonic() + _DIALOG_FOLDER_TIMEOUT_SECONDS
+        while True:
+            crumbs = self.find_elements(self.MOVE_DIALOG_BREADCRUMB)
+            if crumbs and crumbs[-1].get_attribute("title") == name:
+                return
+            if time.monotonic() >= deadline:
+                raise _destination_not_found_error(name, destination)
+            time.sleep(_POLL_INTERVAL_SECONDS)
+
+    def _wait_for_item_gone(self, name: str) -> None:
+        """指定の名前が一覧から消えるまで待つ。"""
+        deadline = time.monotonic() + _ITEM_APPEAR_TIMEOUT_SECONDS
+        while any(item.name == name for item in self._read_items()):
+            if time.monotonic() >= deadline:
+                raise _item_not_gone_error(name, _ITEM_APPEAR_TIMEOUT_SECONDS)
+            time.sleep(_POLL_INTERVAL_SECONDS)
 
     def _wait_for_item(
         self,
