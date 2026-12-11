@@ -257,7 +257,7 @@ class TestSetup:
                 side_effect=[
                     "2",
                     "y",
-                    "http://localhost:8080/auth/callback?code=AUTH-CODE&state=STATE",
+                    "https://localhost:8080/auth/callback?code=AUTH-CODE&state=STATE",
                 ],
             ),
         ):
@@ -290,7 +290,7 @@ class TestSetup:
                 side_effect=[
                     "solution",
                     "y",
-                    "http://localhost:8080/auth/callback?code=AUTH-CODE&state=STATE",
+                    "https://localhost:8080/auth/callback?code=AUTH-CODE&state=STATE",
                 ],
             ),
         ):
@@ -332,7 +332,7 @@ class TestSetup:
                 side_effect=[
                     "1",
                     "y",
-                    "http://localhost:8080/auth/callback?code=AUTH-CODE-VALUE&state=STATE",
+                    "https://localhost:8080/auth/callback?code=AUTH-CODE-VALUE&state=STATE",
                 ],
             ),
         ):
@@ -370,7 +370,10 @@ class TestSetup:
             patch("comken.toolbox.salesforce.cli.RefreshTokenOAuth.exchange_code") as exchange,
             patch(
                 "builtins.input",
-                side_effect=["y", "http://localhost:8080/auth/callback?code=AUTH-CODE&state=STATE"],
+                side_effect=[
+                    "y",
+                    "https://localhost:8080/auth/callback?code=AUTH-CODE&state=STATE",
+                ],
             ),
         ):
             code = main(["setup", "--site", "2"])
@@ -399,7 +402,10 @@ class TestSetup:
             patch("comken.toolbox.salesforce.cli.RefreshTokenOAuth.exchange_code") as exchange,
             patch(
                 "builtins.input",
-                side_effect=["y", "http://localhost:8080/auth/callback?code=AUTH-CODE&state=STATE"],
+                side_effect=[
+                    "y",
+                    "https://localhost:8080/auth/callback?code=AUTH-CODE&state=STATE",
+                ],
             ),
         ):
             code = main(["setup", "--site", "solution"])
@@ -426,7 +432,7 @@ class TestSetup:
                 side_effect=[
                     "1",
                     "y",
-                    "http://localhost:8080/auth/callback?code=AUTH-CODE&state=WRONG-STATE",
+                    "https://localhost:8080/auth/callback?code=AUTH-CODE&state=WRONG-STATE",
                 ],
             ),
         ):
@@ -454,8 +460,8 @@ class TestSetup:
                 side_effect=[
                     "1",
                     "y",
-                    "http://localhost:8080/auth/callback?error=access_denied",  # codeが無い
-                    "http://localhost:8080/auth/callback?code=RETRY-CODE&state=STATE",
+                    "https://localhost:8080/auth/callback?error=access_denied",  # codeが無い
+                    "https://localhost:8080/auth/callback?code=RETRY-CODE&state=STATE",
                 ],
             ),
         ):

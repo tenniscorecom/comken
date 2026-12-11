@@ -596,7 +596,7 @@ My Domain は `Solution.DOMAIN_URL` に置く。`login.salesforce.com` ではこ
    **Authorization Code + Refresh Token Flow を有効化**・スコープ `api refresh_token`
 3. 「Client Credentials Flow」は **無効化**（共存させると secret 単独漏えいの入口が残る）
 4. 「Refresh Token Rotation」を有効化（推奨）
-5. Callback URL に `http://localhost:8080/auth/callback`（詳細は
+5. Callback URL に `https://localhost:8080/auth/callback`（詳細は
    [つないで確かめる](#つないで確かめるコマンド)）
 6. Consumer Key / Consumer Secret を受け取る
 
