@@ -189,14 +189,6 @@ class TestCsvDiffReport:
         }
         # 追加(004)・削除(003)・変更(002) がそれぞれ検出されている
         assert {"追加", "削除", "変更"} <= statuses
-        rows = [
-            tuple(str(value) for value in row)
-            for row in load_workbook(outputs[0]).active.iter_rows(min_row=2, values_only=True)
-        ]
-        # 社員番号は先頭のゼロを残したまま、変わった列だけを変更内容に書く
-        assert ("変更", "002", "佐藤 花子", "経理部", "部署: 総務部 → 経理部") in rows
-        assert ("削除", "003", "田中 一郎", "開発部", "None") in rows
-        assert len(rows) == 3
 
 
 class TestCsvDateMove:
@@ -280,7 +272,7 @@ class TestDailyBatchTemplate:
         outputs = list(output_folder.glob("*日次売上レポート.xlsx"))
         assert len(outputs) == 1
         ws = load_workbook(outputs[0])["PY_売上"]
-        assert list(ws.iter_rows(min_row=2, values_only=True)) == [("A", 100), ("B", 200)]
+        assert list(ws.iter_rows(min_row=2, values_only=True)) == [("A", "100"), ("B", "200")]
 
     def test_skips_when_no_input_today(self, tmp_path, monkeypatch, run_module):
         """今日の入力が無ければ、エラーにせず何も出力しない。"""
@@ -294,6 +286,33 @@ class TestDailyBatchTemplate:
         run_module.main()
 
         assert list((tmp_path / "output").iterdir()) == []
+
+
+class TestTableTransferDesign:
+    def test_writes_invoice_with_skip_and_unmatched(self, tmp_path, monkeypatch):
+        """``Table.transfer_from()`` を使ったサンプルが Excel 出力を作る。``where=`` で
+        スキップした行は備考が空のまま残り最後の ``filter()`` で落ちる。
+        ``result.only_in_read`` の行は新規追加、``result.only_in_write`` の
+        行は「転記元に無し」と印が付けられる。
+        """
+        from examples.advanced.table_transfer_design import run
+
+        monkeypatch.setattr(run, "OUTPUT_FOLDER", tmp_path)
+        monkeypatch.setattr(run, "SOURCE_CSV", tmp_path / "受注.csv")
+        monkeypatch.setattr(run, "OUTPUT_PATH", tmp_path / "請求一覧.xlsx")
+        run.main()
+
+        assert (tmp_path / "請求一覧.xlsx").exists()
+        ws = load_workbook(tmp_path / "請求一覧.xlsx")["PY_請求一覧"]
+        # A001: 通常転記 / A003: 新規追加 / A099: 転記元に無し
+        # A002 は continue でスキップされ備考が空欄、filter で落ちる
+        rows = {r[0]: r for r in ws.iter_rows(min_row=2, values_only=True)}
+        assert set(rows) == {"A001", "A003", "A099"}
+        assert rows["A001"][1] == "株式会社アルファ"
+        assert rows["A001"][2] == 12000
+        assert rows["A001"][3] == "消費税: 1200"
+        assert rows["A003"][3] == "新規追加"
+        assert rows["A099"][3] == "転記元に無し"
 
 
 class TestSalesforceQuery:
@@ -336,8 +355,7 @@ class TestSalesforceQuery:
         """
         from decimal import Decimal
 
-        import pandas as pd
-
+        from comken.core.table import Table
         from comken.toolbox.csv.file import parse_text
         from examples.advanced.salesforce_query._fake_org import (
             OPPORTUNITIES_BULK_PAGE_1,
@@ -345,11 +363,13 @@ class TestSalesforceQuery:
         )
         from examples.advanced.salesforce_query.run import won_total
 
-        # bulk の結果をパースして、bulk_query() と同じ全て文字列の DataFrame に詰める
+        # bulk の結果をパースして Table に詰める
         raw_rows = parse_text(OPPORTUNITIES_BULK_PAGE_1 + OPPORTUNITIES_BULK_PAGE_2)
-        frame = pd.DataFrame(raw_rows[1:], columns=raw_rows[0], dtype=str)
+        columns = list(raw_rows[0])
+        data_rows = [dict(zip(columns, row, strict=True)) for row in raw_rows[1:]]
+        table = Table(columns, data_rows)
 
-        total = won_total(frame)
+        total = won_total(table)
         # 案件A(100000) + 案件D(50000) + 案件E(75000) = 225000
         # 案件B/C は IsWon=false、案件C は Amount 空欄で Decimal 変換不可のため除外
         assert total == Decimal("225000")

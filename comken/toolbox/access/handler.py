@@ -12,14 +12,15 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Self
 
-import pandas as pd
 import win32com.client
 
 from comken.core.dates import now
 from comken.core.encoding import CP932, code_page
 from comken.core.files.base import FileBase
 from comken.core.files.ops import remove_local_copy, remove_stale_local_copies
+from comken.core.table import Table
 from comken.core.timer import measure
+from comken.core.types import Row
 from comken.exceptions import AccessError, ComkenFileNotFoundError
 from comken.runtime import dry_run_log, is_dry_run
 
@@ -237,39 +238,54 @@ class AccessDatabase(FileBase):
             codepage,
         )
 
-    def iter_rows(self, source: str) -> Iterator[dict[str, Any]]:
+    def iter_rows(self, source: str) -> Iterator[Row]:
         """テーブルまたはクエリを辞書で1行ずつ返すジェネレータ。
 
         COM 往復を減らすため小さなバッチで取得する。数十万件を ``list`` にすると
         メモリを大量に使うため、CSV が目的なら ``export_csv()`` を使う。
         クエリが値を必要とする場合は、先に ``set_temp_vars()`` で設定する。
-        NULL は空文字 ``""`` にそろえる。
         """
         self._ensure_source(source)
         recordset = self._access.CurrentDb().OpenRecordset(source)
         try:
-            field_names = _field_names(recordset)
-            for values in _fetch_values(recordset):
-                row = zip(field_names, values, strict=True)
-                yield {name: ("" if value is None else value) for name, value in row}
+            field_names = [
+                str(recordset.Fields.Item(index).Name) for index in range(recordset.Fields.Count)
+            ]
+            while not recordset.EOF:
+                columns = recordset.GetRows(ROWS_BATCH_SIZE)
+                if not columns:
+                    break
+                for values in zip(*columns, strict=True):
+                    # NULL は空文字にそろえる（Table と同じ。None と空を区別しない）
+                    row = zip(field_names, values, strict=True)
+                    yield {name: ("" if value is None else value) for name, value in row}
         finally:
             recordset.Close()
 
-    def read_table(self, source: str) -> pd.DataFrame:
-        """テーブルまたはクエリを全行読み、DataFrame で返す。
+    def read_table(self, source: str) -> Table:
+        """テーブルまたはクエリをメモリ上の ``Table`` として返す。
 
-        NULL は欠損値（NaN / None）になる。全行をメモリへ載せるため、大量データには
-        ``iter_rows()`` を使う。``_LARGE_TABLE_WARNING_THRESHOLD`` を超える行を読んだときは
-        警告ログを出す。クエリが値を必要とする場合は、先に ``set_temp_vars()`` で設定する。
-        0 件でも列名は持つ。
+        全行をメモリへ載せるため、大量データには ``iter_rows()`` を使う。
+        ``_LARGE_TABLE_WARNING_THRESHOLD`` を超える行を読んだときは警告ログを出す。
+        表として絞り込み・索引・転記を行う場合の明示的な入口。
+        クエリが値を必要とする場合は、先に ``set_temp_vars()`` で設定する。
+
+        列名は ``iter_rows()`` のイテレータから直接取れない（イテレータは
+        行ごとにしか値を返さない）ため、レコードセットを別途開いて列名だけ
+        先に取得する。0 件のときは ``iter_rows()`` が空ジェネレータを返すので
+        ``columns`` が空になるが、Access 側にもスキーマ API が無いため
+        「0 件のとき列名が空」なのは仕様として許容する。
         """
+        # 列名はレコードセットを開いた最初の1回で取れるので、先に取る
         self._ensure_source(source)
         recordset = self._access.CurrentDb().OpenRecordset(source)
         try:
-            field_names = _field_names(recordset)
-            rows = list(_fetch_values(recordset))
+            field_names = [
+                str(recordset.Fields.Item(index).Name) for index in range(recordset.Fields.Count)
+            ]
         finally:
             recordset.Close()
+        rows = list(self.iter_rows(source))
         if len(rows) > _LARGE_TABLE_WARNING_THRESHOLD:
             logger.warning(
                 "AccessDatabase.read_table(%r) は %d 行を読み込みました。"
@@ -277,7 +293,7 @@ class AccessDatabase(FileBase):
                 source,
                 len(rows),
             )
-        return pd.DataFrame(rows, columns=field_names)
+        return Table(field_names, rows)
 
     def table_names(self) -> list[str]:
         """利用可能なテーブルと保存済みクエリの名前を返す。"""
@@ -533,21 +549,3 @@ def _checked_temp_var(name: object, value: object) -> tuple[str, TempVarValue]:
         midnight = datetime(value.year, value.month, value.day)  # noqa: DTZ001  # Access の日時は naive
         return name, midnight
     raise _temp_var_value_error(name, type(value).__name__)
-
-
-def _field_names(recordset: Any) -> list[str]:
-    """レコードセットの列名を返す（内部用）。"""
-    return [str(recordset.Fields.Item(index).Name) for index in range(recordset.Fields.Count)]
-
-
-def _fetch_values(recordset: Any) -> Iterator[tuple[Any, ...]]:
-    """レコードセットの行を、値のタプルで 1 行ずつ返す（内部用）。
-
-    COM 往復を減らすため ``ROWS_BATCH_SIZE`` 行ずつ ``GetRows`` で取得する。
-    ``GetRows`` は列ごとの配列で返すので、行に組み替える。
-    """
-    while not recordset.EOF:
-        columns = recordset.GetRows(ROWS_BATCH_SIZE)
-        if not columns:
-            break
-        yield from zip(*columns, strict=True)

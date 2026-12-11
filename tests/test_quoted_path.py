@@ -22,10 +22,10 @@ def test_csv_accepts_quoted_path_and_strips_quotes(tmp_path: Path) -> None:
     path = tmp_path / "data.csv"
     path.write_text("ID,名前\n001,山田\n", encoding="utf-8")
 
-    with CSV(_quoted(path), dtype=str) as csv_file:
-        frame = csv_file.read()
+    with CSV(_quoted(path)) as csv_file:
+        table = csv_file.read()
 
-    assert frame.to_dict("records") == [{"ID": "001", "名前": "山田"}]
+    assert table.to_rows() == [{"ID": "001", "名前": "山田"}]
     assert csv_file.path == path
     assert '"' not in str(csv_file.path)
 

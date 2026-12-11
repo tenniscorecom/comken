@@ -1,9 +1,9 @@
 """``comken.core.text.normalize``（比較のための正規化）のテスト。"""
 
-import pandas as pd
 import pytest
 
-from comken.core.text import normalize, zero_pad
+from comken.core.table import Table
+from comken.core.text import normalize
 
 
 class TestNormalize:
@@ -31,32 +31,22 @@ class TestNormalize:
     def test_csv_string_and_excel_number_become_equal(self) -> None:
         assert normalize("1001") == normalize(1001) == normalize(1001.0)
 
-    def test_inf_is_not_treated_as_integer(self) -> None:
+    def test_nan_and_inf_are_not_treated_as_integers(self) -> None:
+        assert normalize(float("nan")) == "nan"
         assert normalize(float("inf")) == "inf"
 
-    @pytest.mark.parametrize("missing", [float("nan"), pd.NA, pd.NaT])
-    def test_dataframe_missing_values_become_empty(self, missing: object) -> None:
-        """DataFrame の空のセル（NaN・pd.NA・NaT）は ``None`` と同じく ``""``。"""
-        assert normalize(missing) == ""
 
-    def test_map_over_column_with_missing_values(self) -> None:
-        keys = pd.Series(["Ａ１", None, 1001.0])
-        assert keys.map(normalize).tolist() == ["A1", "", "1001"]
+class TestDiffUsesNormalize:
+    def test_full_width_and_half_width_values_are_not_a_difference(self) -> None:
+        before = Table(["id", "name"], [{"id": "1", "name": "ＡＢＣ"}])
+        after = Table(["id", "name"], [{"id": "1", "name": "ABC"}])
 
+        assert before.diff(after, key="id").changed.to_rows() == []
 
-class TestZeroPad:
-    @pytest.mark.parametrize(
-        ("value", "expected"),
-        [
-            (1001, "0000001001"),
-            (1001.0, "0000001001"),  # Excel の数値は小数点を付けない
-            ("  12 ", "0000000012"),
-            ("12345678901", "12345678901"),  # 桁が多いものは切り詰めない
-            ("", ""),  # 空は空のまま（"0000000000" という別のキーにしない）
-            (None, ""),
-            (float("nan"), ""),  # DataFrame の空のセル
-            (pd.NA, ""),
-        ],
-    )
-    def test_known_values(self, value: object, expected: str) -> None:
-        assert zero_pad(value, 10) == expected
+    def test_keys_are_matched_after_normalize(self) -> None:
+        before = Table(["id", "name"], [{"id": "Ａ１", "name": "x"}])
+        after = Table(["id", "name"], [{"id": "A1", "name": "y"}])
+
+        changed = before.diff(after, key="id").changed.to_rows()
+
+        assert changed == [{"id": "A1", "列": "name", "変更前": "x", "変更後": "y"}]

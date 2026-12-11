@@ -14,7 +14,7 @@ README の「Windows」から移した、モジュールを使うときの詳し
 | ダウンロード・デスクトップなどのフォルダの場所を知る | `Paths` |
 | 残った Excel のプロセスを確かめる・終了させる | `is_excel_running` / `kill_excel` |
 
-通常の Excel 読み書きは `Excel` と DataFrame を使う。数式キャッシュが不足すると
+通常の Excel 読み書きは `Excel` と `Table` を使う。数式キャッシュが不足すると
 `ExcelTable.read()` が自動で COM に昇格する。`ExcelCOMHandler` の直接利用は、特殊な
 COM 操作やパスワード保存が必要な場合に限定する。
 
@@ -54,7 +54,7 @@ with ExcelCOMHandler("data.xlsx") as h:
     # h.save_as("output.csv", file_format=FileFormat.CSV)
 ```
 
-CSV / Excel 間の転記は、DataFrame にして pandas の `merge` / `rename` で書く（[core の「表データ」](../機能/core.md#表データpandas-の-dataframe)）。
+列マッピングによる CSV / Excel 間の転記には ``Table.transfer_from()``（[`comken.core.table.Table.transfer_from`](../機能/core.md#tabletransfer_from転記)）を使う。
 Excel COM は、パスワード保存やマクロなど COM が必要な操作に限定する。
 
 `refresh_all()` は、バックグラウンド更新の接続も含めて更新が終わるまで待つ。

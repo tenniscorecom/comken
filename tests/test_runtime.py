@@ -8,7 +8,6 @@ dry-run / debug は `with` ブロックでのみ切り替える。環境変数�
 
 import logging
 
-import pandas as pd
 import pytest
 
 import comken
@@ -234,7 +233,7 @@ class TestDryRun:
         """dry-run 中は CSV が書き込まれないことを確認する。"""
         path = tmp_path / "out.csv"
         with comken.dry_run(), caplog.at_level(logging.INFO), CSV(path) as csv_file:
-            csv_file.replace(pd.DataFrame([{"番号": "1"}]))
+            csv_file.replace([{"番号": "1"}])
 
         assert not path.exists()
 
@@ -256,7 +255,7 @@ class TestDryRun:
         path = tmp_path / "data.csv"
         path.write_text("番号\n1\n", encoding="utf-8-sig")
         with comken.dry_run(), CSV(path) as csv_file:
-            assert csv_file.read()["番号"].tolist() == [1]
+            assert csv_file.read() == [{"番号": "1"}]
 
     def test_nested_and_exception_restore_previous_state(self):
         """入れ子と例外の後に、入る前の状態へ戻る。"""
@@ -273,7 +272,7 @@ class TestDryRun:
         path = tmp_path / "out.csv"
         with comken.dry_run():
             with comken.dry_run(False), CSV(path) as csv_file:
-                csv_file.replace(pd.DataFrame([{"番号": "1"}]))
+                csv_file.replace([{"番号": "1"}])
             assert is_dry_run()
         assert path.exists()
 
@@ -368,3 +367,22 @@ class TestRuntimeState:
             assert is_debug() is True
             raise RuntimeError
         assert is_debug() is False
+
+
+class TestDiffLeadingZero:
+    """diff の先頭ゼロ保護のテスト（仕様固定）。"""
+
+    def test_leading_zero_string_differs_from_number(self):
+        """ "0001"（文字列）と 1（数値）は差分として検出されることを確認する。
+
+        社員番号・郵便番号などの先頭ゼロの消失を「差分なし」と誤判定しない。
+        """
+        from comken.core.table.diff import diff_row
+
+        assert diff_row({"社員番号": "0001"}, {"社員番号": 1}) == {"社員番号": ("0001", 1)}
+
+    def test_leading_zero_strings_match(self):
+        """ "0001" 同士は差分にならないことを確認する。"""
+        from comken.core.table.diff import diff_row
+
+        assert diff_row({"社員番号": "0001"}, {"社員番号": "0001"}) == {}

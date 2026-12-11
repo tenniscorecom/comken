@@ -8,7 +8,6 @@ Excel などでファイルを開いたまま comken が保存すると、置き
 
 from pathlib import Path
 
-import pandas as pd
 import pytest
 
 from comken.exceptions import FileNotWritableError
@@ -36,7 +35,7 @@ def test_csv_save_reports_file_not_writable(tmp_path: Path) -> None:
         pytest.raises(FileNotWritableError),
         CSV(path) as csv_file,
     ):
-        csv_file.replace(pd.DataFrame([{"ID": "002", "名前": "鈴木"}]))
+        csv_file.replace([{"ID": "002", "名前": "鈴木"}])
 
 
 def test_excel_save_reports_file_not_writable(tmp_path: Path) -> None:
@@ -63,7 +62,7 @@ def test_message_shows_target_path_not_temp_file(tmp_path: Path) -> None:
         pytest.raises(FileNotWritableError) as caught,
         CSV(path) as csv_file,
     ):
-        csv_file.replace(pd.DataFrame([{"ID": "002", "名前": "鈴木"}]))
+        csv_file.replace([{"ID": "002", "名前": "鈴木"}])
 
     message = str(caught.value)
     assert str(path) in message
@@ -81,7 +80,7 @@ def test_target_content_is_kept(tmp_path: Path) -> None:
         pytest.raises(FileNotWritableError),
         CSV(path) as csv_file,
     ):
-        csv_file.replace(pd.DataFrame([{"ID": "002", "名前": "鈴木"}]))
+        csv_file.replace([{"ID": "002", "名前": "鈴木"}])
 
     assert path.read_text(encoding="utf-8") == original
 
@@ -96,7 +95,7 @@ def test_no_temp_file_is_left(tmp_path: Path) -> None:
         pytest.raises(FileNotWritableError),
         CSV(path) as csv_file,
     ):
-        csv_file.replace(pd.DataFrame([{"ID": "002", "名前": "鈴木"}]))
+        csv_file.replace([{"ID": "002", "名前": "鈴木"}])
 
     assert _temp_files(tmp_path) == []
 
@@ -111,4 +110,4 @@ def test_permission_error_handler_still_catches(tmp_path: Path) -> None:
         pytest.raises(PermissionError),
         CSV(path) as csv_file,
     ):
-        csv_file.replace(pd.DataFrame([{"ID": "002", "名前": "鈴木"}]))
+        csv_file.replace([{"ID": "002", "名前": "鈴木"}])

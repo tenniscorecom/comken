@@ -12,7 +12,6 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Literal, Self, cast
 from zipfile import ZipFile
 
-import pandas as pd
 from openpyxl import Workbook, load_workbook
 from openpyxl.drawing import image as openpyxl_image
 from openpyxl.worksheet.table import Table as OpenPyXLTable
@@ -27,7 +26,9 @@ from comken.core.files.ops import (
     remove_local_copy,
     to_path,
 )
+from comken.core.table.model import Table
 from comken.core.timer import measure
+from comken.core.types import Row, TypeMap
 from comken.exceptions import (
     ComkenFileNotFoundError,
     ExcelError,
@@ -38,7 +39,7 @@ from comken.exceptions import (
 from comken.runtime import dry_run_log, is_dry_run
 from comken.toolbox.excel.computed import ComputedValueReader
 from comken.toolbox.excel.sheet import Sheet
-from comken.toolbox.excel.table import ExcelTable, frame_from_rows
+from comken.toolbox.excel.table import ExcelTable, table_from_rows
 from comken.toolbox.excel.table_validation import validate_range_for_table
 
 if TYPE_CHECKING:
@@ -137,7 +138,7 @@ class Excel:
         self,
         source: str | Path,
         *,
-        dtype: Any = None,
+        types: TypeMap | None = None,
         read_only: bool = False,
         local_copy: bool | None = None,
         engine: Engine = "openpyxl",
@@ -163,14 +164,11 @@ class Excel:
         ``__enter__`` で一度だけ警告する）。
 
         ``read_only``、dry-run、またはwithブロックが例外で終わった場合は保存しない。
-
-        ``dtype`` はテーブルを読んだ DataFrame に ``DataFrame.astype`` でかける型の指定
-        （``read_table`` / ``ExcelTable.read``。例: ``dtype={"顧客ID": str}``）。
         """
         self.path = to_path(source)
         if self.path.suffix.casefold() not in _EXCEL_SUFFIXES:
             raise UnsupportedFileSuffixError(self.path, tuple(sorted(_EXCEL_SUFFIXES)))
-        self._dtype = dtype
+        self._types = dict(types or {})
         self._read_only = read_only
         self._engine = engine
         # ``_local_copy_required`` は「作業コピーが必要か」を bool で持つ openpyxl 側の内部表現。
@@ -435,7 +433,7 @@ class Excel:
             last_error = SheetNotFoundError(name, self._workbook.sheetnames)
         raise last_error
 
-    def write(self, sheet_name: str, table_name: str, frame: pd.DataFrame) -> None:
+    def write(self, sheet_name: str, table_name: str, table: Table) -> None:
         """シートのテーブルへ表を書く。無ければ作り、あれば中身を全部置き換える。
 
         **同じコードを何回実行しても止まらない。** 1回目はシートと
@@ -451,7 +449,7 @@ class Excel:
         Args:
             sheet_name: シート名（``PY_`` 始まり）。
             table_name: テーブル名（``PY_T_`` 始まり）。
-            frame: 書き込む DataFrame（index は書かない。欠損値は空のセル）。
+            table: 書き込む ``Table``。
 
         Raises:
             TableError: ``engine='com'`` で開いたインスタンスで呼ばれたとき。
@@ -466,12 +464,12 @@ class Excel:
         sheet = self._sheet_for_write(sheet_name)
         existing = sheet._find_table(table_name)
         if existing is None:
-            sheet.create_table(table_name, frame)
+            sheet.create_table(table_name, table)
             logger.debug(
                 "write: テーブルを新規作成しました: sheet=%s table=%s", sheet_name, table_name
             )
             return
-        existing.replace(frame)
+        existing.replace(table)
         logger.debug(
             "write: 既存テーブルを置き換えました: sheet=%s table=%s", sheet_name, table_name
         )
@@ -513,7 +511,7 @@ class Excel:
             if table_name.startswith(Sheet.PY_TABLE_PREFIX)
             else f"{Sheet.PY_TABLE_PREFIX}{table_name}"
         )
-        usage = f'write("{correct_sheet}", "{correct_table}", frame)'
+        usage = f'write("{correct_sheet}", "{correct_table}", table)'
         self._ensure_python_sheet_name(sheet_name, usage)
         Sheet._ensure_python_table_name(table_name, usage)
 
@@ -566,7 +564,7 @@ class Excel:
                 "別のシート名を指定してください。\n"
                 f'既にあるシートを使う場合は sheet("{name}") で取得できます。\n'
                 f"無ければ作り、あれば置き換える場合は "
-                f'write("{name}", "{self._table_name_for(name)}", frame) を使ってください。'
+                f'write("{name}", "{self._table_name_for(name)}", table) を使ってください。'
             )
         return self._new_sheet(name)
 
@@ -704,7 +702,7 @@ class Excel:
         """既存のセル範囲を Excel テーブルに変換する。安全に判定できない場合はエラーで止める。
 
         既存のセル値をそのままテーブル化する。``Sheet.create_table`` が「新規に
-        DataFrame を書き込んで作る」のに対し、こちらは「既に書き込まれている表を
+        ``Table`` を書き込んで作る」のに対し、こちらは「既に書き込まれている表を
         Excel テーブルとして登録する」操作。どのシートでも利用可能で、
         接頭辞は補わない（指定された名前をそのまま使う）。
 
@@ -954,12 +952,13 @@ class Excel:
         *,
         header_row: int = 1,
         force_com: bool = False,
-    ) -> pd.DataFrame:
-        """見出し行を列名にして計算結果を読み、DataFrame で返す。未計算時だけCOMへ昇格する。
+    ) -> Table:
+        """見出し行をキーに計算結果を読み ``Table`` で返す。未計算時だけCOMへ昇格する。
 
         ``header_row`` で見出し行の番号を指定する。既定は 1（先頭行）。
         ``force_com=True`` でキャッシュを無視して Excel 実機で強制再計算させる。
-        値はセルの型のまま入り、空のセルは欠損値になる。
+        数式の列は ``Table`` 化されない（文字列のまま入るので、必要なら ``Table`` の
+        ``types`` で ``int`` / ``float`` などに変換すること）。
 
         engine='com' で開いたブックは、内部で保持している ``ExcelCOMHandler`` に
         そのまま委譲する（COM で再計算済みの値を読む）。
@@ -970,23 +969,32 @@ class Excel:
             force_com: ``True`` でキャッシュを無視して Excel 実機で強制再計算。
 
         Returns:
-            シートの内容を表す DataFrame。全セルが空の行は除外される。
+            シートの内容を表す ``Table``。全セルが空の行は除外される。
         """
         self._ensure_open()
         Sheet._validate_header_row(header_row)
         if self._engine == "com":
             # engine='com' は「COM 専用で読む」前提なので ``force_com`` は実質無効。
             # 受け取って無視しても害はないため、エラーにはせず握りつぶす。
+            from comken.toolbox.windows.excel_com import to_plain_value
+
             assert self._com_handler is not None  # _ensure_open の後に必ず設定済み
-            # 値は ``ExcelCOMHandler.read`` が openpyxl 経路と同じ形にそろえる
-            frame = self._com_handler.read(sheet_name, header_row=header_row)
+            com_table = self._com_handler.read(sheet_name, header_row=header_row)
+            # openpyxl 経路と同じ値にそろえる（COM は整数も 1001.0 で返すため）
+            table = Table(
+                com_table.columns,
+                [
+                    {column: to_plain_value(value) for column, value in row.items()}
+                    for row in com_table
+                ],
+            )
             logger.debug(
                 "read を実行しました (COM): sheet=%s header_row=%d rows=%d",
                 sheet_name,
                 header_row,
-                len(frame),
+                len(table),
             )
-            return frame
+            return table
         self._ensure_sheet_exists(sheet_name)
         rows = self._computed._read_computed_rows(sheet_name, header_row)
         if not rows:
@@ -995,7 +1003,7 @@ class Excel:
                 sheet_name,
                 header_row,
             )
-            return pd.DataFrame()
+            return Table([], [])
         headers = list(rows[0])
         empty_columns = [index for index, header in enumerate(headers, start=1) if header is None]
         if empty_columns:
@@ -1003,25 +1011,22 @@ class Excel:
                 f"ヘッダー行に空のセルがあります。列番号: {empty_columns}\n"
                 "Excelの1行目（ヘッダー行）を確認してください。"
             )
-        # 見出しより短い行は空のセルで埋め、長い行は見出しの外を捨てる
-        width = len(headers)
-        data_rows = [(list(row) + [None] * width)[:width] for row in rows[1:]]
+        data_rows = [dict(zip(headers, row, strict=False)) for row in rows[1:]]
         logger.debug(
             "read を実行しました (openpyxl): sheet=%s header_row=%d data_rows=%d",
             sheet_name,
             header_row,
             len(data_rows),
         )
-        return pd.DataFrame(data_rows, columns=[str(header) for header in headers])
+        return Table(headers, data_rows)
 
-    def read_table(self, name: str, *, force_com: bool = False) -> pd.DataFrame:
-        """Excel のテーブルをテーブル名だけで読み、DataFrame で返す。
+    def read_table(self, name: str, *, force_com: bool = False) -> Table:
+        """Excel のテーブルをテーブル名だけで読み、``Table`` で返す。
 
         テーブル名はブック全体で重複しないので、シート名は要らない。
         ``engine="openpyxl"`` でも ``engine="com"`` でも同じ書き方・同じ値で読める
         （COM の ``1001.0`` は ``1001`` に、日時はタイムゾーンなしにそろえる）。
-        値の規則は ``Sheet.table(name).read()`` と同じ（セルの型のまま。空のセルは欠損値。
-        ``Excel(dtype=...)`` があればその型にする）。
+        値の規則は ``Sheet.table(name).read()`` と同じ（``types`` に無い列は文字列）。
 
         書き込むときは ``replace_table`` / ``append_table`` / ``write`` を使う。
 
@@ -1047,28 +1052,28 @@ class Excel:
                 tuple(to_plain_value(value) for value in row)
                 for row in self._com_handler.read_table_rows(name)
             ]
-            frame = frame_from_rows(rows, self._dtype, name)
-            logger.debug("read_table を実行しました (COM): table=%s rows=%d", name, len(frame))
-            return frame
+            table = table_from_rows(rows, self._types, name)
+            logger.debug("read_table を実行しました (COM): table=%s rows=%d", name, len(table))
+            return table
         return self._excel_table(name, "read_table").read(force_com=force_com)
 
     def replace_table(
         self,
         name: str,
-        frame: pd.DataFrame,
+        rows: list[Row] | Table,
         *,
         allow_formula_overwrite: bool = False,
     ) -> None:
-        """テーブル名だけで指定して、テーブルの中身全体を ``frame`` で置き換える。
+        """テーブル名だけで指定して、テーブルの中身全体を置き換える。
 
         ``read_table`` と同じく、テーブル名はブック全体で一意なのでシート名は要らない。
         中身は ``ExcelTable.replace`` と同じ（既存の見出しに無い列・人が入れた数式で止まる、
         シート ``PY_``・テーブル ``PY_T_`` でなければ ``ExcelError``）。テーブルがまだ無いときは
-        ``write(sheet_name, table_name, frame)`` で作る。
+        ``write(sheet_name, table_name, table)`` で作る。
 
         Args:
             name: テーブル名（``PY_T_`` 始まり）。
-            frame: 新しい中身（index は書かない。欠損値は空のセル）。
+            rows: 新しい中身。
             allow_formula_overwrite: ``True`` で、人が入れた数式を値で上書きしてよい。
 
         Raises:
@@ -1079,12 +1084,12 @@ class Excel:
             self._ensure_open()
             raise _engine_not_supported_error("replace_table")
         table = self._excel_table(name, "replace_table")
-        table.replace(frame, allow_formula_overwrite=allow_formula_overwrite)
+        table.replace(rows, allow_formula_overwrite=allow_formula_overwrite)
 
     def append_table(
         self,
         name: str,
-        frame: pd.DataFrame,
+        rows: list[Row] | Row | Table,
         *,
         allow_formula_overwrite: bool = False,
     ) -> None:
@@ -1095,7 +1100,7 @@ class Excel:
 
         Args:
             name: テーブル名（``PY_T_`` 始まり）。
-            frame: 足す行の DataFrame（欠損値は空のセル）。
+            rows: 足す行（``Table``、1 行の dict、行のリスト）。
             allow_formula_overwrite: ``True`` で、数式の列にも値を書いてよい。
 
         Raises:
@@ -1106,7 +1111,7 @@ class Excel:
             self._ensure_open()
             raise _engine_not_supported_error("append_table")
         table = self._excel_table(name, "append_table")
-        table.append(frame, allow_formula_overwrite=allow_formula_overwrite)
+        table.append(rows, allow_formula_overwrite=allow_formula_overwrite)
 
     def _excel_table(self, name: str, operation: str) -> ExcelTable:
         """テーブル名から ``ExcelTable`` を探す（openpyxl のとき。シートは問わない）。"""

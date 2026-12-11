@@ -374,7 +374,7 @@ with site_class() as sf:
 ### レポート形式
 
 `reportFormat` で 3 形式（TABULAR / SUMMARY / MATRIX）を判別し、すべて**明細の行
-だけを 1 枚の DataFrame に並べて返す**。いずれも同期・非同期とも `includeDetails=true`
+だけを 1 枚の `Table` に並べて返す**。いずれも同期・非同期とも `includeDetails=true`
 を付けて取りに行く（入れないと詳細が返らない）。
 
 | 形式 | 行グループの列 | 列グループの列 | 値の読み方 |
@@ -398,14 +398,14 @@ with site_class() as sf:
 は list で来る前提（list 以外なら `SalesforceError` で「返り値の形が想定と
 違います」と停止）。
 
-**0 件の DataFrame**: 列（グループ列 + 明細列）が落ちないよう、`detailColumns` /
+**0 件の `Table`**: 列（グループ列 + 明細列）が落ちないよう、`detailColumns` /
 `detailColumnInfo` と `groupingsDown.groupings` の代表 `name` から組み立てる。
 
 **2000 行の上限・切り捨て**: TABULAR と同じ動作（`allData=false` で検知、
 `allow_truncated=True` で警告に落とせる）。
 
 **明細の列が無い SUMMARY**: そのレポートは取れないので `_report_format_error`
-と同じ系統のエラーで止める（集計だけのレポートを空の DataFrame で「成功」扱いしない）。
+と同じ系統のエラーで止める（集計だけのレポートを空の `Table` で「成功」扱いしない）。
 
 **対応外形式（MULTI_BLOCK など）**: 例外で止める。明細・サマリー・マトリックス
 以外の形式は、API の単位で違うため `report.get()` の入口では取らない。

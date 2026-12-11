@@ -35,12 +35,12 @@ from comken.services.salesforce_downloader import (
 CUSTOMER_LIST = "1001"    # 管理表の「ID」。意味の分かる名前を付ける
 SALES_RESULT = "1003"
 
-# 履歴が指す最新の取得ファイルを DataFrame で受け取る
-sales = read_report(SALES_RESULT)
+# 履歴が指す最新の取得ファイルを Table で受け取る
+by_code = read_report(SALES_RESULT).index("顧客コード")
 
 # 今日の分だけ取りたいとき
 if report_path(CUSTOMER_LIST) is not None:
-    customers = read_report(CUSTOMER_LIST)
+    rows = read_report(CUSTOMER_LIST).to_rows()
 else:
     # 定期取得が動いていない可能性 — 履歴の「最新の取得」が無い／失敗
     ...
@@ -52,7 +52,8 @@ print(report_path(CUSTOMER_LIST))
 **プロジェクトのコードに Salesforce の URL もレポート ID も書かない。** 書くのは管理番号だけ。
 参照先の Salesforce レポートを差し替えても、`CUSTOMER_LIST = "1001"` はそのままでよい。
 
-戻り値は pandas の DataFrame。CSV / Excel の
+戻り値は `Table`（`comken.core.table.model.Table`）。`index()` / `filter()` /
+`replace()` / `append()` など、`Table` の API がそのまま使える。CSV / Excel の
 読み込みは中で吸収するので、利用側は中身の形式を意識しなくてよい。
 ファイルパスだけ欲しいときは `report_path()` を、別関数を増やさず
 「ファイルを読むか読まないか」の差だけにして用意している（戻り値は `Path`）。
@@ -65,7 +66,7 @@ print(report_path(CUSTOMER_LIST))
 | | 意味 | いつ使うか |
 |---|---|---|
 | `report_path(key, *, schedule_key=None)` | 履歴の **最新の取得** が指すパスを返す（中身は読まない）。見つからないときは `None` | ファイル自体を別ツールに渡したいとき、「最新の取得が成功しているか」だけを判定したいとき |
-| `read_report(key, *, schedule_key=None)` | 上記を DataFrame で返す。見つからないときは `ReportNotDownloadedError` | 直近の取得ファイルを読みたいとき |
+| `read_report(key, *, schedule_key=None)` | 上記を `Table` で返す。見つからないときは `ReportNotDownloadedError` | 直近の取得ファイルを読みたいとき |
 
 **両方の関数は「最新の 1 行だけ」を見る**。古い成功行へ遡らない。最新の行が
 失敗していれば、その管理番号は「取れていない」として扱う（古い成功ファイルを
@@ -84,7 +85,7 @@ flowchart TD
     ok -- "いいえ（古い成功行には遡らない）" --> none
     ok -- はい --> file{"保存先のファイルが<br/>残っている？"}
     file -- いいえ --> none
-    file -- はい --> found["report_path → Path<br/>read_report → DataFrame"]
+    file -- はい --> found["report_path → Path<br/>read_report → Table"]
 ```
 
 `schedule_key=` を指定するとそのスケジュールキーに**完全一致**する行だけを

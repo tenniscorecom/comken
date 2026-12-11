@@ -45,8 +45,8 @@ def main() -> None:
         return
 
     with CSV(source) as csv_file:
-        sales = csv_file.read()
-    logger.info("読み込み: %s（%d 件）", source.name, len(sales))
+        table = csv_file.read()
+    logger.info("読み込み: %s（%d 件）", source.name, len(table))
 
     # ↓↓↓ ここに実際の加工処理を書く（絞り込み・突合・集計など） ↓↓↓
 
@@ -54,9 +54,9 @@ def main() -> None:
 
     output_path = config.FILES.OUTPUT_FOLDER / f"{today():%Y%m%d}_{BATCH_NAME}.xlsx"
     with Excel(output_path) as excel:
-        excel.create_sheet("PY_売上").create_table("PY_T_売上", sales)
+        excel.create_sheet("PY_売上").create_table("PY_T_売上", table)
     logger.info("出力: %s", output_path)
-    logger.info("%s 完了（%d 件）", BATCH_NAME, len(sales))
+    logger.info("%s 完了（%d 件）", BATCH_NAME, len(table))
 
 
 if __name__ == "__main__":

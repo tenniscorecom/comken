@@ -8,9 +8,9 @@ from comken.exceptions.base import ComkenError
 
 
 class TableError(ComkenError):
-    """表データ（CSV・Excel のテーブル）の読み書きに関するエラー。具体的な状況はメッセージに出る
+    """表データの読み書き・転記に関するエラー。具体的な状況はメッセージに出る
 
-    発生箇所: CSV / ExcelTable / Sheet
+    発生箇所: Table / Table.transfer_from()
 
     対処:
         画面に表示された具体的なエラー内容を確認する
@@ -18,13 +18,41 @@ class TableError(ComkenError):
 
 
 class InvalidTableInputError(TableError):
-    """表の読み書きに対応しない入力が渡された。
+    """Table API に対応しない入力が渡された。
 
-    発生箇所: CSV / ExcelTable / Sheet
+    発生箇所: Table / CSV / ExcelTable
 
     対処:
-        DataFrame を渡しているか、列名と値を確認する
+        columns、rows、types の型と列名を確認する
     """
+
+
+class TableColumnNotFoundError(TableError):
+    """Table に指定された列が存在しない。
+
+    発生箇所: Table
+
+    対処:
+        Table.columns を確認し、存在する列名を指定する
+    """
+
+    def __init__(self, columns: list[str]) -> None:
+        super().__init__(f"存在しない列です: {columns}")
+
+
+class TableDuplicateKeyError(TableError):
+    """Table の索引または比較に使うキーが重複している。
+
+    発生箇所: Table.index() / Table.diff() / Table.transfer_from()
+
+    対処:
+        キー列の値を一意にしてから処理をやり直す
+    """
+
+    def __init__(self, columns: list[str], key: object) -> None:
+        super().__init__(
+            f"列「{','.join(columns)}」のキー「{key}」が重複しています。キーを一意にしてください。"
+        )
 
 
 class ColumnNotFoundError(ComkenError):

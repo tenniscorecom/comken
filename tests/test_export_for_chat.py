@@ -122,7 +122,7 @@ def test_bundle_sections_include_examples_files() -> None:
     """``examples/`` の代表ファイルが「1_規約_API索引_実例」章に含まれている。"""
     sections = dict(export_for_chat._bundle_sections())
 
-    assert "examples/advanced/excel_key_transfer/README.md" in sections["1_規約_API索引_実例"]
+    assert "examples/advanced/table_transfer_design/README.md" in sections["1_規約_API索引_実例"]
 
 
 def test_bundle_sections_include_all_comken_py_files() -> None:

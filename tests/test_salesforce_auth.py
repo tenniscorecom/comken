@@ -195,7 +195,7 @@ class TestPluggableSalesforceAuth:
             patch("comken.toolbox.salesforce.client.requests.Session", return_value=session),
             _TestSalesforce(auth=auth) as client,
         ):
-            assert client.query("SELECT Id FROM Account").empty
+            assert client.query("SELECT Id FROM Account") == []
         assert auth.request_token.call_count == 2
 
 

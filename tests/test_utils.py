@@ -25,6 +25,8 @@ from comken.core.files import (
     move_file,
 )
 from comken.core.files.ops import copy_to_local_if_large, project_dir
+from comken.core.table import Table
+from comken.core.table.diff import diff_row, index_by_key
 from comken.core.text import (
     is_enabled_mark,
     is_true_word,
@@ -32,7 +34,8 @@ from comken.core.text import (
     remove_spaces,
 )
 from comken.core.wait import wait_until
-from comken.exceptions import BrowserError, FileSuffixMissingError
+from comken.exceptions import BrowserError, ColumnNotFoundError, FileSuffixMissingError
+from comken.exceptions.tables import TableDuplicateKeyError
 from comken.toolbox.browser.download import DownloadDir
 from comken.toolbox.windows import Paths
 
@@ -670,6 +673,360 @@ class TestDownloadDirFixedPath:
         dl.remove(force=True)
 
         assert not target.exists()
+
+
+class TestDiffRow:
+    """diff_row（1行同士の差分）のテスト。"""
+
+    def test_returns_changed_columns(self):
+        """値が異なる列だけが {列名: (変更前, 変更後)} で返ることを確認する。"""
+        before = {"注文番号": "A001", "金額": "1000", "担当者": "山田"}
+        after = {"注文番号": "A001", "金額": "2000", "担当者": "山田"}
+
+        assert diff_row(before, after) == {"金額": ("1000", "2000")}
+
+    def test_returns_empty_when_same(self):
+        """差分がなければ空の辞書が返ることを確認する（if で判定できる）。"""
+        row = {"注文番号": "A001", "金額": "1000"}
+        assert diff_row(row, dict(row)) == {}
+
+    def test_csv_string_equals_excel_number(self):
+        """CSV の "1000" と Excel の 1000 / 1000.0 は差分にならないことを確認する。"""
+        before = {"金額": "1000", "数量": "5"}
+        after = {"金額": 1000.0, "数量": 5}
+
+        assert diff_row(before, after) == {}
+
+    def test_none_equals_empty_string(self):
+        """Excel の空セル（None）と CSV の空文字（""）は、Table に入れた時点で同じ ``""`` になり、
+        差分にならないことを確認する。"""
+        csv_table = Table(["id", "備考"], [{"id": "1", "備考": ""}])
+        excel_table = Table(["id", "備考"], [{"id": "1", "備考": None}])
+
+        assert excel_table.to_rows() == [{"id": "1", "備考": ""}]
+        assert csv_table.diff(excel_table, key="id").changed.to_rows() == []
+
+    def test_column_only_in_one_side(self):
+        """片方にしかない列は、もう片方を空文字 ``""`` として差分になることを確認する。"""
+        before = {"注文番号": "A001"}
+        after = {"注文番号": "A001", "金額": "1000"}
+
+        assert diff_row(before, after) == {"金額": ("", "1000")}
+
+
+class TestDiffRows:
+    """Table.diff()（表どうしの差分）のテスト。"""
+
+    def test_detects_added_removed_changed(self):
+        """追加・削除・変更をそれぞれ検出することを確認する。"""
+        before = Table(
+            ["社員番号", "氏名"],
+            [
+                {"社員番号": "001", "氏名": "山田"},
+                {"社員番号": "002", "氏名": "佐藤"},
+            ],
+        )
+        after = Table(
+            ["社員番号", "氏名"],
+            [
+                {"社員番号": "001", "氏名": "山田太郎"},  # 変更
+                {"社員番号": "003", "氏名": "鈴木"},  # 追加（002 は削除）
+            ],
+        )
+
+        result = before.diff(after, key="社員番号")
+
+        assert result.added == [{"社員番号": "003", "氏名": "鈴木"}]
+        assert result.removed == [{"社員番号": "002", "氏名": "佐藤"}]
+        assert result.changed.to_rows() == [
+            {"社員番号": "001", "列": "氏名", "変更前": "山田", "変更後": "山田太郎"}
+        ]
+
+    def test_no_diff_returns_empty_result(self):
+        """同じデータなら added / removed / changed すべて空になることを確認する。"""
+        rows = [{"社員番号": "001", "氏名": "山田"}]
+
+        before = Table(["社員番号", "氏名"], rows)
+        after = Table(["社員番号", "氏名"], [dict(r) for r in rows])
+
+        result = before.diff(after, key="社員番号")
+
+        assert result.added == []
+        assert result.removed == []
+        assert result.changed == []
+
+    def test_key_matches_across_csv_and_excel(self):
+        """CSV の "1001" と Excel の 1001.0 がキーとして突合できることを確認する。"""
+        before = Table(
+            ["注文番号", "金額"],
+            [{"注文番号": "1001", "金額": "1000"}],  # CSV（全部 str）
+        )
+        after = Table(
+            ["注文番号", "金額"],
+            [{"注文番号": 1001.0, "金額": 2000}],  # Excel（数値）
+        )
+
+        result = before.diff(after, key="注文番号")
+
+        assert result.added == []
+        assert result.removed == []
+        assert result.changed.to_rows() == [
+            {"注文番号": "1001", "列": "金額", "変更前": "1000", "変更後": 2000}
+        ]
+
+    def test_missing_key_column_raises(self):
+        """key で指定した列が存在しないと ColumnNotFoundError になることを確認する。"""
+        rows = [{"注文番号": "A001"}]
+
+        before = Table(["注文番号"], rows)
+        after = Table(["注文番号"], rows)
+
+        with pytest.raises(ColumnNotFoundError, match="キー列"):
+            before.diff(after, key="社員番号")
+
+    def test_duplicate_key_raises_on_either_side(self):
+        """正規化後のキーが重複していたら TableDuplicateKeyError になることを確認する。
+
+        ``Table.diff()`` は ``Table.index()`` と同じく例外で止める
+        （どちらの表でも）。
+        """
+        before = Table(
+            ["社員番号", "氏名"],
+            [{"社員番号": "001", "氏名": "山田"}, {"社員番号": "001", "氏名": "山田2"}],
+        )
+        after = Table(["社員番号", "氏名"], [{"社員番号": "001", "氏名": "別"}])
+
+        with pytest.raises(TableDuplicateKeyError):
+            before.diff(after, key="社員番号")
+
+    def test_duplicate_key_on_other_side_raises(self):
+        """other 側でも重複していたら TableDuplicateKeyError になることを確認する。"""
+        before = Table(["社員番号", "氏名"], [{"社員番号": "001", "氏名": "山田"}])
+        after = Table(
+            ["社員番号", "氏名"],
+            [{"社員番号": "001", "氏名": "別1"}, {"社員番号": "001", "氏名": "別2"}],
+        )
+
+        with pytest.raises(TableDuplicateKeyError):
+            before.diff(after, key="社員番号")
+
+    def test_blank_keys_go_to_removed_and_added(self) -> None:
+        """両方の表に空キー行があると、``added`` / ``removed`` に1行ずつ入り、
+        ``changed`` には何も出ない。
+        """
+        before = Table(
+            ["id", "name"],
+            [
+                {"id": "001", "name": "山田"},
+                {"id": "", "name": "before空"},
+            ],
+        )
+        after = Table(
+            ["id", "name"],
+            [
+                {"id": "001", "name": "山田"},
+                {"id": "", "name": "after空"},
+            ],
+        )
+
+        result = before.diff(after, key="id")
+
+        assert result.added.to_rows() == [{"id": "", "name": "after空"}]
+        assert result.removed.to_rows() == [{"id": "", "name": "before空"}]
+        assert result.changed == []
+
+    def test_blank_key_rows_are_not_duplicate_checked(self) -> None:
+        """同じ表に空キー行が複数あっても ``TableDuplicateKeyError`` にならない。"""
+        before = Table(
+            ["id", "name"],
+            [
+                {"id": "", "name": "空1"},
+                {"id": "", "name": "空2"},
+                {"id": "", "name": "空3"},
+            ],
+        )
+        after = Table(
+            ["id", "name"],
+            [
+                {"id": "001", "name": "山田"},
+                {"id": "", "name": "after空"},
+            ],
+        )
+
+        # エラーにならず、空キー行が ``removed`` / ``added`` に流れる
+        result = before.diff(after, key="id")
+        assert result.removed.to_rows() == [
+            {"id": "", "name": "空1"},
+            {"id": "", "name": "空2"},
+            {"id": "", "name": "空3"},
+        ]
+        # ``001`` は ``before`` に無く、空キー行は索引に入らないため ``added`` 側
+        assert result.added.to_rows() == [
+            {"id": "001", "name": "山田"},
+            {"id": "", "name": "after空"},
+        ]
+        assert result.changed == []
+
+    def test_none_and_whitespace_keys_are_treated_as_blank(self) -> None:
+        """``None`` のキーも空白だけのキーも空キー扱い。``Table`` 構築時に ``None`` は
+        ``""`` にそろうが、空白だけのキー（``"   "``）は ``""`` にそろわない。
+        ただし ``normalize()`` 後の値で空キー判定するため、両方とも ``removed`` 側へ流れる。
+        """
+        before = Table(
+            ["id", "name"],
+            [
+                {"id": "001", "name": "山田"},
+                {"id": None, "name": "Noneキー"},  # Table 構築時に "" にそろう
+                {"id": "   ", "name": "空白キー"},  # "   " のまま（normalize で空扱い）
+            ],
+        )
+        after = Table(
+            ["id", "name"],
+            [
+                {"id": "001", "name": "山田"},
+                {"id": "", "name": "after空"},
+            ],
+        )
+
+        result = before.diff(after, key="id")
+
+        # 空キー行は全部 ``removed`` 側、``after`` の空キー行は ``added`` 側
+        # 空白だけのキーは ``Table`` 構築時にそのまま保持される（``""`` にはそろわない）
+        assert result.removed.to_rows() == [
+            {"id": "", "name": "Noneキー"},
+            {"id": "   ", "name": "空白キー"},
+        ]
+        assert result.added.to_rows() == [{"id": "", "name": "after空"}]
+        assert result.changed == []
+
+    def test_blank_keys_keep_original_row_order_when_mixed(self) -> None:
+        """空キー行と通常の未一致行が混ざったとき、``added`` / ``removed`` は元表の行順。"""
+        before = Table(
+            ["id", "name"],
+            [
+                {"id": "001", "name": "a"},
+                {"id": "", "name": "before空1"},
+                {"id": "002", "name": "b"},
+                {"id": "", "name": "before空2"},
+            ],
+        )
+        after = Table(
+            ["id", "name"],
+            [
+                {"id": "001", "name": "a"},
+                {"id": "003", "name": "c"},
+                {"id": "", "name": "after空1"},
+                {"id": "", "name": "after空2"},
+            ],
+        )
+
+        result = before.diff(after, key="id")
+
+        # ``before`` の行順のまま: 空1 → 002 → 空2
+        assert result.removed.to_rows() == [
+            {"id": "", "name": "before空1"},
+            {"id": "002", "name": "b"},
+            {"id": "", "name": "before空2"},
+        ]
+        # ``after`` の行順のまま: 003 → 空1 → 空2
+        assert result.added.to_rows() == [
+            {"id": "003", "name": "c"},
+            {"id": "", "name": "after空1"},
+            {"id": "", "name": "after空2"},
+        ]
+        assert result.changed == []
+
+    def test_non_blank_duplicate_keys_still_raise(self) -> None:
+        """空でないキーの重複は今まで通り ``TableDuplicateKeyError``。"""
+        before = Table(
+            ["id", "name"],
+            [
+                {"id": "001", "name": "a"},
+                {"id": "", "name": "空1"},  # 空キーは除外
+                {"id": "001", "name": "b"},  # 空でないキーが重複
+            ],
+        )
+        after = Table(["id", "name"], [{"id": "001", "name": "x"}])
+
+        with pytest.raises(TableDuplicateKeyError):
+            before.diff(after, key="id")
+
+
+class TestIndexByKey:
+    """`comken.core.table.diff.index_by_key`（索引 / diff() / transfer_from() 共通部品）。"""
+
+    def test_excludes_blank_keys(self) -> None:
+        """空キー行（``normalize`` 後に ``""``）は索引に入らない。"""
+        rows = [
+            {"id": "1", "name": "a"},
+            {"id": "", "name": "空"},
+            {"id": "2", "name": "b"},
+        ]
+        index = index_by_key(rows, ["id"])
+        assert len(index) == 2
+        assert ("1",) in index
+        assert ("2",) in index
+        assert ("",) not in index
+
+    def test_blank_keys_are_not_duplicate_checked(self) -> None:
+        """空キー行が複数あっても ``TableDuplicateKeyError`` にならない。"""
+        rows = [
+            {"id": "", "name": "空1"},
+            {"id": "", "name": "空2"},
+            {"id": "", "name": "空3"},
+        ]
+        index = index_by_key(rows, ["id"])
+        # 索引には入らない（空キー行は除外される）ので重複検査も走らない
+        assert index == {}
+
+    def test_normalizes_key(self) -> None:
+        """キーは ``normalize`` でそろえて索引化する（同じキーなら重複エラー）。"""
+        rows = [{"id": " 1001 ", "name": "a"}, {"id": "１００1", "name": "b"}]
+        # strip と NFKC で両方とも "1001" になるので重複扱い
+        with pytest.raises(TableDuplicateKeyError):
+            index_by_key(rows, ["id"])
+
+    def test_does_not_normalize_case(self) -> None:
+        """大文字小文字は区別する（NFKC は小文字化しない）。"""
+        rows = [{"id": "A001", "name": "a"}, {"id": "a001", "name": "b"}]
+        index = index_by_key(rows, ["id"])
+        # 大文字小文字が違うので別キー
+        assert len(index) == 2
+
+    def test_supports_composite_key(self) -> None:
+        """複合キー（複数列）をタプルにして索引化する。"""
+        rows = [
+            {"group": "A", "id": "1", "name": "a"},
+            {"group": "A", "id": "2", "name": "b"},
+            {"group": "B", "id": "1", "name": "c"},
+        ]
+        index = index_by_key(rows, ["group", "id"])
+        assert ("A", "1") in index
+        assert ("A", "2") in index
+        assert ("B", "1") in index
+        assert len(index) == 3
+
+    def test_composite_key_partial_blank_is_excluded(self) -> None:
+        """複合キーは 1 要素でも空なら索引に入らない。"""
+        rows = [
+            {"group": "", "id": "1", "name": "a"},
+            {"group": "A", "id": "", "name": "b"},
+            {"group": "A", "id": "1", "name": "c"},
+        ]
+        index = index_by_key(rows, ["group", "id"])
+        assert len(index) == 1
+        assert ("A", "1") in index
+
+    def test_duplicate_raises_in_composite_key(self) -> None:
+        """複合キーが重複していたら TableDuplicateKeyError（key は ``,`` で連結）。"""
+        rows = [
+            {"group": "A", "id": "1", "name": "a"},
+            {"group": "A", "id": "1", "name": "b"},
+        ]
+        with pytest.raises(TableDuplicateKeyError) as exc_info:
+            index_by_key(rows, ["group", "id"])
+        # メッセージに重複キー（"A,1"）が含まれる
+        assert "A,1" in str(exc_info.value)
 
 
 class TestIsTrueWord:

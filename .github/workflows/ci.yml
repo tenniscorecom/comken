@@ -25,9 +25,7 @@ jobs:
           # 手元と formatter の挙動がずれて「ローカルは通るのに CI だけ落ちる」
           # 状態になる（実際 0.15 と 0.16 の差で 12 ファイルが不一致になった）。
           # 上げるときは手元でも同じ版に上げ、ruff format をかけ直してから変更する。
-          # pandas-stubs は pandas の型定義。無いと pyright が pandas の式を広すぎる型で
-          # 推論し、正しいコードまでエラーにする。
-          pip install pytest==9.1.1 ruff==0.15.21 pyright==1.1.411 pandas-stubs==3.1.2.261202
+          pip install pytest==9.1.1 ruff==0.15.21 pyright==1.1.411
 
       - name: Ruff lint
         run: ruff check .

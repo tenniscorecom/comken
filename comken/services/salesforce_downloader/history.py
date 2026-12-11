@@ -40,14 +40,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-import pandas as pd
-
 from comken.core.dates import now, today
+from comken.core.table import Table
 from comken.core.timer import measure
 from comken.exceptions import InvalidTableInputError, ReportNotDownloadedError
 from comken.services.salesforce_downloader.history_file_lock import HistoryFileLock
 from comken.toolbox.csv import CSV
-from comken.toolbox.csv.file import encode_rows_as_bytes, read_rows
+from comken.toolbox.csv.file import encode_rows_as_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -279,8 +278,8 @@ def schedule_succeeded_today(
 
 
 @measure
-def read_history(path: str | Path) -> pd.DataFrame:
-    """履歴 CSV を全行読んで DataFrame で返す。フィルタはしない。
+def read_history(path: str | Path) -> Table:
+    """履歴 CSV を全行読んで Table で返す。フィルタはしない。
 
     **Salesforceレポートダウンローダー側からも import して使う共有 API。**
     利用プロジェクトが「今日この管理番号は成功したか」を知りたいだけなら、
@@ -290,12 +289,12 @@ def read_history(path: str | Path) -> pd.DataFrame:
     一覧したいケース）。
 
     **絞り込みは呼び出し側が行う。** 日付・トリガ・成否の組合せは使う側でしか
-    決まらないため、ここでは全件をそのまま DataFrame で返す（列は全て文字列の
+    決まらないため、ここでは全件をそのまま Table で返す（列は全て文字列の
     まま、型変換はしない。必要な列だけ利用側で変換する）。
     読み取りにも追記と同じロックを使うので、別プロセスが書いている途中の行を
     読まない。
 
-    ファイルが無ければ空の DataFrame（``COLUMNS`` の列だけを持つ）を返す。
+    ファイルが無ければ空の Table（``COLUMNS`` の列だけを持つ）を返す。
     見出しが古い構成でも ``migrate_row()`` で新構成に揃え直して返す
     （致命的に壊れた見出しは ``CSV`` クラスが ``CSVError`` で止める）。
 
@@ -303,16 +302,16 @@ def read_history(path: str | Path) -> pd.DataFrame:
         path: 履歴 CSV のパス。
 
     Returns:
-        履歴の各行を持つ DataFrame。列は ``COLUMNS`` の順番のまま。
+        履歴の各行を持つ Table。列は ``COLUMNS`` の順番のまま。
     """
     history_path = Path(path)
     if not history_path.is_file():
         logger.debug("履歴ファイル無し: path=%s, 件数=0", history_path)
-        return pd.DataFrame(columns=list(COLUMNS), dtype=str)
+        return Table(list(COLUMNS), [])
     logger.debug("履歴全件読み込み開始: path=%s", history_path)
     rows = _read_rows(history_path)
     logger.debug("履歴全件読み込み完了: path=%s, 件数=%d", history_path, len(rows))
-    return pd.DataFrame(rows, columns=list(COLUMNS), dtype=str)
+    return Table(list(COLUMNS), rows)
 
 
 def _read_rows(path: Path) -> list[dict[str, str]]:
@@ -327,8 +326,9 @@ def _read_rows(path: Path) -> list[dict[str, str]]:
 
     **返り値は読み取り専用。** 呼び出し側は dict / list を書き換えない前提。
     同一プロセス内で使い回されるため、変更すると後続の呼び出しや他の読み取り
-    経路にも影響する。 ``read_history()`` は DataFrame を作るときに値を
-    コピーするため、利用側がその DataFrame を書き換えても影響しない。
+    経路にも影響する。 ``read_history()`` は ``Table`` を返すが、Table
+    構築時に ``dict(row)`` でコピーされるため、利用側が ``read_history()``
+    の ``to_rows()`` を書き換えても影響しない。
 
     読み込みの前後で ``stat`` が変わっていたら、そのキーでキャッシュに保存
     せずそのまま返す（読んでいる間に書き込まれたかもしれない古い結果を
@@ -354,7 +354,9 @@ def _read_rows(path: Path) -> list[dict[str, str]]:
     if cache_key == _READ_CACHE_KEY and _READ_CACHE_ROWS is not None:
         return _READ_CACHE_ROWS
     with HistoryFileLock(path):
-        rows = [migrate_row(row) for row in read_rows(path)]
+        with CSV(path, read_only=True) as csv_file:
+            table = csv_file.read()
+        rows = [migrate_row(row) for row in table.to_rows()]
     try:
         after_stat = abs_path.stat()
     except FileNotFoundError:
@@ -592,12 +594,13 @@ def read_report(
     key: str,
     *,
     schedule_key: str | None = None,
-) -> pd.DataFrame:
-    """管理番号に対する、**最新の取得**のファイルを DataFrame で返す。
+) -> Table:
+    """管理番号に対する、**最新の取得**のファイルを ``Table`` で返す。
 
     内部で ``_find_report()`` を呼んで最新の行を引き、それが成功でファイルが
-    残っていれば ``CSV(path, read_only=True)`` で読む（値の型は ``CSV.read()`` と同じく
-    pandas が推測する）。
+    残っていれば ``CSV(path, read_only=True)`` で読むので、ファイルが巨大でも
+    全件メモリに展開する前に ``Table`` で受ける（呼び出し側で ``to_rows()`` /
+    ``index()`` などを使える）。
 
     ``schedule_key=`` を指定するとそのスケジュールキーに完全一致する行だけを
     対象とする。 ``report_path()`` と同じ判定を使う。
@@ -614,7 +617,7 @@ def read_report(
             ``None``（省略）のときは絞り込まない。
 
     Returns:
-        最新の取得が成功のとき、そのファイルから読み取った DataFrame。
+        最新の取得が成功のとき、そのファイルから読み取った ``Table``。
 
     Raises:
         ReportNotDownloadedError: 該当行が無い／最新の取得が失敗／指している
@@ -772,14 +775,21 @@ def _append(path: Path, record_dict: dict[str, object]) -> None:
             _append_one_line(path, record_dict)
             return
     # 遅い経路: 既存実装どおり全件書換え（マイグレーションまたは文字コード正規化）
-    # ``read_rows()`` が見出し検証（重複・空）を行う。検証失敗時の ``CSVError`` は
-    # そのまま呼出側へ伝播する。見出しが古い構成でも ``migrate_row`` で今の
-    # ``COLUMNS`` に揃え、そこに今回の 1 行を足して 1 回で書き直す。値は文字列のまま
-    # 書き戻す（pandas に型を推測させない）
-    rows = [migrate_row(row) for row in read_rows(path)]
-    rows.append(migrate_row({k: str(v) for k, v in record_dict.items()}))
-    with CSV(path) as csv_file:
-        csv_file.replace(pd.DataFrame(rows, columns=list(COLUMNS), dtype=object))
+    with CSV(path, columns=None) as csv_file:
+        # ``CSV.read()`` が見出し検証（重複・空）を行う。
+        # 検証失敗時の ``CSVError`` はそのまま呼出側へ伝播する
+        table = csv_file.read()
+        if tuple(table.columns) == COLUMNS:
+            # 既に最新構成 → 既存 Table に 1 行足すだけ
+            table.append({k: str(v) for k, v in record_dict.items()})
+            csv_file.replace(table)
+            return
+        # 見出しが古い構成 → ``migrate_row`` で今の ``COLUMNS`` に揃え、
+        # そこに今回の 1 行を足して 1 回で書き直す
+        migrated_rows = [migrate_row(row) for row in table.to_rows()]
+        new_table = Table(list(COLUMNS), migrated_rows)
+        new_table.append({k: str(v) for k, v in record_dict.items()})
+        csv_file.replace(new_table)
 
 
 def _write_initial_history(path: Path, record_dict: dict[str, object]) -> None:

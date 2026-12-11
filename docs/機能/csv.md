@@ -1,21 +1,21 @@
 # CSV API
 
-CSV は `CSV` クラスで開き、Excel と同じく pandas の DataFrame を読み書きします。型は pandas が推測し（数字だけの列は数値になる）、空のセルは欠損値（NaN）になります。先頭のゼロが要る列は `dtype={"顧客ID": str}` で文字列として読みます。書くときは欠損値を空のセルにします。
+CSV は `CSV` クラスで開き、Excelと同じ `Table` を読み書きします。既定ではすべて文字列として読み、必要な列だけ `types` で変換します。
 
 **読み取り専用でも `with` 必須**。`with` を外れたインスタンスを触ると `TableError` で停止する。
 
 ```python
 from comken.toolbox.csv import CSV
 
-with CSV("顧客.csv", dtype={"顧客ID": str}) as csv:
-    frame = csv.read()
-    frame["氏名"] = frame["氏名"].str.strip()
-    csv.replace(frame)
+with CSV("顧客.csv") as csv:
+    table = csv.read()
+    rows = [dict(row, 氏名=row["氏名"].strip()) for row in table]
+    table.replace(rows)
 ```
 
 `read_only=True` は読み取り専用です。通常の `with` 終了時に変更を保存し、例外終了、dry-run、読み取り専用では保存しません。途中で確定する場合は `csv.save()` を使います。
 
-`append(frame)` は、列名の集合がファイルと同じ DataFrame だけを受け付けます（列の順番は違ってもよく、ファイルの順にそろえて書きます）。列が違うと `TableError` で止まります。
+CSVを連結する場合は、列名の集合が完全に同じ `Table` 同士だけを `table.concat(other)` で連結します。列の順番は異なっていても構いません。
 
 ## 文字コード
 
@@ -42,12 +42,12 @@ with CSV("顧客.csv", dtype={"顧客ID": str}) as csv:
 flowchart TD
     append["append()"] --> enc{"見出し行から文字コードが決まる？<br/>（BOM 付き UTF-8、または見出しに日本語がある UTF-8 / CP932）"}
     enc -- いいえ --> full["全件を読んで書き直す<br/>（一時ファイルに書いてから入れ替える）"]
-    enc -- はい --> opt{"columns= と dtype= を指定していない？<br/>encoding= は省略か、ファイルと同じ？"}
+    enc -- はい --> opt{"columns= と types= を指定していない？<br/>encoding= は省略か、ファイルと同じ？"}
     opt -- いいえ --> full
     opt -- はい --> tail["確定のとき末尾へ書き足す<br/>（既存の行は書き換えない・約 8 ms）"]
 ```
 
-当てはまらないとき（見出しが ASCII だけで BOM も無いファイル、`dtype=` の指定、空のファイルなど）は、
+当てはまらないとき（見出しが ASCII だけで BOM も無いファイル、`types=` の指定、空のファイルなど）は、
 従来どおり全件を読んで書き直す。ASCII だけのファイルを UTF-8 BOM 付きにそろえる約束を
 守るため、全件を読まないと決められないものは、こちらに回す。
 
@@ -75,7 +75,7 @@ with CSV("big.csv") as csv_file:
 列名は `read()` または `columns` 引数で先に取っておく（`iter_rows()`
 の戻り値の dict から直接取れない）。
 
-ヘッダーのない CSV は、`headers` ではなく `columns` で
+ヘッダーのない CSV は、`headers` ではなくほかの Table API と同じ `columns` で
 列名を指定します。
 
 ```python

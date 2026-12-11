@@ -31,7 +31,9 @@ ComkenError
 │   └── LoginFailedError
 ├── InvalidColumnError
 ├── TableError
-│   └── InvalidTableInputError
+│   ├── InvalidTableInputError
+│   ├── TableColumnNotFoundError
+│   └── TableDuplicateKeyError
 ├── ColumnNotFoundError
 │   ├── ExcelColumnNotFoundError
 │   └── TransferSourceColumnNotFoundError
@@ -94,6 +96,8 @@ from comken.exceptions.tables import (
     ExcelColumnNotFoundError,
     InvalidColumnError,
     InvalidTableInputError,
+    TableColumnNotFoundError,
+    TableDuplicateKeyError,
     TableError,
     TransferSourceColumnNotFoundError,
 )
@@ -153,6 +157,8 @@ __all__ = [
     "ReportNotDownloadedError",
     "TableError",
     "InvalidTableInputError",
+    "TableColumnNotFoundError",
+    "TableDuplicateKeyError",
     "LoggingAlreadyConfiguredError",
     "LoggingConflictError",
     "LogRootNotConfiguredError",

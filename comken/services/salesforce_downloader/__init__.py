@@ -31,14 +31,14 @@ comken 側から読み取るための公開 API を提供する。
     report_path           **最新の取得**が指すパスを返す
                           （中身は読まない。見つからないときは ``None``。
                           最新の取得が失敗のときも ``None`` — 古い成功には遡らない）
-    read_report           同じ条件でファイルを DataFrame で返す
+    read_report           同じ条件でファイルを ``Table`` で返す
                           （見つからないときは ``ReportNotDownloadedError``。
                           最新の取得が失敗のときはメッセージに失敗行の
                           ``実行日時``・``原因区分``・``エラー内容`` が入る）
                           （2 関数とも ``schedule_key=`` キーワードで
                           絞り込める。省略時は絞り込まない）
     downloaded_today      指定した管理番号が今日すでに成功しているかを履歴から調べる
-    read_history          履歴 CSV を全件 DataFrame で返す（フィルタはしない）
+    read_history          履歴 CSV を全件 ``Table`` で返す（フィルタはしない）
     append_history        履歴を1行追記する（ダウンローダー側から呼ばれる共有書き込み）
     HistoryRow            履歴1行の形（呼び出し側で ``Mapping`` を組み立てるための参考）
     COLUMNS               履歴の列順と列名

@@ -9,9 +9,8 @@
 import logging
 from pathlib import Path
 
-import pandas as pd
-
 from comken.toolbox.csv import CSV
+from comken.toolbox.csv.file import Value
 from comken.toolbox.outlook import Outlook
 
 logger = logging.getLogger(__name__)
@@ -25,27 +24,24 @@ DRAFT_TO = "taro@example.co.jp"
 def main() -> None:
     """対象メールを CSV に記録し、処理結果を下書きに保存する。"""
     with Outlook() as mail:
-        messages = pd.DataFrame(
-            [
-                {
-                    "受信日時": message.received_at.isoformat(),
-                    "差出人": message.sender,
-                    "件名": message.subject,
-                    "本文": message.body,
-                }
-                for message in mail.read_messages(subject_contains=SUBJECT_CONTAINS, days=DAYS)
-            ],
-            columns=["受信日時", "差出人", "件名", "本文"],
-        )
+        rows: list[dict[str, Value]] = [
+            {
+                "受信日時": message.received_at.isoformat(),
+                "差出人": message.sender,
+                "件名": message.subject,
+                "本文": message.body,
+            }
+            for message in mail.read_messages(subject_contains=SUBJECT_CONTAINS, days=DAYS)
+        ]
         with CSV(OUTPUT_CSV) as csv_file:
-            csv_file.replace(messages)
+            csv_file.replace(rows)
         mail.save_draft(
             to=DRAFT_TO,
             subject="受信メール処理結果",
-            body=f"{len(messages)}件を CSV に書き出しました。添付をご確認ください。",
+            body=f"{len(rows)}件を CSV に書き出しました。添付をご確認ください。",
             attachments=[OUTPUT_CSV],
         )
-    logger.info("Outlook の受信メールを %d 件処理しました", len(messages))
+    logger.info("Outlook の受信メールを %d 件処理しました", len(rows))
 
 
 if __name__ == "__main__":

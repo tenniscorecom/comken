@@ -6,18 +6,14 @@ import zipfile
 from pathlib import Path
 from typing import Any, cast
 
-import pandas as pd
 import pytest
 from openpyxl import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
+from comken.core.table import Table
 from comken.exceptions import ExcelError
 from comken.toolbox.excel import Excel
 from comken.toolbox.excel.computed import ComputedValueReader
-
-
-def _records(frame: pd.DataFrame) -> list[dict]:
-    return frame.to_dict("records")
 
 
 def _book_with_cached_formulas(
@@ -135,7 +131,7 @@ def test_read_range_on_multi_row_column_with_formulas(tmp_path: Path) -> None:
     )
     with Excel(path, read_only=True) as excel:
         sheet = excel.sheet("同時レッスン")
-        assert sheet.read_column("G", header_row=2)["お客様ID"].tolist() == [300, 400, 500]
+        assert sheet.read_column("G", header_row=2).column("お客様ID") == [300, 400, 500]
 
 
 def test_read_formula_returns_formula_string(tmp_path: Path) -> None:
@@ -176,13 +172,13 @@ def test_replace_with_formula_raises_default(tmp_path: Path) -> None:
     path = tmp_path / "formula-table.xlsx"
     with Excel(path) as excel:
         table = excel.create_sheet("PY_顧客").create_table(
-            "PY_T_顧客", pd.DataFrame([{"ID": "001", "合計": 100}], columns=["ID", "合計"])
+            "PY_T_顧客", Table(["ID", "合計"], [{"ID": "001", "合計": 100}])
         )
         # 人が「合計」列へ入れた数式
         table._worksheet["B2"] = "=SUM(B2:B3)"
 
         with pytest.raises(ExcelError) as exc_info:
-            table.replace(pd.DataFrame([{"ID": "002", "合計": 200}]))
+            table.replace([{"ID": "002", "合計": 200}])
 
         assert "B2" in str(exc_info.value)
         # 数式セルはそのまま残っている
@@ -194,11 +190,11 @@ def test_replace_with_formula_overwrites_when_allowed(tmp_path: Path) -> None:
     path = tmp_path / "formula-overwrite.xlsx"
     with Excel(path) as excel:
         table = excel.create_sheet("PY_顧客").create_table(
-            "PY_T_顧客", pd.DataFrame([{"ID": "001", "合計": 100}], columns=["ID", "合計"])
+            "PY_T_顧客", Table(["ID", "合計"], [{"ID": "001", "合計": 100}])
         )
         table._worksheet["B2"] = "=SUM(B2:B3)"
         table.replace(
-            pd.DataFrame([{"ID": "002", "合計": 200}]),
+            [{"ID": "002", "合計": 200}],
             allow_formula_overwrite=True,
         )
         assert table._worksheet["B2"].value == 200
@@ -209,10 +205,10 @@ def test_replace_without_formula_succeeds(tmp_path: Path) -> None:
     path = tmp_path / "no-formula.xlsx"
     with Excel(path) as excel:
         table = excel.create_sheet("PY_顧客").create_table(
-            "PY_T_顧客", pd.DataFrame([{"ID": "001"}], columns=["ID"])
+            "PY_T_顧客", Table(["ID"], [{"ID": "001"}])
         )
-        table.replace(pd.DataFrame([{"ID": "002"}]))
-        assert _records(table.read()) == [{"ID": "002"}]
+        table.replace([{"ID": "002"}])
+        assert table.read() == [{"ID": "002"}]
 
 
 def test_replace_only_checks_data_rows_not_header(tmp_path: Path) -> None:
@@ -226,13 +222,11 @@ def test_replace_only_checks_data_rows_not_header(tmp_path: Path) -> None:
     with Excel(path) as excel:
         # 見出し行に ``=`` 始まりの文字列を入れる異常系。通常起こらないが、
         # replace() の検査範囲がデータ部に限定されていることを確認する。
-        excel.create_sheet("PY_顧客").create_table(
-            "PY_T_顧客", pd.DataFrame([{"ID": "001"}], columns=["ID"])
-        )
+        excel.create_sheet("PY_顧客").create_table("PY_T_顧客", Table(["ID"], [{"ID": "001"}]))
         excel._workbook["PY_顧客"]["A1"] = "=壊れ見出し"
         # 既存の見出しと渡された Table の列名が一致しないため例外。
         with pytest.raises(ExcelError) as exc_info:
-            excel.sheet("PY_顧客").table().replace(pd.DataFrame([{"ID": "002"}]))
+            excel.sheet("PY_顧客").table().replace([{"ID": "002"}])
         assert "ID" in str(exc_info.value)
 
 
@@ -245,12 +239,12 @@ class TestFormulaColumnPreservation:
             sheet = excel.create_sheet("PY_注文")
             table = sheet.create_table(
                 "PY_T_注文",
-                pd.DataFrame(
+                Table(
+                    ["顧客ID", "数量", "単価", "金額"],
                     [
                         {"顧客ID": "A", "数量": 2, "単価": 100, "金額": 200},
                         {"顧客ID": "B", "数量": 3, "単価": 150, "金額": 450},
                     ],
-                    columns=["顧客ID", "数量", "単価", "金額"],
                 ),
             )
             # 人が「金額」列へ入れた相対参照の数式（B2*C2 の行方向シフト）
@@ -264,12 +258,12 @@ class TestFormulaColumnPreservation:
         with Excel(path) as excel:
             table = excel.sheet("PY_注文").table()
             table.replace(
-                pd.DataFrame(
+                Table(
+                    ["顧客ID", "数量", "単価"],
                     [
                         {"顧客ID": "C", "数量": 5, "単価": 80},
                         {"顧客ID": "D", "数量": 1, "単価": 1000},
                     ],
-                    columns=["顧客ID", "数量", "単価"],
                 )
             )
             # データ部が新しい値で置き換わっている
@@ -287,7 +281,8 @@ class TestFormulaColumnPreservation:
             table = excel.sheet("PY_注文").table()
             # 既存 2 行 → 5 行へ拡張（D 列は渡さない → 保持される）
             table.replace(
-                pd.DataFrame(
+                Table(
+                    ["顧客ID", "数量", "単価"],
                     [
                         {"顧客ID": "A", "数量": 2, "単価": 100},
                         {"顧客ID": "B", "数量": 3, "単価": 150},
@@ -295,7 +290,6 @@ class TestFormulaColumnPreservation:
                         {"顧客ID": "D", "数量": 5, "単価": 250},
                         {"顧客ID": "E", "数量": 6, "単価": 300},
                     ],
-                    columns=["顧客ID", "数量", "単価"],
                 )
             )
             # 既存行の数式はそのまま
@@ -314,8 +308,9 @@ class TestFormulaColumnPreservation:
             table = excel.sheet("PY_注文").table()
             # 既存 2 行 → 1 行に減らす
             table.replace(
-                pd.DataFrame(
-                    [{"顧客ID": "A", "数量": 2, "単価": 100}], columns=["顧客ID", "数量", "単価"]
+                Table(
+                    ["顧客ID", "数量", "単価"],
+                    [{"顧客ID": "A", "数量": 2, "単価": 100}],
                 )
             )
             assert table._worksheet["B2"].value == 2
@@ -334,9 +329,9 @@ class TestFormulaColumnPreservation:
             table = excel.sheet("PY_注文").table()
             with pytest.raises(ExcelError) as exc_info:
                 table.replace(
-                    pd.DataFrame(
+                    Table(
+                        ["顧客ID", "数量", "単価", "金額"],
                         [{"顧客ID": "C", "数量": 5, "単価": 80, "金額": 400}],
-                        columns=["顧客ID", "数量", "単価", "金額"],
                     )
                 )
             # 数式セルの座標が示される
@@ -351,9 +346,9 @@ class TestFormulaColumnPreservation:
         with Excel(path) as excel:
             table = excel.sheet("PY_注文").table()
             table.replace(
-                pd.DataFrame(
+                Table(
+                    ["顧客ID", "数量", "単価", "金額"],
                     [{"顧客ID": "C", "数量": 5, "単価": 80, "金額": 9999}],
-                    columns=["顧客ID", "数量", "単価", "金額"],
                 ),
                 allow_formula_overwrite=True,
             )
@@ -367,9 +362,9 @@ class TestFormulaColumnPreservation:
             table = excel.sheet("PY_注文").table()
             with pytest.raises(ExcelError) as exc_info:
                 table.replace(
-                    pd.DataFrame(
+                    Table(
+                        ["顧客ID", "数量", "単価", "謎の列"],
                         [{"顧客ID": "A", "数量": 1, "単価": 10, "謎の列": "x"}],
-                        columns=["顧客ID", "数量", "単価", "謎の列"],
                     )
                 )
             assert "謎の列" in str(exc_info.value)
@@ -385,9 +380,9 @@ class TestFormulaColumnPreservation:
             with pytest.raises(ExcelError) as exc_info:
                 # 「数量」を省いて渡すと、非数式列を落とす形になる
                 table.replace(
-                    pd.DataFrame(
+                    Table(
+                        ["顧客ID", "単価", "金額"],
                         [{"顧客ID": "A", "単価": 100, "金額": 200}],
-                        columns=["顧客ID", "単価", "金額"],
                     )
                 )
             assert "数量" in str(exc_info.value)
@@ -399,8 +394,9 @@ class TestFormulaColumnPreservation:
         with Excel(path) as excel:
             table = excel.sheet("PY_注文").table()
             table.append(
-                pd.DataFrame(
-                    [{"顧客ID": "C", "数量": 4, "単価": 200}], columns=["顧客ID", "数量", "単価"]
+                Table(
+                    ["顧客ID", "数量", "単価"],
+                    [{"顧客ID": "C", "数量": 4, "単価": 200}],
                 )
             )
             # 既存行の数式はそのまま
@@ -417,9 +413,9 @@ class TestFormulaColumnPreservation:
             table = excel.sheet("PY_注文").table()
             with pytest.raises(ExcelError):
                 table.append(
-                    pd.DataFrame(
+                    Table(
+                        ["顧客ID", "数量", "単価", "金額"],
                         [{"顧客ID": "C", "数量": 5, "単価": 80, "金額": 400}],
-                        columns=["顧客ID", "数量", "単価", "金額"],
                     )
                 )
 
@@ -428,9 +424,9 @@ class TestFormulaColumnPreservation:
         path = tmp_path / "no-formula-preserve.xlsx"
         with Excel(path) as excel:
             table = excel.create_sheet("PY_顧客").create_table(
-                "PY_T_顧客", pd.DataFrame([{"ID": "001", "名前": "旧"}], columns=["ID", "名前"])
+                "PY_T_顧客", Table(["ID", "名前"], [{"ID": "001", "名前": "旧"}])
             )
-            table.replace(pd.DataFrame([{"ID": "002", "名前": "新"}], columns=["ID", "名前"]))
+            table.replace(Table(["ID", "名前"], [{"ID": "002", "名前": "新"}]))
             assert table._worksheet["A2"].value == "002"
             assert table._worksheet["B2"].value == "新"
 

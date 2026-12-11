@@ -1,8 +1,6 @@
 ; 社内BO環境（オフライン）では pip install -r は使えない。参照・記録用。
 ; --- 必須 ---
 openpyxl
-; pandas は 3 系（会社の環境に合わせる）
-pandas
 selenium
 pywin32
 requests

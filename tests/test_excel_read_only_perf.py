@@ -14,15 +14,11 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-import pandas as pd
 from openpyxl import Workbook, load_workbook
 
+from comken.core.table import Table
 from comken.toolbox.excel import Excel
 from comken.toolbox.excel.computed import ComputedValueReader
-
-
-def _records(frame: pd.DataFrame) -> list[dict]:
-    return frame.to_dict("records")
 
 
 def _book(path, value: str = "x") -> None:
@@ -124,10 +120,10 @@ def test_read_only_table_api_works(tmp_path) -> None:
     with Excel(path) as excel:
         excel.create_sheet("PY_顧客").create_table(
             "PY_T_顧客",
-            pd.DataFrame([{"ID": "001", "名前": "山田"}], columns=["ID", "名前"]),
+            Table(["ID", "名前"], [{"ID": "001", "名前": "山田"}]),
         )
     with Excel(path, read_only=True) as excel:
-        assert _records(excel.sheet("PY_顧客").table().read()) == [{"ID": "001", "名前": "山田"}]
+        assert excel.sheet("PY_顧客").table().read() == [{"ID": "001", "名前": "山田"}]
 
 
 def test_read_only_excel_table_opens_workbook_on_demand(tmp_path) -> None:
@@ -136,7 +132,7 @@ def test_read_only_excel_table_opens_workbook_on_demand(tmp_path) -> None:
     with Excel(path) as excel:
         excel.create_sheet("PY_顧客").create_table(
             "PY_T_顧客",
-            pd.DataFrame([{"ID": "001"}], columns=["ID"]),
+            Table(["ID"], [{"ID": "001"}]),
         )
 
     normal_calls: list[tuple] = []

@@ -6,16 +6,11 @@ openpyxl 経路だけで完結する。``engine='com'`` 経路は ``NotImplement
 
 from __future__ import annotations
 
-import pandas as pd
 import pytest
 
 from comken.exceptions import ExcelError, InvalidTableInputError, TableError
 from comken.toolbox.excel import Excel
 from comken.toolbox.excel.workbook import ExcelTable
-
-
-def _records(frame: pd.DataFrame) -> list[dict]:
-    return frame.to_dict("records")
 
 
 def _write_simple_table(sheet, *, rows: int = 3) -> None:
@@ -47,7 +42,7 @@ class TestConvertRangeToTableSuccess:
             _write_simple_table(sheet)
             table = excel.convert_range_to_table("案件一覧", range="A1:C4", table_name="案件")
             assert isinstance(table, ExcelTable)
-            assert _records(table.read()) == [
+            assert table.read() == [
                 {"ID": "1", "名前": "ユーザー1", "備考": "OK"},
                 {"ID": "2", "名前": "ユーザー2", "備考": "OK"},
                 {"ID": "3", "名前": "ユーザー3", "備考": "OK"},

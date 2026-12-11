@@ -1,21 +1,18 @@
 # Excel API
 
-Excel と CSV は、どちらも pandas の DataFrame を読み書きする入口です。Excel固有のシート操作だけが `Excel` にあります。
+Excel と CSV は、どちらも `Table` を読み書きする入口です。Excel固有のシート操作だけが `Excel` にあります。
 **読み取り専用も含めて `with` の中でだけ操作する**——`with` を外れた `Sheet` / `Excel` /
 `ExcelTable` を触ると `TableError` で止まる（→ [`with` 必須](#with-必須)）。
 
 ```python
-import pandas as pd
-
+from comken.core.table import Table
 from comken.toolbox.excel import Excel
 
-customers = pd.DataFrame({"顧客ID": ["001"], "氏名": ["山田"]})
 with Excel("顧客.xlsx") as excel:
-    excel.write("PY_顧客", "PY_T_顧客", customers)
+    excel.write("PY_顧客", "PY_T_顧客", Table(["顧客ID", "氏名"], [{"顧客ID": "001", "氏名": "山田"}]))
 
-# 顧客ID は先頭のゼロを残すため文字列で読む
-with Excel("顧客.xlsx", read_only=True, dtype={"顧客ID": str}) as excel:
-    frame = excel.read_table("PY_T_顧客")  # テーブル名だけで読める
+with Excel("顧客.xlsx", read_only=True) as excel:
+    rows = excel.read_table("PY_T_顧客")  # テーブル名だけで読める
 ```
 
 ## 表を名前で読み書きする
@@ -46,7 +43,7 @@ with Excel("重い.xlsx", engine="com", local_copy=False) as excel:
 | | `read_table("名前")` | `read("シート名")` |
 |---|---|---|
 | 読む範囲 | テーブルの範囲だけ（表の外のタイトル行などは混ざらない） | シートの使用範囲全体 |
-| 値 | セルの値のまま。`dtype=` を指定した列はその型に変える | セルの値のまま |
+| 値 | `types=` に無い列は文字列（`Sheet.table().read()` と同じ） | セルの値のまま |
 | engine | openpyxl / COM の両方で同じ | openpyxl / COM の両方で同じ |
 
 - COM は整数も `1001.0` で返し、日時にタイムゾーンが付くが、`Excel` は openpyxl で読んだときと同じ
@@ -78,7 +75,9 @@ with Excel("一覧.xlsx", read_only=True) as excel:
     # config の SHEET_NAME = [Sheet1, 一覧] を渡して、使える方を選ぶ
     candidates = config.SOURCE.SHEET_NAME
     sheet_name = excel.find_sheet(*candidates)  # 見つかった str だけ返す
-    frame = excel.read(sheet_name)  # DataFrame が返る
+    table = excel.read(sheet_name)  # Table が返る
+    for row in table.to_rows():
+        ...
 ```
 
 ## シートとテーブル
@@ -151,11 +150,11 @@ with Excel("顧客.xlsx") as excel:
 | 読み方 | 範囲 | 戻り値 | 未計算の数式 | 向いている場面 |
 |---|---|---|---|---|
 | `Sheet.read_value(cell)` | 1セル | 値 | COM で計算する | 特定のセルを1つ読む |
-| `Sheet.read_range(...)` | 指定した範囲 | DataFrame | COM で計算する | 範囲を表として読む |
-| `Excel.read(sheet_name)` | シートの使用範囲全体 | DataFrame | COM で計算する | 見出し付きのシートを丸ごと読む |
-| `Excel.read_table(name)` | 構造化テーブルの中だけ | DataFrame | COM で計算する | テーブル名だけで読む（engine によらず同じ） |
-| `ExcelTable.read()` | 構造化テーブルの中だけ | DataFrame | COM で計算する | `sheet(…).table("名前")` の表を読む |
-| `Sheet.read_column(col)` | 1列 | DataFrame | COM で計算する | 同名の見出しが複数ある列を1本ずつ読む |
+| `Sheet.read_range(...)` | 指定した範囲 | `Table` | COM で計算する | 範囲を表として読む |
+| `Excel.read(sheet_name)` | シートの使用範囲全体 | `Table` | COM で計算する | 見出し付きのシートを丸ごと読む |
+| `Excel.read_table(name)` | 構造化テーブルの中だけ | `Table` | COM で計算する | テーブル名だけで読む（engine によらず同じ） |
+| `ExcelTable.read()` | 構造化テーブルの中だけ | `Table` | COM で計算する | `sheet(…).table("名前")` の表を読む |
+| `Sheet.read_column(col)` | 1列 | `Table` | COM で計算する | 同名の見出しが複数ある列を1本ずつ読む |
 | `Sheet.iter_rows()` | シート全体を1行ずつ | 行の `dict` を1つずつ | `ExcelError` で止まる | 数万件以上の大きなシート |
 | `Sheet.read_formula(cell)` | 1セル | 数式の文字列 | — | 数式かどうかを調べる |
 
@@ -166,11 +165,11 @@ flowchart LR
     read["read 系"] --> q{"未計算の数式がある<br/>または force_com=True"}
     q -- いいえ --> cache["保存済みの計算結果を<br/>openpyxl で読む（速い）"]
     q -- はい --> com["Excel 本体（COM）で<br/>計算し直して読む"]
-    cache --> t["DataFrame"]
+    cache --> t["Table"]
     com --> t
 ```
 
-- **`Excel.read(sheet_name, *, header_row=1, force_com=False) -> DataFrame`** が
+- **`Excel.read(sheet_name, *, header_row=1, force_com=False) -> Table`** が
   シート全体の見出し付き読み取りの公開 API（`read_computed_rows_as_dicts` の後継）。
 - **`replace()` / `append()` が数式を潰すときは `ExcelError` で止まる。**
   数式を値へ上書きしてよいときだけ `allow_formula_overwrite=True` を明示する
@@ -179,11 +178,11 @@ flowchart LR
 
 ## 列を1本だけ読む（`read_column`）
 
-`Sheet.read_column(col, *, header_row=1, force_com=False) -> DataFrame` は、1列だけを
+`Sheet.read_column(col, *, header_row=1, force_com=False) -> Table` は、1列だけを
 見出し付きで読む。同名見出しが複数本あるシートで1列ずつ読みたいときに使う。
 
 ```python
-ids = sheet.read_column("G")["お客様ID"].tolist()
+ids = sheet.read_column("G").column("お客様ID")
 ```
 
 見出しがシートの1行目にない（タイトル行や結合セルの下にある）ときは `header_row` で
@@ -231,7 +230,7 @@ flowchart TD
     check -- いいえ --> fail["ExcelError で止める<br/>（元ファイルは変えない）"]
 ```
 
-`ExcelTable.read()` はExcelテーブルの `ref` 内だけを読み、常に DataFrame を返します。保存済みの数式キャッシュがない場合だけ内部でCOMへ切り替えます。キャッシュの有無にかかわらず再計算した値が必要なら `read(force_com=True)` を使います。シート全体を DataFrame としてCOMで読む公開APIはありません。
+`ExcelTable.read()` はExcelテーブルの `ref` 内だけを読み、常に `Table` を返します。保存済みの数式キャッシュがない場合だけ内部でCOMへ切り替えます。キャッシュの有無にかかわらず再計算した値が必要なら `read(force_com=True)` を使います。シート全体を `Table` としてCOMで読む公開APIはありません。
 
 `Excel(path)` はUNCパス（`\\server\share\...`）なら書き込み時だけ自動的にローカルコピーを使います（`local_copy=True` で強制、`local_copy=False` で無効化）。
 ローカルコピーは一時フォルダに `comken_excel_*` という名前で作り、閉じるときに Excel が手放すのを最大10秒待って消します。
@@ -260,7 +259,8 @@ openpyxl で開くと遅い重いブック（ピボット多数など）を Exce
 
 ```python
 with Excel("重い.xlsx", engine="com", local_copy=False) as excel:
-    frame = excel.read("Sheet1")
+    for row in excel.read("Sheet1").to_rows():
+        ...
 ```
 
 - `engine="com"` のとき `Excel` は内部で `ExcelCOMHandler` を保持する。`__enter__` /
@@ -285,7 +285,7 @@ with Excel("重い.xlsx", engine="com", local_copy=False) as excel:
 ## 既存セル範囲をテーブル化（`convert_range_to_table`）
 
 シート上に既に書き込まれている表を、そのセル値を保ったまま Excel テーブルに
-変換する。`Sheet.create_table()` が「DataFrame を書き込んで新しく作る」のに対し、
+変換する。`Sheet.create_table()` が「新規 `Table` を書き込んで作る」のに対し、
 こちらは「既存の値をそのまま `ref` として登録する」操作。
 
 ```python

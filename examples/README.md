@@ -9,16 +9,16 @@ comken の使い方を「動くコード」で覚えるためのサンプル。
 
 | ファイル | 内容 | 実行方法 |
 |---|---|---|
-| csv_read.py | CSV を DataFrame で読み、絞り込み・検索・集計 | `python -m examples.csv_read` |
+| csv_read.py | CSV の検索・抽出・索引・グループ化 | `python -m examples.csv_read` |
 | csv_write.py | CSV の新規作成・1行/複数行追記 | `python -m examples.csv_write` |
-| excel_read.py | Excel のテーブルを DataFrame で読む | `python -m examples.excel_read` |
+| excel_read.py | Excel の辞書・タプル・逐次読み取り | `python -m examples.excel_read` |
 | excel_write.py | Excel / Sheet で帳票作成・書式設定 | `python -m examples.excel_write` |
-| column_mapping.py | 列名の対応表で列名を付け替えて Excel へ転記 | `python -m examples.column_mapping` |
+| column_mapping.py | コードまたは config.ini の列対応表で Excel へ転記 | `python -m examples.column_mapping` |
 | state.py | 前回の実行結果を次回へ持ち越す | `python -m examples.state` |
 | logger.py | 単体実行向けのログ設定 | `python -m examples.logger` |
 | runtime.py | debug / dry-run の範囲と書き込み抑止 | `python -m examples.runtime` |
 | files.py | 日付入りファイルの検索・移動・コピー・zip | `python -m examples.files` |
-| utils.py | 再試行・待機・文字列正規化・現在時刻 | `python -m examples.utils` |
+| utils.py | 差分・再試行・待機・文字列正規化・現在時刻 | `python -m examples.utils` |
 | constants.py | 色定数の使い方と、文字列で渡す encoding の例 | `python -m examples.constants` |
 | exceptions.py | comken 例外の粒度別の検出 | `python -m examples.exceptions` |
 
@@ -34,13 +34,14 @@ comken の使い方を「動くコード」で覚えるためのサンプル。
 | # | フォルダ | 内容 | 主に使うモジュール | 実行条件 |
 |---|---|---|---|---|
 | 1 | csv_to_excel_report | CSV を読んで Excel レポートを作る | CSV / Excel / Sheet / Color | なし（同梱データで動く） |
-| 2 | excel_key_transfer | CSV をキーで突き合わせ、明細を合計して Excel に転記 | CSV / pandas の merge・groupby | なし（データを自動生成） |
-| 3 | csv_diff_report | 昨日と今日の CSV の差分を色付き Excel レポートに | CSV / pandas の merge(indicator=True) / set_background | なし（データを自動生成） |
-| 4 | csv_date_move | CSV の日付列とファイル名の日付が一致したファイルを移動 | CSV.read / date_in_name / dry_run | config.ini の作成 |
-| 5 | daily_batch_template | 日次バッチの流れ（入力を探す → 加工 → Excel 出力） | comken.run / FileFinder / Excel | config.ini + 社内ライブラリ |
-| 6 | outlook_inbox | 受信メール → CSV → 結果メールの下書き | Outlook / MailMessage / CSV | Classic Outlook |
-| 7 | copy_then_macro | 当日ファイルをコピー → Excel マクロ → 配布 | FileFinder / Excel.run_macro / copy_file | Microsoft Excel + パス設定 |
-| 8 | salesforce_query | `query()` / `bulk_query()` の使い分け（大量取得・1件・集計） | SalesforceBase.bulk_query / query | なし（疑似組織で動く） |
+| 2 | excel_key_transfer | CSV を加工して Excel に列マッピング転記 | Table.transfer_from / CSV.group_by / Table.diff | なし（データを自動生成） |
+| 3 | table_transfer_design | `Table.transfer_from()` の使い方（`where=` / `result.only_in_read` / `result.only_in_write` / `result.table.replace` / `result.table.filter`） | Table / Table.transfer_from | なし（データを自動生成） |
+| 4 | csv_diff_report | 昨日と今日の CSV の差分を色付き Excel レポートに | Table.diff / CSV / set_background | なし（データを自動生成） |
+| 5 | csv_date_move | CSV の日付列とファイル名の日付が一致したファイルを移動 | CSV.read / date_in_name / dry_run | config.ini の作成 |
+| 6 | daily_batch_template | 日次バッチの流れ（入力を探す → 加工 → Excel 出力） | comken.run / FileFinder / Excel | config.ini + 社内ライブラリ |
+| 7 | outlook_inbox | 受信メール → CSV → 結果メールの下書き | Outlook / MailMessage / CSV | Classic Outlook |
+| 8 | copy_then_macro | 当日ファイルをコピー → Excel マクロ → 配布 | FileFinder / Excel.run_macro / copy_file | Microsoft Excel + パス設定 |
+| 9 | salesforce_query | `query()` / `bulk_query()` の使い分け（大量取得・1件・集計） | SalesforceBase.bulk_query / query | なし（疑似組織で動く） |
 
 ### 実行方法
 

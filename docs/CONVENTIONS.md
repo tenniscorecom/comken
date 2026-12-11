@@ -326,7 +326,7 @@ session.save_screenshot(f"{name}.png", directory="errors")
 | 複数件を絞り込む | `filter_` | `filter_rows()` |
 | 存在・状態を判定する | `is_` / `has_` / `can_` | `is_empty()`, `has_element()` |
 | 件数を数える | `count_` | `count_elements()` |
-| 差分を求める | `diff_` | `diff_rows()` |
+| 差分を求める | `diff_` | `Table.diff()`, `Table.changes()` |
 | 書き込む・保存する | `write_` / `save_` | `write_rows()`, `save_draft()` |
 | 末尾へ追加する | `append_` | `append_rows()` |
 | 生のスクリプトを実行する | `execute_` | `execute_script()` |
@@ -341,8 +341,9 @@ HTTP の `get()`、キー・値ストアの `get()` / `set()` のように、そ
 
 | 動作 | 名前 |
 |---|---|
-| 表として読む | `read() -> DataFrame` |
+| 表として読む | `read() -> Table` |
 | 大量データを逐次読む | `iter_rows()` |
+| Table を list 化 | `to_rows()` |
 | 単一レコード取得 | `get() -> dict` |
 | SOQL | `query()` |
 | Excel・CSV・Windows のセル/属性を読む | `read_*()` |
@@ -586,7 +587,7 @@ raise ExcelError(f"シート「{name}」が見つかりません。存在する�
 | CSV を読み書きする | [examples/csv_read.py](../examples/csv_read.py), [examples/csv_write.py](../examples/csv_write.py) |
 | Excel を読み書きする | [examples/excel_read.py](../examples/excel_read.py), [examples/excel_write.py](../examples/excel_write.py) |
 | CSV/Excel 間で列を転記する | [examples/column_mapping.py](../examples/column_mapping.py) |
-| キーで突き合わせて転記・集計する（pandas の merge / groupby） | [examples/advanced/excel_key_transfer/run.py](../examples/advanced/excel_key_transfer/run.py) |
+| Table / `Table.transfer_from()` の詳しい使い方 | [examples/advanced/table_transfer_design/run.py](../examples/advanced/table_transfer_design/run.py) |
 | config.ini を使う | [examples/constants.py](../examples/constants.py) |
 | ログを設定する | [examples/logger.py](../examples/logger.py) |
 | dry-run・debug モード | [examples/runtime.py](../examples/runtime.py) |

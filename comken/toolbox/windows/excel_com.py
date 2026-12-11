@@ -19,12 +19,12 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
-import pandas as pd
 import win32com.client
 
 from comken.core.columns import column_number
 from comken.core.files.base import FileBase
 from comken.core.files.ops import copy_to_local_if_large, remove_local_copy
+from comken.core.table.model import Table
 from comken.core.timer import measure
 from comken.exceptions import (
     ComkenFileNotFoundError,
@@ -212,7 +212,7 @@ class ExcelCOMHandler(FileBase):
         """Excel のテーブル（ListObject）の範囲を、見出し行を含む行のリストで返す。
 
         テーブル名はブック全体で重複しないので、シート名は要らない。値は COM が
-        返したまま（数値は ``float``）。DataFrame にするのは呼び出し側
+        返したまま（数値は ``float``）。``Table`` にするのは呼び出し側
         （``Excel.read_table``）。
 
         Args:
@@ -233,11 +233,8 @@ class ExcelCOMHandler(FileBase):
         )
 
     @measure
-    def read(self, sheet_name: str, *, header_row: int = 1) -> pd.DataFrame:
-        """ヘッダー行を列名にした DataFrame を返す。
-
-        値は ``to_plain_value`` で openpyxl で読んだときと同じ形にそろえる（COM は整数も
-        ``1001.0`` で返すため）。空のセルは欠損値になる。
+    def read(self, sheet_name: str, *, header_row: int = 1) -> Table:
+        """ヘッダー行をキーにした ``Table`` を返す。
 
         ヘッダー行がないファイルは ``ExcelCOMHandler(path, headers=[...])`` で
         列名を指定すること。
@@ -248,7 +245,7 @@ class ExcelCOMHandler(FileBase):
                 ``__init__`` で ``headers`` を指定した場合は無視される。
 
         Returns:
-            シートの内容を表す DataFrame。全セルが空の行は除外される。
+            シートの内容を表す ``Table``。全セルが空の行は除外される。
 
         Raises:
             ExcelError: ヘッダー行に空のセルがある場合（``headers`` 未指定時のみ）、
@@ -267,20 +264,17 @@ class ExcelCOMHandler(FileBase):
                     "\n対処: headers にすべての列名を指定してください。"
                 )
             data_rows = [
-                [to_plain_value(value) for value in row]
+                # headers が実データ列より多い場合は、従来どおり余った見出しを含めない。
+                dict(zip(self._headers, row, strict=False))
                 for row in _block_values(ws, 1, last_row, last_col)
                 if not all(c is None for c in row)
             ]
-            # headers が実データ列より多い場合は、余った見出しも空の列として持つ。
-            columns = list(self._headers)
-            return pd.DataFrame(
-                [row + [None] * (len(columns) - len(row)) for row in data_rows], columns=columns
-            )
+            return Table(list(self._headers), data_rows)
         header_row = int(header_row)
         header_values = _block_values(ws, header_row, header_row, last_col)
         file_headers = list(header_values[0]) if header_values else []
         if not file_headers or all(h is None for h in file_headers):
-            return pd.DataFrame()  # 空シート（Excel 側と挙動を揃える）
+            return Table([], [])  # 空シート（Excel 側と挙動を揃える）
         none_cols = [i + 1 for i, h in enumerate(file_headers) if h is None]
         if none_cols:
             raise ExcelError(
@@ -290,10 +284,10 @@ class ExcelCOMHandler(FileBase):
                 "テーブル定義範囲が狭すぎないか、別のシートの表と取り違えていないか確認してください。"
             )
         data_rows = [
-            [to_plain_value(value) for value in row]
+            dict(zip(file_headers, row, strict=False))
             for row in _block_values(ws, header_row + 1, last_row, last_col)
         ]
-        return pd.DataFrame(data_rows, columns=[str(header) for header in file_headers])
+        return Table(file_headers, data_rows)
 
     @measure
     def last_row(self, sheet_name: str) -> int:

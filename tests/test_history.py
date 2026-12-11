@@ -142,17 +142,17 @@ def test_read_history_returns_every_row_in_order(tmp_path) -> None:
         row=HistoryRow(True, True, True, file_name="b.csv"),
     )
 
-    rows = read_history(history_path).to_dict("records")
+    rows = read_history(history_path).to_rows()
     assert [row["プロジェクト"] for row in rows] == ["P1", "P2"]
     assert rows[0]["ファイル名"] == "a.csv"
     assert rows[1]["ファイル名"] == "b.csv"
 
 
 def test_read_history_returns_empty_table_when_history_missing(tmp_path) -> None:
-    """履歴が無いときは例外を出さず、列だけ持つ空の DataFrame を返す。"""
+    """履歴が無いときは例外を出さず、列だけ持つ空の Table を返す。"""
     result = read_history(tmp_path / "無い.csv")
     assert len(result) == 0
-    assert list(result.columns) == list(COLUMNS)
+    assert result.columns == list(COLUMNS)
 
 
 def test_read_history_rejects_header_mismatch(tmp_path) -> None:
@@ -359,7 +359,7 @@ class TestRouteColumn:
             ),
         )
 
-        rows = read_history(history_path).to_dict("records")
+        rows = read_history(history_path).to_rows()
         assert len(rows) == 1
         assert rows[0]["取得経路"] == ROUTE_BROWSER_FALLBACK_TRUNCATED
 
@@ -376,7 +376,7 @@ class TestRouteColumn:
         legacy_values = _today_row_values()[: len(legacy_header)]
         _write_csv_raw(history_path, header=legacy_header, rows=[legacy_values])
 
-        rows = read_history(history_path).to_dict("records")
+        rows = read_history(history_path).to_rows()
         assert len(rows) == 1
         # 増えた列は空文字で埋められる
         assert rows[0]["取得経路"] == ""
@@ -448,7 +448,7 @@ class TestEncodingAutoDetection:
             row=HistoryRow(True, True, True, file_name="a.csv"),
         )
         # 列名・値ともに日本語が含まれるため UTF-8 経由は失敗し、CP932 で復号される
-        rows = read_history(history_path).to_dict("records")
+        rows = read_history(history_path).to_rows()
         assert len(rows) == 1
         assert rows[0]["管理番号"] == "1001"
         assert rows[0]["プロジェクト"] == "案件集計"
@@ -560,7 +560,7 @@ class TestHeaderMigration:
             rows=[[*_today_row_values(), "追加された値"]],
         )
 
-        rows = read_history(history_path).to_dict("records")
+        rows = read_history(history_path).to_rows()
         assert len(rows) == 1
         # 返り値の Table は ``COLUMNS`` の列だけを持つ（追加された列は捨てた）
         assert list(rows[0].keys()) == list(COLUMNS)
@@ -579,7 +579,7 @@ class TestHeaderMigration:
             rows=[_today_row_values()[: len(old_header)]],
         )
 
-        rows = read_history(history_path).to_dict("records")
+        rows = read_history(history_path).to_rows()
         assert len(rows) == 1
         # 抜けた列は空文字で埋められる
         assert rows[0]["エラー内容"] == ""
@@ -625,7 +625,7 @@ class TestHeaderMigration:
         ]
         _write_csv_raw(history_path, header=reordered_header, rows=[reordered_values])
 
-        rows = read_history(history_path).to_dict("records")
+        rows = read_history(history_path).to_rows()
         assert len(rows) == 1
         # ``migrate_row()`` が ``COLUMNS`` 順へ並べ直すため、列名で値を取れる
         assert rows[0]["管理番号"] == "1001"
@@ -686,7 +686,7 @@ class TestHeaderMigration:
         ]
         _write_csv_raw(history_path, header=renamed_header, rows=[renamed_values])
 
-        rows = read_history(history_path).to_dict("records")
+        rows = read_history(history_path).to_rows()
         assert len(rows) == 1
         # リネーム後の列名は ``COLUMNS`` に無いため捨てる
         assert rows[0]["ファイル名"] == ""
@@ -787,7 +787,7 @@ class TestReportPathAndReadReport:
         assert report_path(entry.key) is None
 
     def test_read_report_returns_newest_table(self, history_path, tmp_path) -> None:
-        """``read_report()`` が最新の取得ファイルを DataFrame で返す。"""
+        """``read_report()`` がパスを ``Table`` で返す。"""
         entry = _entry()
         base = tmp_path / "out"
         _write_row(
@@ -799,8 +799,8 @@ class TestReportPathAndReadReport:
         )
         self._make_report_file(base, "x.csv")
 
-        frame = read_report(entry.key)
-        assert frame.to_dict("records") == [{"col": "val"}]
+        table = read_report(entry.key)
+        assert list(table.to_rows()) == [{"col": "val"}]
 
     def test_read_report_latest_is_failure_raises_with_failure_info(
         self, history_path, tmp_path
@@ -1273,9 +1273,9 @@ class TestReportPathAndReadReport:
         self._make_report_file(base, "s1300.csv")
 
         # S0900 を指定 → S0900 のファイル（古いほう）
-        assert read_report(entry.key, schedule_key="S0900").to_dict("records") == [{"col": "val"}]
+        assert read_report(entry.key, schedule_key="S0900").to_rows() == [{"col": "val"}]
         # S1300 を指定 → S1300 のファイル（新しいほう）
-        assert read_report(entry.key, schedule_key="S1300").to_dict("records") == [{"col": "val"}]
+        assert read_report(entry.key, schedule_key="S1300").to_rows() == [{"col": "val"}]
 
     # ── 「最新の取得が失敗なら古い成功には遡らない」不変条件 ──────────────
     # 旧実装（成功行の最新を選ぶ）では以下が成立しない。新仕様はこの5ケース
@@ -1512,7 +1512,7 @@ class TestAppendHistory:
         )
         table = read_history(history_path)
         assert len(table) == 1
-        row = table.to_dict("records")[0]
+        row = table.to_rows()[0]
         assert row["管理番号"] == "1001"
         assert row["ファイル名"] == "a.csv"
         assert row["実行日時"].startswith(now().strftime("%Y-%m-%d"))
@@ -1531,7 +1531,7 @@ class TestAppendHistory:
                 "ファイル名": "a.csv",
             },
         )
-        row = read_history(history_path).to_dict("records")[0]
+        row = read_history(history_path).to_rows()[0]
         # 渡さなかった列は空文字
         assert row["保存先"] == ""
         assert row["URL"] == ""
@@ -1603,9 +1603,9 @@ class TestReadCacheAndFastPathAppend:
 
     # ── 1. キャッシュを使い回す ────────────────────────────────────────
     def test_repeated_reads_use_cache(self, tmp_path, monkeypatch) -> None:
-        """``schedule_succeeded_today`` を 50 回続けて呼んでも履歴は 1 回だけ読む。
+        """``schedule_succeeded_today`` を 50 回続けて呼んでも ``CSV.read`` は 1 回だけ。
 
-        ``_read_rows()`` が中で呼ぶ ``read_rows`` の呼び出し回数でキャッシュが効いている
+        ``_read_rows()`` 経由の ``CSV.read`` 呼び出し回数でキャッシュを効いている
         ことを確認する。``schedule_succeeded_today`` は ``_read_rows`` だけを
         経由する経路（最も呼び出し回数の多い代表例）として使う。
         """
@@ -1640,23 +1640,23 @@ class TestReadCacheAndFastPathAppend:
                 ]
             )
 
-        from comken.services.salesforce_downloader import history as history_module
+        # ``CSV.read`` の呼び出し回数を数える
+        from comken.toolbox.csv import CSV as _CSV
 
-        # 履歴 CSV を読む ``read_rows`` の呼び出し回数を数える
-        original_read = history_module.read_rows
+        original_read = _CSV.read
         read_calls: list[Path] = []
 
-        def spy_read(path):  # type: ignore[no-untyped-def]
-            read_calls.append(path)
-            return original_read(path)
+        def spy_read(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+            read_calls.append(self.path)
+            return original_read(self, *args, **kwargs)
 
-        monkeypatch.setattr(history_module, "read_rows", spy_read)
+        monkeypatch.setattr(_CSV, "read", spy_read)
 
         for _ in range(50):
             assert schedule_succeeded_today(history_path, "S000") is True
 
         # キャッシュが効いていれば 1 回だけ。されなければ 50 回以上
-        assert len(read_calls) == 1, f"read_rows was called {len(read_calls)} times"
+        assert len(read_calls) == 1, f"CSV.read was called {len(read_calls)} times"
 
     # ── 2. キャッシュの無効化 ──────────────────────────────────────────
     def test_cache_invalidates_after_own_append(self, tmp_path) -> None:
@@ -1816,17 +1816,19 @@ class TestReadCacheAndFastPathAppend:
         # キャッシュを確実に空にする
         history_module._clear_read_cache()
 
-        # レースを再現: 履歴を読む瞬間に mtime を進める
-        original_read = history_module.read_rows
+        # レースを再現: CSV.read を呼ぶ瞬間に mtime を進める
+        from comken.toolbox.csv import CSV as _CSV
 
-        def racing_read(path):  # type: ignore[no-untyped-def]
+        original_read = _CSV.read
+
+        def racing_read(self, *args, **kwargs):  # type: ignore[no-untyped-def]
             # 「ロックの中で読み込みが走っている最中」に mtime を進めて
             # before_stat と after_stat が食い違う状態を再現する。
-            st = path.stat()
-            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
-            return original_read(path)
+            st = self.path.stat()
+            os.utime(self.path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
+            return original_read(self, *args, **kwargs)
 
-        monkeypatch.setattr(history_module, "read_rows", racing_read)
+        monkeypatch.setattr(_CSV, "read", racing_read)
 
         # 呼び出し: 戻り値は返るが、キャッシュには保存されない
         assert schedule_succeeded_today(history_path, "S001") is True
@@ -1941,7 +1943,7 @@ class TestReadCacheAndFastPathAppend:
 
         # ``実行日時`` を実際の内容で取り出し、参照実装を構成する
         table = read_history(fast_path)
-        written = table.to_dict("records")[-1]
+        written = table.to_rows()[-1]
         reference_row = {c: str(written[c]) for c in COLUMNS}
 
         # 参照実装: ``csv.DictWriter`` を直接 ``io.StringIO`` に書く
@@ -2031,7 +2033,7 @@ class TestReadCacheAndFastPathAppend:
             },
         )
 
-        rows = read_history(history_path).to_dict("records")
+        rows = read_history(history_path).to_rows()
         # ヘッダーは ``COLUMNS`` 順の 18 列へ揃え直されている
         assert list(rows[0].keys()) == list(COLUMNS)
         # 既存の 17 列→ 18 列へのマイグレーションで増えた列（取得経路）が空文字
@@ -2078,7 +2080,7 @@ class TestReadCacheAndFastPathAppend:
             f"CP932 ファイルの先頭に BOM がついていないこと: {head!r}"
         )
         # ``read_history`` が読める（``read_text`` の自動判定が CP932 を引ける）
-        rows = read_history(history_path).to_dict("records")
+        rows = read_history(history_path).to_rows()
         assert len(rows) == 2
         # 2 行目（今回追記した行）が読み取れる
         assert rows[1]["スケジュールキー"] == "S002"

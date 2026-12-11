@@ -15,9 +15,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import pandas as pd
-
 from comken.core.dates import now
+from comken.core.types import Value
 from comken.toolbox.csv import CSV
 
 logger = logging.getLogger(__name__)
@@ -174,7 +173,7 @@ class APIMetrics:
         columns: list[str] = list(CSV_HEADERS)
 
         # 列名は CSV_HEADERS と同じ順で対応させる（見出しを二重に書かない）
-        rows: list[dict[str, str | int]] = [
+        rows: list[dict[str, Value]] = [
             dict(
                 zip(
                     CSV_HEADERS,
@@ -200,7 +199,7 @@ class APIMetrics:
         # 既存ファイルには ``columns`` を渡さない（渡すとヘッダー行を「データ行1」
         # として読み、列名が二重になる）。
         with CSV(path, columns=columns if is_new_file else None) as csv_file:
-            csv_file.append(pd.DataFrame(rows, columns=columns))
+            csv_file.append(rows)
 
     def _stat(self, component: str) -> ComponentStat:
         """呼び出し元ごとの集計を取り出す（無ければ作る）。"""

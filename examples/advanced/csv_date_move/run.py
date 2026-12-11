@@ -45,9 +45,8 @@ def move_matching_files(
     for path in paths:
         try:
             # ヘッダー名で読むため、列の位置が変わっても同じ値を取得できる。
-            # 日付は文字列のまま読む（型推論で数値や日時にさせない）
-            with CSV(path, read_only=True, dtype={date_column: str}) as csv_file:
-                date_value = str(csv_file.read()[date_column].iloc[0])
+            with CSV(path) as csv_file:
+                date_value = csv_file.read()[0][date_column]
             try:
                 # NOTE: CSV に書かれた業務日付の解析であり、タイムゾーンは不要。
                 content_date = datetime.datetime.strptime(  # noqa: DTZ007
