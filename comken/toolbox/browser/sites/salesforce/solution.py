@@ -10,7 +10,6 @@
 """
 
 from comken.toolbox.browser.sites.salesforce.base import SalesforceReportBrowser
-from comken.toolbox.browser.sites.salesforce.solution_sandbox import SolutionSandbox
 from comken.toolbox.salesforce.sites.solution import Solution as _SolutionApi
 
 
@@ -22,11 +21,15 @@ class Solution(SalesforceReportBrowser):
             sf.login_with_credentials()  # prefix省略 → CREDENTIAL_PREFIX / MFA承認は人が行う
             for report_id, path in sf.export_reports(reports):
                 ...
+
+        with Solution(sandbox=True) as sf:   # この組織のサンドボックス
+            ...
     """
 
     NAME = "salesforce_solution"
     BASE_URL = _SolutionApi.DOMAIN_URL
     CREDENTIAL_PREFIX = _SolutionApi.CREDENTIAL_PREFIX
     OWNER = "comken"
-    # 対応するサンドボックス組織（API 側の ``Solution.SANDBOX_SITE`` と対）
-    SANDBOX_SITE = SolutionSandbox
+    # この組織のサンドボックス。Solution(sandbox=True) で開く（URL は API 側と同じ値を使う）
+    SANDBOX_BASE_URL = _SolutionApi.SANDBOX_DOMAIN_URL
+    SANDBOX_CREDENTIAL_PREFIX = _SolutionApi.SANDBOX_CREDENTIAL_PREFIX

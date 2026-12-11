@@ -9,7 +9,10 @@ from comken.core.table import Table
 from comken.exceptions import CredentialNotFoundError, SalesforceAuthError
 from comken.toolbox.salesforce.auth.oauth_refresh import AuthorizationRequest
 from comken.toolbox.salesforce.cli import main
-from comken.toolbox.salesforce.sites import SITES, Solution, SolutionSandbox
+from comken.toolbox.salesforce.sites import SITES, Solution
+
+# Solution のサンドボックス（Solution(sandbox=True) で作られるクラス）
+SolutionSandbox = Solution.sandbox_class()
 
 
 def _client(**kwargs) -> MagicMock:
@@ -213,15 +216,13 @@ class TestErrors:
 
 class TestDefaultOrg:
     def test_omits_domain_to_use_solution_sandbox(self):
-        """``--domain`` を省略したら安全側の ``SolutionSandbox`` が既定で選ばれる。"""
+        """``--domain`` を省略したら安全側の ``Solution`` のサンドボックスが既定で選ばれる。"""
         client = _client()
         client.report.get.return_value = Table(["案件名"], [])
-        with patch(
-            "comken.toolbox.salesforce.cli.SolutionSandbox", return_value=client
-        ) as solution_sandbox_mock:
+        with patch("comken.toolbox.salesforce.cli.Solution", return_value=client) as solution_mock:
             code = main(["report", "--prefix", "site_a", "--report-id", "00O"])
 
-        solution_sandbox_mock.assert_called_once_with(prefix="site_a")
+        solution_mock.assert_called_once_with(sandbox=True, prefix="site_a")
         assert code == 0
 
 

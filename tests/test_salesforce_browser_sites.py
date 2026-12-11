@@ -11,11 +11,13 @@ from comken.toolbox.browser.sites.salesforce import (
     SITES,
     SalesforceReportBrowser,
     Solution,
-    SolutionSandbox,
     site_for,
 )
 from comken.toolbox.salesforce.sites import Solution as SolutionApi
-from comken.toolbox.salesforce.sites import SolutionSandbox as SolutionSandboxApi
+
+# Solution のサンドボックス（Solution(sandbox=True) で作られるクラス）
+SolutionSandbox = Solution.sandbox_class()
+SolutionSandboxApi = SolutionApi.sandbox_class()
 
 
 class TestOrgClasses:

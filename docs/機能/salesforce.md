@@ -213,18 +213,17 @@ with site() as sf:
 ```
 
 **本番の URL からサンドボックスを見たいとき**（管理表は本番の URL だけを持ち、調査はサンドボックスで行う、など）は
-`sandbox=True` を渡す。URL が指す本番の組織に**対応するサンドボックス**の組織クラスが返り、レポート ID は
-URL からそのまま使う。
+`sandbox=True` を渡す。URL が指す組織の**サンドボックス**のクラスが返り、レポート ID は URL からそのまま使う。
 
 ```python
-site = site_for(report_url, sandbox=True)   # → SolutionSandbox
+site = site_for(report_url, sandbox=True)   # → Solution のサンドボックス（Solution.sandbox_class()）
 with site() as sf:
     rows = sf.report.get(report_id)         # サンドボックスにある同じ ID のレポート
 ```
 
-- 本番とサンドボックスの対応は、本番の組織クラスの `SANDBOX_SITE` に書く（`Solution.SANDBOX_SITE = SolutionSandbox`）。
+- サンドボックスは組織クラスの `SANDBOX_DOMAIN_URL` / `SANDBOX_CREDENTIAL_PREFIX` に書く（別のクラスは作らない）。
   ブラウザ側（`comken.toolbox.browser.sites.salesforce.site_for`）も同じ引数・同じ規則。
-- URL がもともとサンドボックスのものなら、そのサンドボックスを返す。`SANDBOX_SITE` が無い組織は例外になる。
+- URL がもともとサンドボックスのものなら、そのサンドボックスを返す。`SANDBOX_DOMAIN_URL` が無い組織は例外になる。
 - **サンドボックスに同じ ID のレポートがあることが前提。** サンドボックスの更新（リフレッシュ）より後に本番で作った
   レポートは見つからない。サンドボックスのデータは本番と違うので、件数に依存する判定（2000 件超など）は参考値になる。
 - ブラウザのアドレスバーの URL（`○○.lightning.force.com`）も、`○○.my.salesforce.com` と同じ組織として読む。
@@ -351,10 +350,10 @@ with site_class() as sf:
         ...
 ```
 
-**組織ごとのクラス（本番・サンドボックス等）** は `comken.toolbox.browser.sites.salesforce`
-にある: `Solution` / `SolutionSandbox` は API側の組織クラス
-（`comken.toolbox.salesforce.sites.Solution` / `SolutionSandbox`）が持つ `DOMAIN_URL` を
-そのまま使い、URLを二重に管理しない。ブラウザ側は API 側と同名のクラス名で、
+**組織ごとのクラス** は `comken.toolbox.browser.sites.salesforce`
+にある: `Solution` は API側の組織クラス（`comken.toolbox.salesforce.sites.Solution`）が持つ
+`DOMAIN_URL`（サンドボックスは `SANDBOX_DOMAIN_URL`）をそのまま使い、URLを二重に管理しない。
+サンドボックスは `Solution(sandbox=True)` で開く。ブラウザ側は API 側と同名のクラス名で、
 `comken.toolbox.browser.sites.salesforce` と `comken.toolbox.salesforce.sites` の
 **パッケージで区別する**（基底クラス `SalesforceReportBrowser` も、API 側
 `SalesforceBase` とパッケージで区別する）。`site_for(url)` は API版の同名関数の
@@ -704,13 +703,22 @@ with Solution() as sf:
 ### 組織（サイト）ごとのクラス
 
 組織は My Domain の URL と固有処理をまとめるため、1組織につき1クラスにする。
-現在は Solution / SolutionSandbox 2組織の雛形が `comken/toolbox/salesforce/sites/` に入っている。
+本番とサンドボックスは同じクラスで、サンドボックスの URL と認証情報の名前は
+`SANDBOX_DOMAIN_URL` / `SANDBOX_CREDENTIAL_PREFIX` に書く。
+現在は Solution 組織の雛形が `comken/toolbox/salesforce/sites/` に入っている。
 
 ```python
 from comken.toolbox.salesforce.sites import Solution
 
 with Solution() as sf:
     rows = sf.report.get("00O...")
+
+with Solution(sandbox=True) as sf:   # 同じ組織のサンドボックス
+    rows = sf.report.get("00O...")
+
+# config.ini で切り替えるなら
+with Solution(sandbox=config.SALESFORCE.SANDBOX) as sf:
+    ...
 
 # 別の DPAPI 登録へ切り替える場合だけ指定する
 with Solution(prefix="solution_test") as sf:

@@ -16,9 +16,10 @@ CSV 出力には、データ末尾に空行を挟んで著作権・機密情報�
 だけの時に手早い。ログインさえ済めば、実際のN件のダウンロードは
 requests + ThreadPoolExecutor で並列に行う。
 
-組織ごとのクラスは同フォルダの ``solution.py`` / ``solution_sandbox.py`` にあり、
-URL と認証情報名は API 側の組織クラス（``comken.toolbox.salesforce.sites``）の
-``DOMAIN_URL`` / ``CREDENTIAL_PREFIX`` をそのまま使う（同じ URL を二重に書かない）。
+組織ごとのクラスは同フォルダの ``solution.py`` にあり、URL と認証情報名は API 側の
+組織クラス（``comken.toolbox.salesforce.sites``）の ``DOMAIN_URL`` / ``CREDENTIAL_PREFIX``
+（サンドボックスは ``SANDBOX_*``）をそのまま使う（同じ URL を二重に書かない）。
+サンドボックスは ``Solution(sandbox=True)`` で開く。
 
 > [!warning] URL は仮の値
 > **このリポジトリは公開しているので、実際の組織の URL を書かない。**
@@ -34,7 +35,7 @@ import time
 from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import urlsplit
 
 import requests
@@ -44,6 +45,7 @@ from comken.exceptions import BrowserError, LoginFailedError, SalesforceError
 from comken.toolbox.browser import SiteBase
 from comken.toolbox.browser.sites.salesforce.pages.login_page import LoginPage
 from comken.toolbox.salesforce.report import report_id_from_url
+from comken.toolbox.salesforce.sandbox import sandbox_class_of
 
 if TYPE_CHECKING:
     from comken.toolbox.browser.management import BrowserSession
@@ -89,6 +91,15 @@ _DEFAULT_MANUAL_LOGIN_TIMEOUT_SECONDS = 600
 _DEFAULT_MANUAL_LOGIN_INTERVAL_SECONDS = 3
 
 
+def _no_sandbox_error(site_name: str) -> SalesforceError:
+    """``SalesforceError`` の「この組織にサンドボックスが登録されていない」文言。"""
+    return SalesforceError(
+        f"{site_name} にはサンドボックスが登録されていません。\n"
+        "対処: 組織クラスに SANDBOX_BASE_URL と SANDBOX_CREDENTIAL_PREFIX を書いてください"
+        "（管理者へ連絡してください）。"
+    )
+
+
 class SalesforceReportBrowser(SiteBase):
     """Salesforceのレポートをブラウザ経由でCSVダウンロードするための雛形。
 
@@ -128,10 +139,52 @@ class SalesforceReportBrowser(SiteBase):
     # （``comken.toolbox.salesforce.client.SalesforceBase.CREDENTIAL_PREFIX`` と同じ役割）
     CREDENTIAL_PREFIX = ""
 
-    # この組織（本番）に対応するサンドボックスのブラウザ用クラス。無ければ ``None``。
-    # ``site_for(url, sandbox=True)`` が、本番の URL からサンドボックスを開くのに使う
-    # （``comken.toolbox.salesforce.client.SalesforceBase.SANDBOX_SITE`` と同じ役割）
-    SANDBOX_SITE: type[SalesforceReportBrowser] | None = None
+    # この組織のサンドボックスの URL と、認証情報のキー名の頭。空ならサンドボックスは無い。
+    # ``Solution(sandbox=True)`` でこちらを開く（API 側の ``SANDBOX_DOMAIN_URL`` と同じ役割）
+    SANDBOX_BASE_URL = ""
+    SANDBOX_CREDENTIAL_PREFIX = ""
+
+    # サンドボックス用のクラス（``sandbox_class()`` が作る）なら True
+    IS_SANDBOX = False
+
+    @classmethod
+    def sandbox_class(cls) -> type[Self]:
+        """この組織のサンドボックスを開くクラスを返す。
+
+        本番のクラスを継承し、``BASE_URL`` と ``CREDENTIAL_PREFIX`` を ``SANDBOX_*`` に、
+        ``NAME``（ブラウザのセッション名）を ``<NAME>_sandbox`` に差し替えたクラス。
+        普段は ``Solution(sandbox=True)`` と書けばよい。
+
+        Raises:
+            SalesforceError: この組織にサンドボックスが登録されていない場合。
+        """
+        if cls.IS_SANDBOX:
+            return cls
+        if not cls.SANDBOX_BASE_URL:
+            raise _no_sandbox_error(cls.__name__)
+        return sandbox_class_of(
+            cls,
+            {
+                "NAME": f"{cls.NAME}_sandbox",
+                "BASE_URL": cls.SANDBOX_BASE_URL,
+                "CREDENTIAL_PREFIX": cls.SANDBOX_CREDENTIAL_PREFIX,
+            },
+        )
+
+    def __new__(cls, *args: Any, sandbox: bool = False, **kwargs: Any) -> Self:
+        """``sandbox=True`` なら、サンドボックスを開くクラス（``sandbox_class()``）で作る。"""
+        return super().__new__(cls.sandbox_class() if sandbox else cls)
+
+    def __init__(
+        self,
+        name: str | None = None,
+        *,
+        download_dir: str | Path | None = None,
+        sandbox: bool = False,
+    ) -> None:
+        """引数は ``SiteBase`` と同じ。``sandbox=True`` ならこの組織のサンドボックスを開く
+        （切り替えは ``__new__`` が行う）。"""
+        super().__init__(name, download_dir=download_dir)
 
     def go_login(self) -> LoginPage:
         """ログイン画面を開く。

@@ -53,7 +53,7 @@ from comken.toolbox.salesforce.auth.rotation import (
     staged_credentials_of,
 )
 from comken.toolbox.salesforce.client import SalesforceBase
-from comken.toolbox.salesforce.sites import SITES, SolutionSandbox, site_for
+from comken.toolbox.salesforce.sites import SITES, Solution, site_for
 
 # 値そのものは絶対に出さない。項目名と型だけを見せる。
 _SECRET_FIELDS = ("consumersecret", "consumerkey", "secret", "token", "password")
@@ -125,7 +125,7 @@ def _open(args: argparse.Namespace) -> SalesforceBase:
     """確認対象の組織へつなぐ。
 
     優先順位: ``--site``（番号/組織名） > ``--domain``（URLからsite_for()で自動解決）
-    > 省略時は ``SolutionSandbox``（安全側）。``--prefix`` はどの経路でも
+    > 省略時は ``Solution`` のサンドボックス（安全側）。``--prefix`` はどの経路でも
     DPAPI のキー名だけを上書きする。
     """
     if args.site:
@@ -134,7 +134,7 @@ def _open(args: argparse.Namespace) -> SalesforceBase:
     if args.domain:
         site_class = site_for(args.domain)
         return site_class(domain_url=args.domain, prefix=args.prefix)
-    return SolutionSandbox(prefix=args.prefix)
+    return Solution(sandbox=True, prefix=args.prefix)
 
 
 def _run_report(args: argparse.Namespace) -> None:

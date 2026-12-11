@@ -466,7 +466,7 @@ def test_documented_protected_files_exist(doc):
 
 
 def test_architecture_protects_all_files_written_at_deployment():
-    """ARCHITECTURE.md の配置手順が「配置時に書き換える3ファイル」を全部守っていること。
+    """ARCHITECTURE.md の配置手順が「配置時に書き換える2ファイル」を全部守っていること。
 
     配置手順は README から ARCHITECTURE.md へ寄せた。ここは
     「社内固有の値を書いた3ファイル」と書きながら、
@@ -476,7 +476,7 @@ def test_architecture_protects_all_files_written_at_deployment():
     """
     architecture = (_ROOT / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
 
-    section = architecture.split("### 配置時に書き換える3ファイル", 1)[1].split("\n### ", 1)[0]
+    section = architecture.split("### 配置時に書き換える2ファイル", 1)[1].split("\n### ", 1)[0]
     expected = set(re.findall(r"^- `(comken/[^`]+)`", section, re.MULTILINE))
     protected = set(re.findall(r"git update-index --skip-worktree\s+(\S+)", architecture))
 

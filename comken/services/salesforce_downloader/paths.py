@@ -20,7 +20,7 @@ from pathlib import Path
 # **config ファイルへは外出ししない。** 利用側がパスを渡せるようにすると、
 # プロジェクト側に定数を持たせて管理表・履歴と食い違う事故が起きる
 # （場所を変えるならここ1か所を変える）。設定ファイルに集約する案は試して
-# 戻した（docs/ARCHITECTURE.md「配置時に書き換える3ファイル」）。
+# 戻した（docs/ARCHITECTURE.md「配置時に書き換える2ファイル」）。
 SALESFORCE_DOWNLOADER_FOLDER = Path(r"\\server\share\tools\salesforce")
 HISTORY_FILENAME = "ダウンロード履歴.csv"
 

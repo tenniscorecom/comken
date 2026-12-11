@@ -45,6 +45,7 @@ from comken.toolbox.csv.file import parse_text
 from comken.toolbox.salesforce.auth.oauth_refresh import RefreshTokenOAuth
 from comken.toolbox.salesforce.metrics import APIMetrics, RetryReason
 from comken.toolbox.salesforce.report import ReportAPI
+from comken.toolbox.salesforce.sandbox import sandbox_class_of
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +73,15 @@ def _insert_error_text(errors: object) -> str:
         field_text = f"（項目: {', '.join(map(str, fields))}）" if fields else ""
         texts.append(f"{error.get('statusCode', '')}: {error.get('message', '')}{field_text}")
     return " / ".join(texts)
+
+
+def _no_sandbox_error(display_name: str) -> SalesforceError:
+    """``SalesforceError`` の「この組織にサンドボックスが登録されていない」文言。"""
+    return SalesforceError(
+        f"{display_name} にはサンドボックスが登録されていません。\n"
+        "対処: 組織クラスに SANDBOX_DOMAIN_URL と SANDBOX_CREDENTIAL_PREFIX を書いてください"
+        "（管理者へ連絡してください）。"
+    )
 
 
 def _external_id_missing_error(object_name: str, external_id_field: str) -> SalesforceError:
@@ -172,9 +182,13 @@ class SalesforceBase:
     # 認証情報のキー名の頭。組織クラスで指定する
     CREDENTIAL_PREFIX = ""
 
-    # この組織（本番）に対応するサンドボックスの組織クラス。無ければ ``None``。
-    # ``site_for(url, sandbox=True)`` が、本番の URL からサンドボックスへつなぐのに使う
-    SANDBOX_SITE: "type[SalesforceBase] | None" = None
+    # この組織のサンドボックスの My Domain の URL と、認証情報のキー名の頭。
+    # 空ならサンドボックスは無い。``Solution(sandbox=True)`` でこちらへつなぐ
+    SANDBOX_DOMAIN_URL = ""
+    SANDBOX_CREDENTIAL_PREFIX = ""
+
+    # サンドボックス用のクラス（``sandbox_class()`` が作る）なら True
+    IS_SANDBOX = False
 
     # 表示用の分かりやすい名前（任意）。空なら display_name() がクラス名を返す
     DISPLAY_NAME = ""
@@ -194,9 +208,39 @@ class SalesforceBase:
         """人が読むための組織名。``DISPLAY_NAME`` が空ならクラス名を使う。"""
         return cls.DISPLAY_NAME or cls.__name__
 
+    @classmethod
+    def sandbox_class(cls) -> type[Self]:
+        """この組織のサンドボックスへつなぐクラスを返す。
+
+        本番のクラスを継承し、``DOMAIN_URL`` と ``CREDENTIAL_PREFIX`` だけを
+        ``SANDBOX_DOMAIN_URL`` / ``SANDBOX_CREDENTIAL_PREFIX`` に差し替えたクラス。
+        普段は ``Solution(sandbox=True)`` と書けばよい。``site_for()`` と組織の一覧
+        （``SITES``）が、クラスとして扱うために使う。
+
+        Raises:
+            SalesforceError: この組織にサンドボックスが登録されていない場合。
+        """
+        if cls.IS_SANDBOX:
+            return cls
+        if not cls.SANDBOX_DOMAIN_URL:
+            raise _no_sandbox_error(cls.display_name())
+        return sandbox_class_of(
+            cls,
+            {
+                "DOMAIN_URL": cls.SANDBOX_DOMAIN_URL,
+                "CREDENTIAL_PREFIX": cls.SANDBOX_CREDENTIAL_PREFIX,
+                "DISPLAY_NAME": f"{cls.display_name()}（サンドボックス）",
+            },
+        )
+
+    def __new__(cls, *args: Any, sandbox: bool = False, **kwargs: Any) -> Self:
+        """``sandbox=True`` なら、サンドボックスへつなぐクラス（``sandbox_class()``）で作る。"""
+        return super().__new__(cls.sandbox_class() if sandbox else cls)
+
     def __init__(
         self,
         *,
+        sandbox: bool = False,
         prefix: str = "",
         domain_url: str = "",
         org_name: str = "",
@@ -209,6 +253,8 @@ class SalesforceBase:
         client_id / client_secret / refresh_token を使う。
 
         Args:
+            sandbox: ``True`` ならこの組織のサンドボックスへつなぐ（``SANDBOX_DOMAIN_URL`` と
+                ``SANDBOX_CREDENTIAL_PREFIX`` を使う）。切り替えは ``__new__`` が行う。
             prefix: 認証情報のシステム名。省略時はクラスの CREDENTIAL_PREFIX。
                 本番とテストを切り替えるときだけ渡す。
             domain_url: My Domain の URL。省略時はクラスの DOMAIN_URL。

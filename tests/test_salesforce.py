@@ -26,7 +26,10 @@ from comken.toolbox.salesforce.auth.oauth_refresh import RefreshTokenOAuth
 from comken.toolbox.salesforce.cli import _site_selection_error
 from comken.toolbox.salesforce.metrics import APIMetrics
 from comken.toolbox.salesforce.report import report_id_from_url
-from comken.toolbox.salesforce.sites import SITES, Solution, SolutionSandbox, site_for
+from comken.toolbox.salesforce.sites import SITES, Solution, site_for
+
+# Solution のサンドボックス（Solution(sandbox=True) で作られるクラス）
+SolutionSandbox = Solution.sandbox_class()
 
 DOMAIN_URL = "https://example.my.salesforce.com"
 INSTANCE_URL = "https://example.my.salesforce.com"
@@ -1896,13 +1899,13 @@ class TestDisplayName:
 
         assert _LabeledSite.display_name() == "テスト組織"
 
-    def test_solution_uses_production_display_name(self):
-        """``Solution`` は本番組織の表示名を返す。"""
-        assert Solution.display_name() == "本番組織"
+    def test_solution_uses_its_display_name(self):
+        """``Solution`` は組織クラスに書いた表示名を返す。"""
+        assert Solution.display_name() == "Solution 組織"
 
     def test_solution_sandbox_uses_sandbox_display_name(self):
-        """``SolutionSandbox`` はサンドボックス組織の表示名を返す。"""
-        assert SolutionSandbox.display_name() == "サンドボックス組織"
+        """サンドボックスの表示名は、本番の表示名に「（サンドボックス）」を付けたもの。"""
+        assert SolutionSandbox.display_name() == "Solution 組織（サンドボックス）"
 
 
 class TestCallbackUrl:
@@ -1967,9 +1970,9 @@ class TestCredentialsInitialization:
                 return_value=_token_response(),
             ) as post,
         ):
-            sf = SolutionSandbox()
+            sf = Solution(sandbox=True)
 
-        assert isinstance(sf, SolutionSandbox), "サブクラスのまま作られる"
+        assert isinstance(sf, SolutionSandbox), "sandbox=True ならサンドボックスのクラスで作られる"
         assert post.call_args.args[0] == f"{SolutionSandbox.DOMAIN_URL}/services/oauth2/token"
         assert post.call_args.kwargs["data"]["client_id"] == "CID"
         assert post.call_args.kwargs["data"]["client_secret"] == "CSECRET"

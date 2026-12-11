@@ -7,7 +7,6 @@
 """
 
 from comken.toolbox.salesforce.client import SalesforceBase
-from comken.toolbox.salesforce.sites.solution_sandbox import SolutionSandbox
 
 
 class Solution(SalesforceBase):
@@ -16,6 +15,9 @@ class Solution(SalesforceBase):
     使い方:
         with Solution() as sf:
             rows = sf.report.get("00O...")
+
+        with Solution(sandbox=True) as sf:   # この組織のサンドボックス
+            ...
     """
 
     # comken 配下の組織クラスは、管理者が昇格を判断した印として OWNER = "comken" を書く。
@@ -27,16 +29,19 @@ class Solution(SalesforceBase):
     # TODO: 配置するときに実際の URL へ置き換える
     DOMAIN_URL = "https://example.my.salesforce.com"
 
-    # 対応するサンドボックス組織。管理表は本番の URL だけを持ち、調査などでサンドボックスを
-    # 見たいときは ``site_for(url, sandbox=True)`` がこの組織へつなぐ
-    SANDBOX_SITE = SolutionSandbox
-
     # 認証情報のキー名の頭。DPAPI には solution_client_id / solution_client_secret で入る。
     # 別の登録に切り替えるときだけ Solution(prefix=...) で渡す
     CREDENTIAL_PREFIX = "solution"
 
     # 表示用の日本語名。sf sites / sf setup で一覧・確認に使う
-    DISPLAY_NAME = "本番組織"
+    DISPLAY_NAME = "Solution 組織"
+
+    # この組織のサンドボックス。Solution(sandbox=True) でつなぐ。
+    # URL は「<組織>--<サンドボックス名>.sandbox」の形になる。
+    # TODO: 配置するときに実際の URL へ置き換える
+    SANDBOX_DOMAIN_URL = "https://example--sandbox.sandbox.my.salesforce.com"
+    # DPAPI には solution_sandbox_client_id などで入る
+    SANDBOX_CREDENTIAL_PREFIX = "solution_sandbox"
 
     # 組織が対応している API バージョン。既定と違うときだけ上書きする
     # API_VERSION = "67.0"

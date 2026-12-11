@@ -315,12 +315,11 @@ browser/
 - **ライブラリのコードは `src/` レイアウトにしない**（リポジトリ直下に `comken/` を置く）。各 PC が共有サーバーのリポジトリルートを `PYTHONPATH` で参照するため、`comken/` が直下にある構成を前提にする
 - 機能パッケージ同士は **原則独立** にする。下から上にだけ向け、toolbox は core・直下・同層に依存してよい。例外的な依存（`excel` → `windows` の COM フォールバック等）は遅延 import にして、片方が入っていない環境でも単体で動くようにする
 
-### 配置時に書き換える3ファイル
+### 配置時に書き換える2ファイル
 
-リポジトリは公開しているため、社内の名前・URL・共有フォルダのパスは仮名にしてある。配置するとき、次の 3 か所を実際の値へ書き換える。
+リポジトリは公開しているため、社内の名前・URL・共有フォルダのパスは仮名にしてある。配置するとき、次の 2 か所を実際の値へ書き換える。
 
-- `comken/toolbox/salesforce/sites/solution.py` — 本番組織の My Domain・認証情報の接頭辞
-- `comken/toolbox/salesforce/sites/solution_sandbox.py` — サンドボックス組織の同
+- `comken/toolbox/salesforce/sites/solution.py` — 組織の My Domain・認証情報の接頭辞（本番とサンドボックスの両方）
 - `comken/services/salesforce_downloader/paths.py` — ダウンロード履歴を置く共有フォルダ
   （管理表の場所は `Salesforceレポートダウンローダー` 側へ移ったので、ここには無い）
 
@@ -389,10 +388,9 @@ git checkout vX.Y.Z
 popd
 ```
 
-配置時に書き換えた 3 ファイル（[10 章](#配置時に書き換える3ファイル)）は、最初に 1 回だけ次を実行しておくと、切り替えても消えない:
+配置時に書き換えた 2 ファイル（[10 章](#配置時に書き換える2ファイル)）は、最初に 1 回だけ次を実行しておくと、切り替えても消えない:
 
 ```bat
-git update-index --skip-worktree comken/toolbox/salesforce/sites/solution_sandbox.py
 git update-index --skip-worktree comken/toolbox/salesforce/sites/solution.py
 git update-index --skip-worktree comken/services/salesforce_downloader/paths.py
 ```
