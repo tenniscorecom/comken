@@ -33,6 +33,7 @@ from comken.core.table import Table
 from comken.core.timer import measure
 from comken.exceptions import (
     SalesforceError,
+    SalesforceInsertError,
     SalesforceRequestError,
     SiteOwnerRequiredError,
 )
@@ -56,6 +57,21 @@ def _connection_error(url: str, detail: Exception) -> SalesforceError:
         "ネットワーク接続と URL を確認してください。"
         "\n対処: ネットワークの状態を確認して、少し待ってから再実行してください。"
     )
+
+
+def _insert_error_text(errors: object) -> str:
+    """sObject Collections の 1 行分の ``errors`` を、1 行の文に直す。"""
+    if not isinstance(errors, list) or not errors:
+        return "理由は返されませんでした"
+    texts = []
+    for error in errors:
+        if not isinstance(error, dict):
+            texts.append(str(error))
+            continue
+        fields = error.get("fields") or []
+        field_text = f"（項目: {', '.join(map(str, fields))}）" if fields else ""
+        texts.append(f"{error.get('statusCode', '')}: {error.get('message', '')}{field_text}")
+    return " / ".join(texts)
 
 
 def _external_id_missing_error(object_name: str, external_id_field: str) -> SalesforceError:
@@ -86,6 +102,8 @@ HTTP_TOO_MANY_REQUESTS = 429
 HTTP_SERVER_ERROR = 500
 HTTP_BAD_REQUEST = 400
 DRY_RUN_RECORD_ID = "DRYRUN00000000000A"
+# insert_many() が 1 回の要求で送る件数。sObject Collections API の上限
+INSERT_BATCH_SIZE = 200
 
 # オブジェクトの API 参照名（``/sobjects/{object_name}/describe`` の ``object_name``）。
 # ``/`` ``?`` ``#`` や空白を含めると URL を壊したり別パスを指したりできるため、
@@ -605,6 +623,62 @@ class SalesforceBase:
             "POST", self.data_path(f"/sobjects/{object_name}"), body=data, component="crud"
         )
         return result["id"] if isinstance(result, dict) else ""
+
+    @measure
+    def insert_many(self, object_name: str, records: list[dict[str, Any]]) -> list[str]:
+        """レコードをまとめて作成し、Id を入力と同じ順で返す。
+
+        ``INSERT_BATCH_SIZE`` 件ずつ 1 回の要求で送る（sObject Collections API）。
+        1 件ずつ ``insert()`` するより API の回数が 200 分の 1 になる。
+
+        **一部が失敗しても、残りは作る。** 全部を送り終えてから、失敗した行があれば
+        ``SalesforceInsertError`` を出す。作れたレコードは取り消さないので、例外の
+        ``record_ids`` で作れた Id を受け取り、``failures`` の行だけを直して作り直す。
+
+        Args:
+            object_name: オブジェクトの API 参照名。
+            records: 作成するレコードの項目と値の並び。
+
+        Raises:
+            SalesforceInsertError: 作れなかった行があった場合（作れた行は残る）。
+            SalesforceRequestError: 要求そのものが断られた場合（その回の行は作られていない）。
+        """
+        if not records:
+            return []
+        if is_dry_run():
+            dry_run_log(
+                "Salesforce %s に %d 件 insert（1 件目: %s）", object_name, len(records), records[0]
+            )
+            return [DRY_RUN_RECORD_ID] * len(records)
+        record_ids: list[str] = []
+        failures: list[tuple[int, str]] = []
+        for start in range(0, len(records), INSERT_BATCH_SIZE):
+            batch = records[start : start + INSERT_BATCH_SIZE]
+            body = {
+                # False: 1 件の失敗で同じ回の残りを取り消さない
+                "allOrNone": False,
+                "records": [{"attributes": {"type": object_name}, **record} for record in batch],
+            }
+            result, _ = self.request(
+                "POST", self.data_path("/composite/sobjects"), body=body, component="crud"
+            )
+            results = result if isinstance(result, list) else []
+            if len(results) != len(batch):
+                # 結果の数が合わないと、どの Id がどの行のものか決められない
+                raise SalesforceError(
+                    f"{object_name} の insert の結果が {len(batch)} 件のはずが "
+                    f"{len(results)} 件でした（{start + 1} 件目から）。"
+                    "作れた行が分からないので、Salesforce で作成済みのレコードを確認してください。"
+                )
+            for offset, item in enumerate(results):
+                if item.get("success"):
+                    record_ids.append(str(item["id"]))
+                else:
+                    record_ids.append("")
+                    failures.append((start + offset, _insert_error_text(item.get("errors"))))
+        if failures:
+            raise SalesforceInsertError(object_name, record_ids, failures)
+        return record_ids
 
     @measure
     def update(self, object_name: str, record_id: str, data: dict[str, Any]) -> None:

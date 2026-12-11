@@ -22,6 +22,7 @@ ComkenError
 ├── SalesforceError
 │   ├── SalesforceAuthError
 │   ├── SalesforceRequestError
+│   ├── SalesforceInsertError
 │   ├── SalesforceReportTruncatedError
 │   ├── SalesforceReportFormatError
 │   ├── SalesforceReportAccessDeniedError
@@ -107,6 +108,7 @@ from comken.exceptions.web import (
     LoginFailedError,
     SalesforceAuthError,
     SalesforceError,
+    SalesforceInsertError,
     SalesforceReportAccessDeniedError,
     SalesforceReportFormatError,
     SalesforceReportIDNotFoundError,
@@ -141,6 +143,7 @@ __all__ = [
     "SalesforceError",
     "SalesforceAuthError",
     "SalesforceRequestError",
+    "SalesforceInsertError",
     "SalesforceReportTruncatedError",
     "SalesforceReportFormatError",
     "SalesforceReportAccessDeniedError",

@@ -134,7 +134,7 @@ classDiagram
         +metrics : APIMetrics
         +report : ReportAPI
         +query() / query_rows() / query_csv() / bulk_query()
-        +get() / insert() / update() / upsert() / delete()
+        +get() / insert() / insert_many() / update() / upsert() / delete()
     }
     class Solution {
         +DOMAIN_URL
@@ -580,6 +580,7 @@ with Solution() as sf:
     accounts = sf.query("SELECT Id, Name FROM Account")    # 行数の上限なし・ページ送り自動
     new_id = sf.insert("Account", {"Name": "新規取引先"})
     sf.update("Account", record_id=new_id, data={"Name": "更新後"})
+    new_ids = sf.insert_many("Account", [{"Name": "A"}, {"Name": "B"}])  # 200 件ずつまとめて送る
 
     rows = sf.report.get("00O000000000001")                # レポートは上限 2000 行
 
@@ -734,7 +735,11 @@ api_client_id / api_client_secret を読む（[credentials](credentials.md#crede
 書き換える（Salesforce は comken 自前の `comken/toolbox/salesforce/` を使うため、
 社内ライブラリの名前は出てこない）。
 
-書き込み系（`insert` / `update` / `upsert` / `delete`）は `dry_run` を尊重する。
+書き込み系（`insert` / `insert_many` / `update` / `upsert` / `delete`）は `dry_run` を尊重する。
+
+`insert_many` は一部の行が作れなくても残りを作り、全部送り終えてから `SalesforceInsertError` を出す。
+作れた行は取り消されないので、例外の `record_ids`（入力と同じ順、失敗した行は `""`）と
+`failures`（0 始まりの位置と理由）を見て、失敗した行だけを作り直す。
 
 **組織を増やすときは `comken/toolbox/salesforce/sites/` に
 `SalesforceBase` を継承したファイルを1つ足す**。**`DOMAIN_URL` を空のままにしない**

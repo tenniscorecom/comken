@@ -11,6 +11,7 @@ from comken.exceptions import (
     CredentialError,
     CredentialNotFoundError,
     SalesforceError,
+    SalesforceInsertError,
     SalesforceReportAccessDeniedError,
     SalesforceReportFormatError,
     SalesforceReportIDNotFoundError,
@@ -706,6 +707,68 @@ class TestSalesforceCrud:
         method, url = session.request.call_args[0][0], session.request.call_args[0][1]
         assert (method, url) == ("POST", f"{INSTANCE_URL}{DATA_PREFIX}/sobjects/Account")
 
+    def test_insert_many_sends_200_per_request_and_keeps_order(self):
+        """200 件ずつ送り、Id は入力と同じ順で返す。"""
+        records = [{"Name": f"取引先{index}"} for index in range(201)]
+        responses = [
+            _response(json_body=[{"id": f"A{index}", "success": True} for index in range(200)]),
+            _response(json_body=[{"id": "A200", "success": True}]),
+        ]
+        with _salesforce(responses) as (client, session, _):
+            record_ids = client.insert_many("Account", records)
+
+        assert record_ids == [f"A{index}" for index in range(201)]
+        assert session.request.call_count == 2
+        method, url = session.request.call_args[0][0], session.request.call_args[0][1]
+        assert (method, url) == ("POST", f"{INSTANCE_URL}{DATA_PREFIX}/composite/sobjects")
+        first_body = session.request.call_args_list[0][1]["json"]
+        assert first_body["allOrNone"] is False
+        assert len(first_body["records"]) == 200
+        assert first_body["records"][0] == {"attributes": {"type": "Account"}, "Name": "取引先0"}
+
+    def test_insert_many_sends_all_batches_then_reports_failures(self):
+        """失敗した行があっても残りの回も送り、最後に失敗した行と作れた Id を例外で渡す。"""
+        records = [{"Name": f"取引先{index}"} for index in range(201)]
+        failed = {
+            "success": False,
+            "errors": [
+                {"statusCode": "REQUIRED_FIELD_MISSING", "message": "必須項目", "fields": ["Name"]}
+            ],
+        }
+        first = [{"id": f"A{index}", "success": True} for index in range(200)]
+        first[1] = failed
+        responses = [
+            _response(json_body=first),
+            _response(json_body=[{"id": "A200", "success": True}]),
+        ]
+        with (
+            _salesforce(responses) as (client, session, _),
+            pytest.raises(
+                SalesforceInsertError, match=r"(?s)1 件作れません.*2 件目.*Name"
+            ) as caught,
+        ):
+            client.insert_many("Account", records)
+
+        assert session.request.call_count == 2, "失敗があっても次の回を送る"
+        assert caught.value.failures == [(1, "REQUIRED_FIELD_MISSING: 必須項目（項目: Name）")]
+        assert caught.value.record_ids[:3] == ["A0", "", "A2"]
+        assert caught.value.record_ids[-1] == "A200"
+
+    def test_insert_many_stops_when_result_count_differs(self):
+        """結果の数が合わないと Id を行に当てられないので止める。"""
+        with (
+            _salesforce([_response(json_body=[{"id": "A0", "success": True}])]) as (client, _, _),
+            pytest.raises(SalesforceError, match="2 件のはずが 1 件"),
+        ):
+            client.insert_many("Account", [{"Name": "a"}, {"Name": "b"}])
+
+    def test_insert_many_with_no_records_sends_nothing(self):
+        with _salesforce([]) as (client, session, _):
+            assert client.insert_many("Account", []) == []
+            with dry_run():
+                assert client.insert_many("Account", []) == []
+        session.request.assert_not_called()
+
     def test_get_strips_attributes(self):
         body = {"Id": "001xx", "Name": "取引先", "attributes": {"type": "Account"}}
         with _salesforce([_response(json_body=body)]) as (client, _, _):
@@ -745,6 +808,7 @@ class TestSalesforceCrud:
         "operation",
         [
             lambda sf: sf.insert("Account", {"Name": "取引先"}),
+            lambda sf: sf.insert_many("Account", [{"Name": "取引先"}]),
             lambda sf: sf.update("Account", "001xx", {"Name": "取引先"}),
             lambda sf: sf.upsert("Account", "ExternalId__c", {"ExternalId__c": "A1"}),
             lambda sf: sf.delete("Account", "001xx"),

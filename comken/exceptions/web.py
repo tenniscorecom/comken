@@ -106,6 +106,33 @@ class SalesforceRequestError(SalesforceError):
         self.detail = detail
 
 
+class SalesforceInsertError(SalesforceError):
+    """まとめて作ったレコードの一部が作れなかった
+
+    作れたレコードはそのまま残る（1 件の失敗で全部を取り消さない）。どの行がなぜ失敗したかは
+    メッセージに出る。作れたレコードの Id は ``record_ids``（入力と同じ順、失敗した行は ``""``）、
+    失敗した行は ``failures``（入力の 0 始まりの位置と理由）で受け取れる。
+
+    発生箇所: comken.toolbox.salesforce.SalesforceBase.insert_many()
+
+    対処:
+        メッセージに出た行の値を直し、失敗した行だけをもう一度作る（作れた行を作り直すと二重になる）
+    """
+
+    def __init__(
+        self, object_name: str, record_ids: list[str], failures: list[tuple[int, str]]
+    ) -> None:
+        lines = "\n".join(f"  {index + 1} 件目: {reason}" for index, reason in failures[:10])
+        more = f"\n  ほか {len(failures) - 10} 件" if len(failures) > 10 else ""
+        super().__init__(
+            f"{object_name} を {len(record_ids)} 件作ろうとして、{len(failures)} 件作れませんでした"
+            f"（{len(record_ids) - len(failures)} 件は作成済み）。\n{lines}{more}\n"
+            "作れた行は残っています。失敗した行だけを直して作り直してください。"
+        )
+        self.record_ids = record_ids
+        self.failures = failures
+
+
 class SalesforceReportTruncatedError(SalesforceError):
     """レポートが上限の 2000 行で切れた（**全件ではない**）
 
