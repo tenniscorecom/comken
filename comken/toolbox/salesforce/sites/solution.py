@@ -37,7 +37,7 @@ class Solution(SalesforceBase):
     DISPLAY_NAME = "Solution 組織"
 
     # この組織のサンドボックス。Solution(sandbox=True) でつなぐ。
-    # URL は「<組織>--<サンドボックス名>.sandbox」の形になる。
+    # URL はサンドボックスにログインしたときの My Domain をそのまま書く。
     # TODO: 配置するときに実際の URL へ置き換える
     SANDBOX_DOMAIN_URL = "https://example--sandbox.sandbox.my.salesforce.com"
     # DPAPI には solution_sandbox_client_id などで入る
