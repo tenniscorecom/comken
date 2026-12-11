@@ -5,7 +5,7 @@ import pytest
 from comken.exceptions import SalesforceAuthError
 from comken.toolbox.salesforce.auth.oauth_redirect import parse_redirect_url
 
-_CALLBACK_URL = "http://localhost:8080/callback"
+_CALLBACK_URL = "http://localhost:8080/auth/callback"
 
 
 class TestParseRedirectUrl:
