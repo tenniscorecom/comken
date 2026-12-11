@@ -564,6 +564,72 @@ class TestFolderPageMove:
             page.move("報告書.txt", ["2026年"])
 
 
+class _FakeFolder:
+    """``Box.upload()`` が使うフォルダ画面の代用。開いた順と作った名前を記録する。"""
+
+    def __init__(self, folder_id: str, log: list[str]) -> None:
+        self.folder_id = folder_id
+        self.log = log
+
+    def create_folder(self, name: str) -> BoxItem:
+        self.log.append(f"create:{self.folder_id}/{name}")
+        return BoxItem(id=f"{self.folder_id}/{name}", name=name, kind="folder")
+
+    def upload(self, path: Path) -> BoxItem:
+        self.log.append(f"upload:{self.folder_id}/{path.name}")
+        return BoxItem(id="999", name=path.name, kind="file")
+
+
+class TestBoxUpload:
+    """Box.upload() — フォルダ名でたどって置く。"""
+
+    @staticmethod
+    def _box(monkeypatch: pytest.MonkeyPatch) -> tuple[Box, list[str]]:
+        log: list[str] = []
+        box = Box()
+
+        def _go_folder(folder_id: str = "0") -> _FakeFolder:
+            log.append(f"go:{folder_id}")
+            return _FakeFolder(folder_id, log)
+
+        monkeypatch.setattr(box, "go_folder", _go_folder)
+        return box, log
+
+    def test_walks_from_all_files_creating_folders_then_uploads(self, tmp_path, monkeypatch):
+        source = tmp_path / "報告.xlsx"
+        source.write_bytes(b"x")
+        box, log = self._box(monkeypatch)
+
+        item = box.upload(source, ["2026年", "12月"])
+
+        assert log == [
+            "go:0",
+            "create:0/2026年",
+            "go:0/2026年",
+            "create:0/2026年/12月",
+            "go:0/2026年/12月",
+            "upload:0/2026年/12月/報告.xlsx",
+        ]
+        assert item == BoxItem(id="999", name="報告.xlsx", kind="file")
+
+    def test_empty_destination_uploads_to_all_files(self, tmp_path, monkeypatch):
+        source = tmp_path / "報告.xlsx"
+        source.write_bytes(b"x")
+        box, log = self._box(monkeypatch)
+
+        box.upload(source, [])
+
+        assert log == ["go:0", "upload:0/報告.xlsx"]
+
+    def test_missing_file_stops_before_creating_folders(self, tmp_path, monkeypatch):
+        box, log = self._box(monkeypatch)
+
+        with pytest.raises(BrowserError, match="見つかりません"):
+            box.upload(tmp_path / "無い.xlsx", ["2026年"])
+
+        assert log == []
+
+
 class _HeadlessOptions(BoxBrowserOptions):
     """HEADLESS で起動したときの起動オプション。"""
 

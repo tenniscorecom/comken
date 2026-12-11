@@ -86,8 +86,11 @@ def _same_name_file_error(name: str) -> BrowserError:
     )
 
 
-def _upload_source_not_found_error(path: Path) -> BrowserError:
-    """``BrowserError`` の「アップロードするファイルが無い」文言。"""
+def upload_source_not_found_error(path: Path) -> BrowserError:
+    """``BrowserError`` の「アップロードするファイルが無い」文言。
+
+    ``Box.upload()`` も、フォルダを作り始める前に同じ確認をするので公開している。
+    """
     return BrowserError(
         f"アップロードするファイルが見つかりません: {path}\n"
         "次を確認してください:\n"
@@ -373,7 +376,7 @@ class FolderPage(AppPage):
             BrowserError: ファイルが見つからない場合、一覧に現れない場合。
         """
         if not path.is_file():
-            raise _upload_source_not_found_error(path)
+            raise upload_source_not_found_error(path)
 
         # 同名のファイルが既にあるかを先に確かめる（確認ダイアログを出すか
         # どうかの判断に使う）

@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from comken.exceptions import BrowserError, LoginFailedError
@@ -34,7 +36,7 @@ from comken.toolbox.browser import BrowserOptions, SiteBase
 if TYPE_CHECKING:
     from comken.toolbox.browser.management import BrowserSession
     from comken.toolbox.browser.sites.box.pages.file_page import FilePage
-    from comken.toolbox.browser.sites.box.pages.folder_page import FolderPage
+    from comken.toolbox.browser.sites.box.pages.folder_page import BoxItem, FolderPage
     from comken.toolbox.browser.sites.box.pages.login_page import LoginPage
 
 logger = logging.getLogger(__name__)
@@ -111,6 +113,37 @@ class Box(SiteBase):
         from comken.toolbox.browser.sites.box.pages.file_page import FilePage
 
         return self.to(FilePage).go(f"/file/{file_id}")
+
+    def upload(self, path: Path, destination: Sequence[str]) -> BoxItem:
+        """ローカルのファイルを、フォルダ名でたどった Box のフォルダへ置く。
+
+        「すべてのファイル」から ``destination`` のフォルダを順に開き、無いフォルダは
+        その場で作る。同じ名前のファイルが既にあれば、新しいバージョンとして置く
+        （``FolderPage.upload()`` と同じ）。
+
+        Args:
+            path: 置くローカルのファイル。
+            destination: 置き場所を「すべてのファイル」から順にたどるフォルダ名の並び
+                （例: ``["2026年", "12月"]``）。空なら「すべてのファイル」の直下に置く。
+
+        Returns:
+            置いたファイルの項目。
+
+        Raises:
+            BrowserError: ファイルが無い場合（フォルダを作る前に止める）、途中に同じ名前の
+                ファイルがあってフォルダを作れない場合、アップロードした項目が一覧に現れない場合。
+        """
+        from comken.toolbox.browser.sites.box.pages.folder_page import (
+            upload_source_not_found_error,
+        )
+
+        if not path.is_file():
+            raise upload_source_not_found_error(path)
+        folder = self.go_folder()
+        for name in destination:
+            folder = self.go_folder(folder.create_folder(name).id)
+        logger.info("Boxへ置きます: %s → %s", path, " / ".join(destination) or "すべてのファイル")
+        return folder.upload(path)
 
     def login(
         self,
