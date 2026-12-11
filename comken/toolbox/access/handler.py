@@ -20,7 +20,6 @@ from comken.core.encoding import CP932, code_page
 from comken.core.files.base import FileBase
 from comken.core.files.ops import remove_local_copy, remove_stale_local_copies
 from comken.core.timer import measure
-from comken.core.types import Row
 from comken.exceptions import AccessError, ComkenFileNotFoundError
 from comken.runtime import dry_run_log, is_dry_run
 
@@ -238,7 +237,7 @@ class AccessDatabase(FileBase):
             codepage,
         )
 
-    def iter_rows(self, source: str) -> Iterator[Row]:
+    def iter_rows(self, source: str) -> Iterator[dict[str, Any]]:
         """テーブルまたはクエリを辞書で1行ずつ返すジェネレータ。
 
         COM 往復を減らすため小さなバッチで取得する。数十万件を ``list`` にすると

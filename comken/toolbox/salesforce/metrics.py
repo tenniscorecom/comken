@@ -18,7 +18,6 @@ from pathlib import Path
 import pandas as pd
 
 from comken.core.dates import now
-from comken.core.types import Value
 from comken.toolbox.csv import CSV
 
 logger = logging.getLogger(__name__)
@@ -175,7 +174,7 @@ class APIMetrics:
         columns: list[str] = list(CSV_HEADERS)
 
         # 列名は CSV_HEADERS と同じ順で対応させる（見出しを二重に書かない）
-        rows: list[dict[str, Value]] = [
+        rows: list[dict[str, str | int]] = [
             dict(
                 zip(
                     CSV_HEADERS,

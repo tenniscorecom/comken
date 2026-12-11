@@ -88,6 +88,7 @@
 63. 表をテーブル名だけで読み書きできるようにし、COM で読んだ値を openpyxl とそろえた（2026-12-09）
 64. ローカルコピーは、Office が手放すのを待ってから消すことにした（2026-12-10）
 65. 表を Table から pandas の DataFrame に移す（2026-12-10）
+66. `Row` と `core/types.py` を消した（2026-12-11）
 
 ## 1. 設定と非機密情報の扱い
 
@@ -1089,7 +1090,7 @@ MATRIX 1 段 × 1 段 / SUMMARY での `groupingsAcross: {"groupings": []}` /
 
 ## 32. 表の「行」に名前を付けた（Row）（2026-10-15）
 
-> 65 章で `Table` を消した。`Row` は、`iter_rows()` のように 1 行ずつ返す API の 1 行の名前として残っている。
+> **65 章で `Table` を消し、66 章で `Row` も消した。** 判断の経緯として残す。
 
 `Table` から行を取り出す API の注釈が、`dict[str, Any]` だったり `dict[str, str]` だったり、
 `transfer.py` だけの `Row` だったりして、そろっていなかった。表全体は `Table`、1 行は `Row`
@@ -1252,6 +1253,8 @@ NFKC は元に戻せない変換なので、Table に入れる時点では行わ
 `ComkenError` のサブクラスも同じ形の表にするので、プロジェクトのエラーも docstring が正本になる。
 
 ## 43. 共通の型の名前を `core/types.py` に集めた（2026-10-17）
+
+> **66 章で `core/types.py` ごと消した。** 判断の経緯として残す。
 
 注釈に使う型が散らばっていた。`Value`（セルの値）は CSV・Excel のテーブル・Excel のブックの 3 か所で
 別々に定義され、CSV は `datetime` を含まず Excel は含むなど、内容もずれていた。`types=` の
@@ -1717,3 +1720,14 @@ DataFrame を受け取る関数として作る。
 comken に残すのは pandas に無いものだけ: 文字コードの判定、列名の重複チェック（`pd.read_csv` は重複した
 列名を `A.1` と黙って直す）、dry-run、既存の Excel テーブルへ書式を残したまま書き戻す処理、COM での
 再計算とマクロ実行。
+
+## 66. `Row` と `core/types.py` を消した（2026-12-11）
+
+`Row`（`dict[str, Any]` の別名）は、表全体の `Table` に対して 1 行を呼ぶ名前として作った（32 章）。
+65 章で表が DataFrame になると、1 行は pandas の Series か `to_dict("records")` の辞書で、`Row` と
+呼ぶ理由がなくなった。残っていた使い道は `iter_rows()` 2 つの戻り値の注釈だけで、利用側の
+プロジェクトには使っているところが無かった。別名を覚えさせるより `dict[str, Any]` と書く方が読める。
+
+`Row` を消すと、`core/types.py` に残るのは `Value` だけで、使うのも `salesforce/metrics.py` の 1 か所
+だった。43 章の「複数のモジュールで使う型だけを置く」に当たらないので、`metrics.py` の注釈を
+`dict[str, str | int]` に直し、`core/types.py` ごと消した。

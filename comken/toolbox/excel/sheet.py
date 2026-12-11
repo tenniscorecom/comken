@@ -18,7 +18,6 @@ from openpyxl.worksheet.table import TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
 from comken.core.columns import col_to_num, num_to_col
-from comken.core.types import Row
 from comken.exceptions import (
     ExcelError,
     InvalidColumnError,
@@ -483,7 +482,7 @@ class Sheet:
         self._excel._mark_dirty()
         logger.debug("freeze_panes: sheet=%s cell=%s", self._worksheet.title, cell)
 
-    def iter_rows(self, *, header_row: int = 1) -> Iterator[Row]:
+    def iter_rows(self, *, header_row: int = 1) -> Iterator[dict[str, Any]]:
         """シートの行を 1 行ずつ ``{列名: 値}`` の dict で返すイテレーター。
 
         ``read_range`` / ``read`` と違ってファイル全体をメモリに展開しないため、
@@ -615,7 +614,7 @@ class Sheet:
         formula_iter: Iterator[tuple[Any, ...]],
         headers: list[str],
         data_min_row: int,
-    ) -> Iterator[Row]:
+    ) -> Iterator[dict[str, Any]]:
         """データ行を 1 行ずつ ``dict`` で ``yield`` する。
 
         ``workbook`` / ``formula_workbook`` は ``iter_rows()`` が開いたまま
