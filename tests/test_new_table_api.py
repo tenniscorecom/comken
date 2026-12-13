@@ -205,7 +205,7 @@ def test_excel_create_table_uses_start_cell_and_its_actual_ref(tmp_path) -> None
         sheet._worksheet["A1"] = "unrelated"
         table = sheet.create_table("PY_T_items", Table(["id"], [{"id": 1}]), "C3")
         assert sheet._worksheet.tables["PY_T_items"].ref == "C3:C4"
-        assert table.read() == [{"id": "1"}]
+        assert table.read() == [{"id": 1}]
 
 
 def test_table_public_rows_are_copies_and_duplicate_keys_raise() -> None:

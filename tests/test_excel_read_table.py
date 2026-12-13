@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.table import Table as OpenPyXLTable
 
 from comken.core.table import Table
@@ -38,8 +38,8 @@ class TestOpenpyxl:
         _make_book(path)
 
         with Excel(path, read_only=True) as excel:
-            assert excel.read_table("クエリ1") == [{"ID": "1001", "名前": "山田"}]
-            assert excel.read_table("PY_T_顧客") == [{"ID": "1001", "担当": "佐藤"}]
+            assert excel.read_table("クエリ1") == [{"ID": 1001, "名前": "山田"}]
+            assert excel.read_table("PY_T_顧客") == [{"ID": 1001, "担当": "佐藤"}]
 
     def test_same_result_as_sheet_table_read(self, tmp_path) -> None:
         path = tmp_path / "book.xlsx"
@@ -61,6 +61,68 @@ class TestOpenpyxl:
         assert "PY_T_顧客" in message
 
 
+# Excel のセルの日時はタイムゾーンを持たない
+_BILLED_AT = datetime(2026, 12, 1)  # noqa: DTZ001
+
+
+class TestCellTypes:
+    """``types=`` に無い列も、セルの値の型のまま返す。"""
+
+    def _make(self, path: Path) -> None:
+        workbook = Workbook()
+        sheet = workbook.active
+        assert sheet is not None
+        sheet.title = "PY_請求"
+        sheet.append(["請求番号", "請求額", "率", "請求日", "入金日", "顧客"])
+        sheet.append([1001, 50000, 0.1, _BILLED_AT, None, "山田"])
+        sheet.add_table(OpenPyXLTable(displayName="PY_T_請求", ref="A1:F2"))
+        workbook.save(path)
+
+    def test_numbers_and_dates_keep_their_type(self, tmp_path) -> None:
+        path = tmp_path / "book.xlsx"
+        self._make(path)
+
+        with Excel(path, read_only=True) as excel:
+            by_name = excel.read_table("PY_T_請求").to_rows()[0]
+            by_sheet = excel.sheet("PY_請求").table().read().to_rows()[0]
+
+        for row in (by_name, by_sheet):
+            # 50000 == 50000.0 なので、値だけでなく型も確かめる
+            assert [type(row[name]) for name in ("請求番号", "請求額", "率", "請求日")] == [
+                int,
+                int,
+                float,
+                datetime,
+            ]
+            assert row["請求日"] == _BILLED_AT
+            assert row["入金日"] == ""
+            assert row["顧客"] == "山田"
+
+    def test_types_still_convert_listed_columns(self, tmp_path) -> None:
+        path = tmp_path / "book.xlsx"
+        self._make(path)
+
+        with Excel(path, read_only=True, types={"請求番号": str}) as excel:
+            row = excel.read_table("PY_T_請求").to_rows()[0]
+
+        assert row["請求番号"] == "1001"
+        assert type(row["請求額"]) is int
+
+    def test_read_then_write_back_keeps_numbers_as_numbers(self, tmp_path) -> None:
+        """読んで書き戻しても、数値のセルが「文字列として保存された数値」にならない。"""
+        path = tmp_path / "book.xlsx"
+        self._make(path)
+
+        with Excel(path) as excel:
+            table = excel.read_table("PY_T_請求")
+            excel.replace_table("PY_T_請求", table)
+
+        workbook = load_workbook(path)
+        sheet = workbook["PY_請求"]
+        assert [type(cell.value) for cell in sheet[2][:4]] == [int, int, float, datetime]
+        workbook.close()
+
+
 class TestWriteByName:
     def test_replace_table_finds_sheet_by_table_name(self, tmp_path) -> None:
         path = tmp_path / "book.xlsx"
@@ -69,7 +131,7 @@ class TestWriteByName:
         with Excel(path) as excel:
             excel.replace_table("PY_T_顧客", Table(["ID", "担当"], [{"ID": 2001, "担当": "高橋"}]))
         with Excel(path, read_only=True) as excel:
-            assert excel.read_table("PY_T_顧客") == [{"ID": "2001", "担当": "高橋"}]
+            assert excel.read_table("PY_T_顧客") == [{"ID": 2001, "担当": "高橋"}]
 
     def test_append_table_adds_rows(self, tmp_path) -> None:
         path = tmp_path / "book.xlsx"
@@ -136,7 +198,7 @@ def _com_excel(tmp_path, handler: ExcelCOMHandler, *, types=None) -> Excel:
 
 class TestCom:
     def test_reads_like_openpyxl(self, tmp_path) -> None:
-        """COM の 1001.0 は openpyxl と同じ "1001" になり、空の行は除かれる。"""
+        """COM の 1001.0 は openpyxl と同じ int の 1001 になり、空の行は除かれる。"""
         handler = _com_handler_with_tables(
             _fake_list_object(
                 "顧客",
@@ -146,7 +208,9 @@ class TestCom:
 
         result = _com_excel(tmp_path, handler).read_table("顧客")
 
-        assert result == [{"ID": "1001", "名前": "山田", "金額": "1.5"}]
+        assert result == [{"ID": 1001, "名前": "山田", "金額": 1.5}]
+        # 1001 == 1001.0 は True なので、int にそろったことは型で確かめる
+        assert type(result.to_rows()[0]["ID"]) is int
 
     def test_typed_column_gets_int_not_float(self, tmp_path) -> None:
         handler = _com_handler_with_tables(_fake_list_object("顧客", (("ID",), (1001.0,))))

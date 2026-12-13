@@ -1026,7 +1026,8 @@ class Excel:
         テーブル名はブック全体で重複しないので、シート名は要らない。
         ``engine="openpyxl"`` でも ``engine="com"`` でも同じ書き方・同じ値で読める
         （COM の ``1001.0`` は ``1001`` に、日時はタイムゾーンなしにそろえる）。
-        値の規則は ``Sheet.table(name).read()`` と同じ（``types`` に無い列は文字列）。
+        値の規則は ``Sheet.table(name).read()`` と同じ（セルの値のまま、空は ``""``、
+        ``types`` の列だけ変換）。
 
         書き込むときは ``replace_table`` / ``append_table`` / ``write`` を使う。
 

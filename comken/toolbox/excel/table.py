@@ -106,8 +106,8 @@ def table_from_rows(rows: Sequence[tuple[Any, ...]], types: TypeMap, label: str)
 
     - 見出しに空のセル・重複があれば ``ExcelError``
     - 全部空の行は除く
-    - ``types`` にある列は値をそのまま渡して変換し、それ以外の列は ``str`` にする
-      （空は ``""``）
+    - 値はセルのまま（数値は数値、日付は ``datetime``）。空のセルは ``""``。
+      ``types`` にある列だけ変換関数を通す
 
     Args:
         rows: 見出し行を含む行のリスト。
@@ -127,7 +127,7 @@ def table_from_rows(rows: Sequence[tuple[Any, ...]], types: TypeMap, label: str)
         raise ExcelError(_duplicate_header_message(duplicate_headers))
     result = [
         {
-            str(header): ("" if value is None else value if str(header) in types else str(value))
+            str(header): ("" if value is None else value)
             for header, value in zip(headers, row, strict=True)
         }
         for row in rows[1:]

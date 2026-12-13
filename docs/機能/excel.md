@@ -43,7 +43,7 @@ with Excel("重い.xlsx", engine="com", local_copy=False) as excel:
 | | `read_table("名前")` | `read("シート名")` |
 |---|---|---|
 | 読む範囲 | テーブルの範囲だけ（表の外のタイトル行などは混ざらない） | シートの使用範囲全体 |
-| 値 | `types=` に無い列は文字列（`Sheet.table().read()` と同じ） | セルの値のまま |
+| 値 | セルの値のまま（空は `""`、`types=` の列だけ変換。`Sheet.table().read()` と同じ） | セルの値のまま |
 | engine | openpyxl / COM の両方で同じ | openpyxl / COM の両方で同じ |
 
 - COM は整数も `1001.0` で返し、日時にタイムゾーンが付くが、`Excel` は openpyxl で読んだときと同じ
