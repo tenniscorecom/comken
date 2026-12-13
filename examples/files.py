@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 
 from comken.core.dates import date_in_name, today
-from comken.core.files import copy_file, move_file, unzip, zip_files
+from comken.core.files import copy_file, delete_file, move_file, unzip, zip_files
 from comken.core.logger import setup_local_logging
 
 HERE = Path(__file__).parent
@@ -47,6 +47,9 @@ def main() -> None:
     moved = move_file(dated_files[1], archive_folder / dated_files[1].name)
     logger.info("コピー: %s / 移動: %s", copied.name, moved.name)
 
+    # zip_files は同じ名前の zip を上書きせずに止める（前にまとめた中身を消さないため）。
+    # このサンプルは何度でも動かせるよう、前回の zip を先に消す
+    delete_file(ARCHIVE_PATH, missing_ok=True)
     zip_files([copied, moved], ARCHIVE_PATH)
     unzip(ARCHIVE_PATH, extract_folder)
     logger.info("zip: %s / 展開: %s", ARCHIVE_PATH, extract_folder)

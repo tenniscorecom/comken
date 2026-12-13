@@ -10,6 +10,7 @@ import logging
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from itertools import pairwise
+from operator import itemgetter
 from typing import TYPE_CHECKING, Any, Self
 
 from comken.core.table.hierarchy import (
@@ -380,6 +381,69 @@ class Table:
             for value, rows in grouped.items()
         }
         logger.debug("Table group_by: %s で %d グループ", key, len(result))
+        return result
+
+    def sort_by(self, *columns: str, desc: bool = False) -> Table:
+        """列の値で並べ替えた、新しい Table を返す。元の Table は変えない。
+
+        複数の列を渡すと、左の列から順に比べる（1 列目が同じ行は 2 列目で比べる）。
+        ``desc=True`` で、渡した列をすべて大きい順にする。同じ値の行は元の順のまま。
+
+        **空（``""`` と ``None``）の行は、小さい順でも大きい順でも最後に置く。**
+        Table は空を ``""`` で持つので、整数の列に空欄があると ``sorted()`` は
+        ``TypeError`` で止まる。それを避けるのがこのメソッドの役目。
+        文字列は文字コードの順に並ぶ（Excel の五十音順の並べ替えとは違う）。
+
+        Args:
+            *columns: 並べ替えに使う列名（1 つ以上）。
+            desc: ``True`` で大きい順。既定は小さい順。
+
+        Returns:
+            並べ替えた新しい ``Table``（列と ``types`` は同じ）。
+
+        Raises:
+            TableError: 列名を 1 つも渡していない。または、空でない値の型が混ざっていて
+                比べられない（例: 文字列の ``"100"`` と数値の ``100``）。
+            TableColumnNotFoundError: 列が無い。
+
+        Example:
+            >>> table = Table(
+            ...     ["担当", "金額"],
+            ...     [
+            ...         {"担当": "A", "金額": 300},
+            ...         {"担当": "B", "金額": ""},
+            ...         {"担当": "C", "金額": 100},
+            ...     ],
+            ... )
+            >>> table.sort_by("金額").column("担当")
+            ['C', 'A', 'B']
+            >>> table.sort_by("金額", desc=True).column("担当")
+            ['A', 'C', 'B']
+        """
+        if not columns:
+            raise TableError(
+                "sort_by() に並べ替える列名が渡されていません。"
+                '\n対処: table.sort_by("列名") のように 1 つ以上渡してください。'
+            )
+        self._check_columns(columns)
+        rows = list(self._rows)
+        # 右の列から順に安定な並べ替えを重ねると、左の列ほど優先される
+        for column in reversed(columns):
+            filled = [row for row in rows if not _is_blank(row[column])]
+            blank = [row for row in rows if _is_blank(row[column])]
+            try:
+                filled.sort(key=itemgetter(column), reverse=desc)
+            except TypeError as exc:
+                # 値そのものは顧客情報のことがあるので出さず、型の名前だけ示す
+                type_names = ", ".join(sorted({type(row[column]).__name__ for row in filled}))
+                raise TableError(
+                    f"列「{column}」の値の型が混ざっていて並べ替えできません（{type_names}）。"
+                    "\n対処: map_column() で型をそろえてから並べ替えてください"
+                    f'（例: table.map_column("{column}", str)）。'
+                ) from exc
+            rows = filled + blank
+        result = Table._from_normalized_rows(self.columns, rows, types=self.types)
+        logger.debug("Table sort_by: %s で %d 行を並べ替えた", list(columns), len(result))
         return result
 
     def concat(self, other: Table) -> Table:
@@ -848,6 +912,14 @@ class Table:
 
 
 # ── 内部ヘルパー：``print(table)`` の表示 ──────────────────────────────────
+
+
+def _is_blank(value: object) -> bool:
+    """並べ替えで「空」とみなす値か。
+
+    Table の空は ``""`` だが、``types=`` の変換関数が ``None`` を返すこともある。
+    """
+    return value is None or value == ""
 
 
 def _short_repr(value: object) -> str:

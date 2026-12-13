@@ -490,6 +490,21 @@ class TestZipFolder:
 
         assert zip_folder(folder) == tmp_path / "売上 v1.2.zip"
 
+    def test_existing_zip_is_not_overwritten(self, tmp_path):
+        """同じ名前の zip があれば止め、前の中身を残す。"""
+        folder = tmp_path / "2026-10"
+        folder.mkdir()
+        (folder / "late.csv").write_text("late", encoding="utf-8")
+        dst = tmp_path / "2026-10.zip"
+        with zipfile.ZipFile(dst, "w") as zf:
+            zf.writestr("first.csv", "first")
+
+        with pytest.raises(FileExistsError, match="delete_file"):
+            zip_folder(folder)
+
+        with zipfile.ZipFile(dst) as zf:
+            assert zf.namelist() == ["first.csv"]
+
 
 class TestZipFiles:
     """zip_files のテスト。"""
@@ -535,6 +550,20 @@ class TestZipFiles:
 
         with pytest.raises(ValueError, match="同じ名前"):
             zip_files([first, second], tmp_path / "out.zip")
+
+    def test_existing_zip_is_not_overwritten(self, tmp_path):
+        """同じ名前の zip があれば止め、前の中身を残す（まとめて消す流れで二度目を流した場合）。"""
+        late = tmp_path / "late.csv"
+        late.write_text("late", encoding="utf-8")
+        dst = tmp_path / "2026-10.zip"
+        with zipfile.ZipFile(dst, "w") as zf:
+            zf.writestr("first.csv", "first")
+
+        with pytest.raises(FileExistsError, match="delete_file"):
+            zip_files([late], dst)
+
+        with zipfile.ZipFile(dst) as zf:
+            assert zf.namelist() == ["first.csv"]
 
 
 class TestUnzip:

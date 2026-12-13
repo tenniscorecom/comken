@@ -295,6 +295,13 @@ class ExcelTable:
             for col_name in passed_columns:
                 col_num = existing_col_by_name[col_name]
                 self._worksheet.cell(row=row_number, column=col_num, value=row.get(col_name, ""))
+        if not rows_list:
+            # Excel のテーブルは見出しの下に 1 行を残す（下の new_max_row）。その行の値を
+            # 消さないと、0 件の日にも前回の 1 行目が読めてしまう。数式列の式は、次に行が
+            # 増えたときの元になるので残す
+            for col_name in passed_columns:
+                col_num = existing_col_by_name[col_name]
+                self._worksheet.cell(row=min_row + 1, column=col_num).value = None
 
         # 数式列の埋め込み・クリア
         self._fill_formula_columns(

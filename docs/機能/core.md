@@ -19,6 +19,7 @@
 | 表から表へ転記する | `Table.transfer_from` | `comken.core.table` |
 | 2 つの表をキーで突合し、一致・不一致に分ける | `Table.match` | `comken.core.table` |
 | 列の値をまとめて変える（2 倍・10 桁 0 埋め等） | `Table.map_column` / `zero_pad` | `comken.core.table` / `comken.core.text` |
+| 列の値で並べ替える（空欄は最後） | `Table.sort_by` | `comken.core.table` |
 | 秒数を待つ・条件を満たすまで待つ | `wait_seconds` / `wait_until` | `comken.core.wait` |
 | ファイルが来るまで待つ・書き終わるまで待つ | `wait_for_file` / `wait_until_stable` | `comken.core.wait` |
 | セルの値を日付にする | `parse_cell_date` | `comken.core.dates` |
@@ -461,6 +462,10 @@ zip_files(["a.xlsx", "b.csv"], r"C:\作業\提出用.zip")
 unzip(r"C:\作業\data.zip")                           # → C:\作業\data\ に展開
 ```
 
+`zip_folder` / `zip_files` は、**同じ名前の zip があれば上書きせずに `FileExistsError` で止める**。
+「月ごとにまとめてから元のファイルを消す」流れで、遅れて届いた分をもう一度まとめると、前の中身が
+消えて戻せないため。上書きしてよいときは、先に `delete_file(パス, missing_ok=True)` で消す。
+
 ---
 
 ## 表データ（`Table`） — よく使う操作
@@ -647,6 +652,21 @@ padded = table.map_column("顧客ID", lambda value: zero_pad(value, 10))  # 1001
 - `zero_pad` は空欄を空欄のまま返す（`"0000000000"` という別のキーにしない）。Excel の `1001.0` は `1001` として扱う
 - 関数がエラーになったら `TableError`（何件目・列名・値が出る）。関数が `None` を返したら `""`
 - その列の `types=` の変換関数は結果に引き継がない（他の列はそのまま）
+
+### `Table.sort_by()`（並べ替え）
+
+列の値で並べ替えた新しい `Table` を返す。元の `Table` は変えない。
+
+```python
+ranking = summary.sort_by("金額合計", desc=True)     # 大きい順
+by_branch = sales.sort_by("支店", "日付")             # 支店ごとに、日付の順
+```
+
+- **空欄（`""` / `None`）は、小さい順でも大きい順でも最後**。Table は空を `""` で持つので、
+  Excel から読んだ整数の列に空欄があると、組み込みの `sorted()` は `TypeError` で止まる
+- 複数の列は左が優先。`desc=True` は渡した列すべてを大きい順にする。同じ値の行は元の順のまま
+- 空でない値に型が混ざる（文字列の `"100"` と数値の `100`）と `TableError`。`map_column` で型をそろえる
+- 文字列は文字コードの順（Excel の五十音順の並べ替えとは違う）
 
 ---
 

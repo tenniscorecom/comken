@@ -91,6 +91,51 @@ def test_replace_with_empty_rows_raises_when_omitting_non_formula_column(
         assert table._worksheet["B3"].value == "B"
 
 
+def test_write_with_empty_table_clears_previous_rows(tmp_path) -> None:
+    """前回 2 行あったテーブルを 0 行の表で書き直すと、前回の行が読めなくなる。
+
+    Excel のテーブルは見出しの下に 1 行を残すので、その行の値も消さないと
+    「前回の 1 行目」が残り、0 件の日にも前日の結果が読めてしまう。
+    """
+    path = tmp_path / "report.xlsx"
+    columns = ["請求番号", "顧客ID"]
+    rows = [{"請求番号": "INV1", "顧客ID": "1099"}, {"請求番号": "INV2", "顧客ID": "1099"}]
+    with Excel(path) as excel:
+        excel.write("PY_未登録", "PY_T_未登録", Table(columns, rows))
+    with Excel(path) as excel:
+        excel.write("PY_未登録", "PY_T_未登録", Table(columns, []))
+
+    with Excel(path, read_only=True) as excel:
+        assert len(excel.read_table("PY_T_未登録")) == 0
+    with Excel(path) as excel:
+        worksheet = excel.sheet("PY_未登録").table()._worksheet
+        # 見出しは残り、残した 1 行は空、その下も空
+        assert [worksheet["A1"].value, worksheet["B1"].value] == columns
+        assert [worksheet["A2"].value, worksheet["B2"].value] == [None, None]
+        assert [worksheet["A3"].value, worksheet["B3"].value] == [None, None]
+
+
+def test_replace_with_empty_table_keeps_formula_in_remaining_row(tmp_path) -> None:
+    """0 行で置き換えても、数式列の式は残した 1 行に残す（次に行が増えたときの元になる）。"""
+    path = tmp_path / "formula.xlsx"
+    with Excel(path) as excel:
+        table = excel.create_sheet("PY_Users").create_table(
+            "PY_T_Users", Table(["id", "金額"], [{"id": 1, "金額": 100}, {"id": 2, "金額": 200}])
+        )
+        worksheet = table._worksheet
+        worksheet["C1"] = "税込"
+        worksheet["C2"] = "=B2*1.1"
+        worksheet["C3"] = "=B3*1.1"
+        worksheet.tables["PY_T_Users"].ref = "A1:C3"
+
+        table.replace(Table(["id", "金額"], []))
+
+        assert [worksheet["A2"].value, worksheet["B2"].value] == [None, None]
+        assert worksheet["C2"].value == "=B2*1.1"
+        assert worksheet["C3"].value is None
+        assert worksheet.tables["PY_T_Users"].ref == "A1:C2"
+
+
 def test_replace_with_empty_list_raises(tmp_path) -> None:
     """``replace([])`` で空リストを渡したときは列無しの Table として例外。"""
     path = tmp_path / "keep_headers.xlsx"

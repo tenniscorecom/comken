@@ -23,19 +23,21 @@ def zip_folder(folder: str | Path, dst: str | Path | None = None) -> Path:
     Args:
         folder: 圧縮するフォルダ。
         dst: 出力する zip のパス。省略するとフォルダの隣に「フォルダ名.zip」。
-             親フォルダがなければ自動作成される。既存の zip は上書きされる。
+             親フォルダがなければ自動作成される。
 
     Returns:
         作成した zip のパス。
 
     Raises:
         FileNotFoundError: folder が存在しない場合。
+        FileExistsError: dst がすでにある場合（上書きしない）。
     """
     folder = Path(folder)
     if not folder.is_dir():
         logger.debug("zip_folder 失敗: フォルダが存在しません: %s", folder)
         raise FileNotFoundError(f"フォルダが見つかりません: {folder}")
     dst = Path(dst) if dst else folder.parent / f"{folder.name}.zip"
+    _ensure_zip_absent(dst)
     # 出力先の親フォルダはここで用意する。atomic_write は勝手に作らない
     dst.parent.mkdir(parents=True, exist_ok=True)
     logger.debug("zip_folder 開始: src=%s, dst=%s", folder, dst)
@@ -70,6 +72,7 @@ def zip_files(files: Sequence[str | Path], dst: str | Path) -> Path:
     Raises:
         FileNotFoundError: files の中に存在しないファイルがある場合。
         ValueError: zip 内で同じ名前になるファイルが複数ある場合。
+        FileExistsError: dst がすでにある場合（上書きしない）。
     """
     paths = [Path(file) for file in files]
     for path in paths:
@@ -88,6 +91,7 @@ def zip_files(files: Sequence[str | Path], dst: str | Path) -> Path:
         )
 
     dst = Path(dst)
+    _ensure_zip_absent(dst)
     # 出力先の親フォルダはここで用意する。atomic_write は勝手に作らない
     dst.parent.mkdir(parents=True, exist_ok=True)
     logger.debug("zip_files 開始: %d ファイル, dst=%s", len(paths), dst)
@@ -100,6 +104,22 @@ def zip_files(files: Sequence[str | Path], dst: str | Path) -> Path:
             zf.write(path, path.name)
     logger.debug("zip_files 完了: %d ファイル追加, dst=%s", len(paths), dst)
     return dst
+
+
+def _ensure_zip_absent(dst: Path) -> None:
+    """``dst`` がすでにあれば止める。
+
+    「まとめてから元のファイルを消す」使い方で同じ名前の zip を上書きすると、
+    前にまとめた中身が消えて戻せない。上書きしたいときは、呼び出し側が先に消す。
+    """
+    if dst.exists():
+        logger.debug("zip 作成を中止: 出力先がすでにあります: %s", dst)
+        raise FileExistsError(
+            f"zip がすでにあります: {dst}\n"
+            "上書きすると前にまとめた中身が消えて戻せないため、止めました。\n"
+            "対処: 別の名前にしてください。"
+            "上書きしてよいときは、先に delete_file() で消してください。"
+        )
 
 
 @measure
