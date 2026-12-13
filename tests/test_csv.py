@@ -580,3 +580,67 @@ class TestCSV:
         raw = path.read_bytes()
         assert not raw.startswith(b"\xef\xbb\xbf")
         assert "山田" in raw.decode("cp932")
+
+
+class TestCSVDryRunLog:
+    """dry-run で保存を飛ばすとき、書くはずだった内容を [DRY-RUN] でログに出す。"""
+
+    def _dry_run_lines(self, caplog: pytest.LogCaptureFixture) -> list[str]:
+        messages = [record.getMessage() for record in caplog.records]
+        return [message for message in messages if "[DRY-RUN]" in message]
+
+    def test_replace_is_reported_once_without_values(self, tmp_path, caplog) -> None:
+        """save() と with の終了の両方を通っても 1 回だけ。行の中身は出さない。"""
+        path = tmp_path / "data.csv"
+        caplog.set_level("INFO")
+        with CSV(path, dry_run=True) as csv_file:
+            csv_file.replace([{"顧客": "山田太郎"}, {"顧客": "佐藤花子"}])
+            csv_file.save()
+        lines = self._dry_run_lines(caplog)
+        assert len(lines) == 1
+        assert "CSV を保存（2 行）" in lines[0]
+        assert str(path) in lines[0]
+        assert "山田太郎" not in lines[0]
+        assert not path.exists()
+
+    def test_global_dry_run_reports_append(self, tmp_path, caplog) -> None:
+        """プロセス全体の dry_run() でも出る。末尾へ書き足す追記は「追記」と出る。"""
+        from comken import dry_run
+
+        path = tmp_path / "log.csv"
+        path.write_text("日付,件数\n2026-12-01,3\n", encoding="utf-8-sig")
+        caplog.set_level("INFO")
+        with dry_run(), CSV(path) as csv_file:
+            csv_file.append({"日付": "2026-12-02", "件数": "5"})
+        lines = self._dry_run_lines(caplog)
+        assert len(lines) == 1
+        assert "CSV に 1 行を追記" in lines[0]
+        assert path.read_text(encoding="utf-8-sig") == "日付,件数\n2026-12-01,3\n"
+
+    def test_change_after_save_is_reported_again(self, tmp_path, caplog) -> None:
+        """save() のあとに内容を変えたら、with の終了でもう一度知らせる。"""
+        path = tmp_path / "data.csv"
+        caplog.set_level("INFO")
+        with CSV(path, dry_run=True) as csv_file:
+            csv_file.replace([{"id": "1"}])
+            csv_file.save()
+            csv_file.replace([{"id": "1"}, {"id": "2"}])
+        lines = self._dry_run_lines(caplog)
+        assert len(lines) == 2
+        assert "CSV を保存（2 行）" in lines[1]
+
+    def test_read_only_reports_nothing(self, tmp_path, caplog) -> None:
+        path = tmp_path / "data.csv"
+        path.write_text("id\n1\n", encoding="utf-8-sig")
+        caplog.set_level("INFO")
+        with CSV(path, read_only=True, dry_run=True) as csv_file:
+            csv_file.read()
+        assert self._dry_run_lines(caplog) == []
+
+
+def test_append_to_missing_file_tells_to_use_replace(tmp_path) -> None:
+    """無いファイルへの追記は作らずに止め、初回は replace() で書くよう案内する。"""
+    path = tmp_path / "累積.csv"
+    with pytest.raises(ComkenFileNotFoundError, match=r"replace\(\)"), CSV(path) as csv_file:
+        csv_file.append({"日付": "2026-12-01"})
+    assert not path.exists()

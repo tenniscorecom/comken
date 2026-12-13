@@ -22,7 +22,7 @@ from comken.exceptions.files import (
     UnsupportedFileSuffixError,
 )
 from comken.exceptions.tables import InvalidTableInputError, TableError
-from comken.runtime import is_dry_run
+from comken.runtime import dry_run_log, is_dry_run
 
 logger = logging.getLogger(__name__)
 
@@ -402,6 +402,9 @@ class CSV:
         self._appended: Table | None = None
         # 末尾へ書き足すときの (文字コード, 改行) 。``_appended`` と同時に入る
         self._append_plan: tuple[str, str] | None = None
+        # dry-run で「書くはずだった内容」をログに出したか。save() と with の終了で同じ内容を
+        # 2 回知らせないため。replace / append で内容が変わったら False に戻す
+        self._dry_run_reported = False
         # ``with`` の中だけで操作させるため、開いたかどうかを追跡する。
         self._is_open = False
 
@@ -415,13 +418,8 @@ class CSV:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        if exc_type is None and not (self._read_only or self._dry_run or is_dry_run()):
-            if self._appended is not None:
-                logger.debug("CSV withブロック終了時に追記分を書き足し: %s", self.path)
-                self._flush_appended()
-            elif self._pending is not None:
-                logger.debug("CSV withブロック終了時に保留内容を書き出し: %s", self.path)
-                self._write(self._pending)
+        if exc_type is None:
+            self._commit()
         self._is_open = False
 
     def _ensure_open(self) -> None:
@@ -651,6 +649,7 @@ class CSV:
                 raise CSVError(_columns_required_message(self.path))
             table = Table(columns, [], types=self._types)
         self._pending = table
+        self._dry_run_reported = False
         logger.debug(
             "CSV replace を保留: %s, %d 行, %d 列",
             self.path,
@@ -682,6 +681,7 @@ class CSV:
             raise InvalidTableInputError(
                 "CSV の追記には Table、1行、または行リストを指定してください。"
             )
+        self._dry_run_reported = False
         if self._appended is not None:
             self._appended.append(additions)
             logger.debug(
@@ -705,7 +705,13 @@ class CSV:
         elif self._columns is not None:
             current = Table(self._columns, [], types=self._types)
         else:
-            raise ComkenFileNotFoundError("CSV ファイル", self.path)
+            # パスの書き間違いで別のファイルを黙って作らないよう、追記では新しく作らない
+            raise ComkenFileNotFoundError(
+                "追記する CSV ファイル",
+                self.path,
+                "対処: パスが正しいか確かめてください。初めて作るときは replace() で書いてください"
+                "（2 回目からの追記と分けるなら `if path.exists():` で分岐する）。",
+            )
         current.append(additions)
         self._pending = current
         logger.debug(
@@ -725,12 +731,30 @@ class CSV:
         ``with`` 終了時にもう一度書き込まないようにしている。
         """
         self._ensure_open()
-        # replace はメモリ上で準備し、save または正常終了した with でだけファイルへ反映する。
-        if self._read_only or self._dry_run or is_dry_run():
+        self._commit()
+
+    def _commit(self) -> None:
+        """保留中の追記・置き換えをファイルへ反映する（``save()`` と ``with`` の正常終了）。
+
+        replace / append はメモリ上で準備するだけで、ここでだけファイルへ書く。dry-run では
+        書かずに、何を書くはずだったかを ``[DRY-RUN]`` でログに出す（Excel・State と同じ）。
+        行の中身は顧客情報のことがあるので出さず、行数だけにする。
+        """
+        if self._read_only:
+            return
+        if self._dry_run or is_dry_run():
+            if not self._dry_run_reported:
+                if self._appended is not None:
+                    dry_run_log("CSV に %d 行を追記: %s", len(self._appended), self.path)
+                elif self._pending is not None:
+                    dry_run_log("CSV を保存（%d 行）: %s", len(self._pending), self.path)
+                self._dry_run_reported = True
             return
         if self._appended is not None:
+            logger.debug("CSV に追記分を書き足し: %s", self.path)
             self._flush_appended()
         elif self._pending is not None:
+            logger.debug("CSV に保留内容を書き出し: %s", self.path)
             self._write(self._pending)
             self._pending = None
 
