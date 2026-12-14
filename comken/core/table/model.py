@@ -373,6 +373,34 @@ class Table:
         logger.debug("Table index: %s で索引化, %d 件", key, len(result))
         return result
 
+    def lookup(self, key: str, value: str) -> dict[str, Any]:
+        """``key`` 列の値から ``value`` 列の値を引く辞書を返す（マスタを引く用）。
+
+        キーは ``normalize`` でそろえる（``diff()`` / ``match()`` と同じ）。Access の数値
+        ``1001`` と CSV の ``"1001"`` はどちらも ``"1001"`` になるので、引く側も
+        ``normalize`` した値で引く。値は表の値のまま。
+
+        空キーの行は入れない。空でないキーが重複していたら、どちらの値を使うか
+        決められないので ``TableDuplicateKeyError`` で止める。
+
+        Example:
+            ルート局から施工班を引く::
+
+                team_by_route = routes.lookup("ルート局", "施工班")
+                team = team_by_route.get(normalize(row["ルート局"]), "")
+        """
+        self._check_columns([key, value])
+        result: dict[str, Any] = {}
+        for row in self._rows:
+            normalized = normalize(row[key])
+            if not normalized:
+                continue
+            if normalized in result:
+                raise TableDuplicateKeyError([key], normalized)
+            result[normalized] = row[value]
+        logger.debug("Table lookup: %s → %s, %d 件", key, value, len(result))
+        return result
+
     def group_by(self, key: str) -> dict[Any, Table]:
         """指定列の値ごとにTableを分けて返す。"""
         self._check_columns([key])

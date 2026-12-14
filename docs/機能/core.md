@@ -639,6 +639,22 @@ result.only_other  # 売上が 1 件も無い顧客の行（customers の列構�
 - `other_key` を省くと `key` と同じ名前の列を使う
 - キー列以外に同じ名前の列が両方にあると `TableError`。`other.select(...)` で外すか `aliases=` で名前を変える
 
+### `Table.lookup()`（マスタから値を引く辞書）
+
+マスタの「キー列 → 値列」を辞書にする。明細 1 行ずつマスタを引くときに使う
+（表ごと列を足すなら `match()`）。
+
+```python
+from comken.core.text import normalize
+
+days_by_company = masters.lookup("工事委託会社", "日数")
+days = days_by_company.get(normalize(row["工事委託会社"]))  # マスタに無ければ None
+```
+
+- キーは `normalize` でそろえる（数値の `1001` も `"1001"`）。引く側も `normalize` した値で引く
+- 空キーの行は入れない。空でないキーが重複していたら `TableDuplicateKeyError`（黙って後の行で上書きしない）
+- 値は表の値のまま
+
 ### `Table.map_column()` と `zero_pad`（列の値をまとめて変える）
 
 列の全セルに関数をかけた新しい `Table` を返す。行を `for` で回して `replace()` し直さなくてよい。
