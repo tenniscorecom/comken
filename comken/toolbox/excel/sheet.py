@@ -26,7 +26,7 @@ from comken.exceptions import (
     TableError,
 )
 from comken.toolbox.excel.computed import ComputedValueReader
-from comken.toolbox.excel.table import ExcelTable
+from comken.toolbox.excel.table import ExcelTable, table_not_unique_error
 
 if TYPE_CHECKING:
     from comken.toolbox.excel.workbook import Excel
@@ -71,10 +71,7 @@ class Sheet:
                 "対処: エラーに表示された既存テーブル名を確認してください。"
             )
         if name is None and len(table_names) > 1:
-            raise TableError(
-                "1シートに複数テーブルがあります。table(name)で指定してください。"
-                "\n対処: 対象が読み取り専用でないか、指定したテーブル名が正しいか確認してください。"
-            )
+            raise table_not_unique_error(self._worksheet.title, table_names)
         logger.debug(
             "Sheet.table を取得しました: sheet=%s name=%s",
             self._worksheet.title,
@@ -490,8 +487,9 @@ class Sheet:
     def iter_rows(self, *, header_row: int = 1) -> Iterator[Row]:
         """シートの行を 1 行ずつ ``{列名: 値}`` の dict で返すイテレーター。
 
-        ``read_range`` / ``read`` と違ってファイル全体をメモリに展開しないため、
-        **行数が大きいシート（数万件以上）** ではこちらを使う。
+        ``Excel.iter_rows(シート名)`` と同じ結果を返す。ただし ``sheet()`` を取った時点で
+        ブック全体を読み込んでいるので、**大きなシートでは ``excel.iter_rows("シート名")``
+        を使う**（こちらはブック全体を読み込まない）。
 
         戻り値の形式:
 
@@ -518,55 +516,11 @@ class Sheet:
         Windows でもファイルをリネームできる（キャッシュ版 Workbook ではないので
         ``Excel`` セッション内の他の ``read()`` 等は影響を受けない）。
         """
-        self._excel._ensure_open()
-        if not self._excel._read_only:
-            raise _iter_rows_requires_read_only_error()
-        self._validate_header_row(header_row)
-        # 見出し検証は **呼んだ時点で** 発火させる必要があるため、生成器ではなく
-        # この時点で 2 本のストリーム Workbook を開き、見出しを読んで検証まで
-        # 済ませる。検証中の例外は両 Workbook を閉じてから再送する
-        # （閉じずに放置すると Windows で zip ハンドルがファイルに
-        # 居座り、リネームすらできない）。
-        workbook = self._excel._computed._open_single_stream_workbook(data_only=True)
-        formula_workbook = self._excel._computed._open_single_stream_workbook(data_only=False)
-        try:
-            cached_sheet = workbook[self._worksheet.title]
-            formula_sheet = formula_workbook[self._worksheet.title]
-            cached_iter = cached_sheet.iter_rows(min_row=header_row, values_only=True)
-            formula_iter = formula_sheet.iter_rows(min_row=header_row, values_only=True)
-            headers = self._iter_rows_read_and_validate_header(
-                cached_iter, formula_iter, header_row
-            )
-        except BaseException:
-            workbook.close()
-            formula_workbook.close()
-            raise
-        if headers is None:
-            # ``header_row`` の行が無く（シート外）、または完全に空で
-            # その下にもデータが無いときは 0 行で終わる。
-            workbook.close()
-            formula_workbook.close()
-            return iter(())
-        logger.debug(
-            "Sheet.iter_rows: sheet=%s header_row=%d columns=%d",
-            self._worksheet.title,
-            header_row,
-            len(headers),
-        )
-        # 見出し行を既に消費した cached_iter / formula_iter をそのまま引き継ぎ、
-        # 残りの行を 1 行ずつ ``dict`` で流す。最後まで進めば / ``break`` すれば
-        # ``finally`` で workbook が閉じられる。
-        return self._iter_rows_yield(
-            workbook,
-            formula_workbook,
-            cached_iter,
-            formula_iter,
-            headers,
-            header_row + 1,
-        )
+        # ブック全体を読み込まないよう、シート名だけ渡して Excel 側で流す
+        return self._excel.iter_rows(self._worksheet.title, header_row=header_row)
 
+    @staticmethod
     def _iter_rows_read_and_validate_header(
-        self,
         cached_iter: Iterator[tuple[Any, ...]],
         formula_iter: Iterator[tuple[Any, ...]],
         header_row: int,
@@ -597,7 +551,7 @@ class Sheet:
             if next_cached is None:
                 return None
             raise _iter_rows_blank_header_error(header_row)
-        self._iter_rows_validate_header(cached_row, header_row)
+        Sheet._iter_rows_validate_header(cached_row, header_row)
         headers = [str(value) for value in cached_row]
         if len(headers) != len(set(headers)):
             raise TableError("列名は重複させられません。")
@@ -611,8 +565,8 @@ class Sheet:
                 cell_coord = f"{num_to_col(column_index)}{row_index}"
                 raise _iter_rows_empty_header_error(cell_coord)
 
+    @staticmethod
     def _iter_rows_yield(
-        self,
         workbook: Workbook,
         formula_workbook: Workbook,
         cached_iter: Iterator[tuple[Any, ...]],
@@ -632,8 +586,8 @@ class Sheet:
                 formula_row = next(formula_iter, None)
                 if ComputedValueReader._row_is_blank(cached_row):
                     continue
-                self._iter_rows_check_uncalculated_formula(cached_row, formula_row, row_index)
-                values = self._iter_rows_normalize_row(cached_row, headers)
+                Sheet._iter_rows_check_uncalculated_formula(cached_row, formula_row, row_index)
+                values = Sheet._iter_rows_normalize_row(cached_row, headers)
                 yield dict(zip(headers, values, strict=False))
         finally:
             workbook.close()
@@ -671,10 +625,10 @@ class Sheet:
         return values
 
 
-def _iter_rows_requires_read_only_error() -> ExcelError:
-    """``Sheet.iter_rows`` を ``read_only=False`` の Excel で呼んだときの文言。"""
+def iter_rows_requires_read_only_error() -> ExcelError:
+    """``iter_rows`` を ``read_only=False`` の Excel で呼んだときの文言。"""
     return ExcelError(
-        "Sheet.iter_rows は read_only=True で開いた Excel でのみ使えます。"
+        "iter_rows は read_only=True で開いた Excel でのみ使えます。"
         "\n対処: Excel(path, read_only=True) で開いてください。"
     )
 

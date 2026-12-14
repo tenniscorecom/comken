@@ -22,17 +22,21 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _table_not_unique_error(operation: str) -> TableError:
+def table_not_unique_error(sheet_name: str, table_names: list[str]) -> TableError:
     """``TableError`` の「対象テーブルを一意に決められない」文言。
 
-    シートにテーブルが複数あるのに ``name`` 指定が無いとき、
-    書き込み対象テーブルを選ぶ手段が無いため止める。
+    ``name`` 指定が無いとき、シートのテーブルが 0 個なら対象が無く、
+    複数なら選ぶ手段が無いため止める。0 個と複数では直し方が違うので文言を分ける。
     """
-    del operation
+    if not table_names:
+        return TableError(
+            f"シート「{sheet_name}」に Excel のテーブルがありません。\n"
+            "対処: 表の範囲を選んで［挿入］→［テーブル］でテーブルにするか、"
+            "テーブルでない表は excel.read(シート名) で読んでください。"
+        )
     return TableError(
-        "対象テーブルを一意に決められません。"
-        "\n対処: 対象が読み取り専用でないか、指定したテーブル名が正しいか確認してください。"
-        "テーブルを1つに絞るか、table(name=...) のように明示してください。"
+        f"シート「{sheet_name}」にテーブルが複数あるので、どれか決められません: {table_names}\n"
+        '対処: table("テーブル名") のように名前を指定してください。'
     )
 
 
@@ -161,7 +165,7 @@ class ExcelTable:
         if self._name is None:
             table_names = list(self._worksheet.tables)
             if len(table_names) != 1:
-                raise _table_not_unique_error("read")
+                raise table_not_unique_error(self._worksheet.title, table_names)
             self._name = table_names[0]
         excel_table = self._worksheet.tables[self._name]
         min_col, min_row, max_col, max_row = _table_boundaries(excel_table.ref)
@@ -239,7 +243,7 @@ class ExcelTable:
         if self._name is None:
             names = list(self._worksheet.tables)
             if len(names) != 1:
-                raise _table_not_unique_error("replace")
+                raise table_not_unique_error(self._worksheet.title, names)
             self._name = names[0]
         # 他の仕組み（ODBC・人・VBA）が作った表へ Python が書き込まないよう、
         # 書き込み前に接頭辞を確かめる。読むだけなら接頭辞はなくてよい。
@@ -351,7 +355,7 @@ class ExcelTable:
         if self._name is None:
             names = list(self._worksheet.tables)
             if len(names) != 1:
-                raise _table_not_unique_error("append")
+                raise table_not_unique_error(self._worksheet.title, names)
             self._name = names[0]
         # ``replace`` と同じ安全装置。接頭辞が無い表へ追記しない。
         self._excel._ensure_python_table_target(self._worksheet.title, self._name)
@@ -393,6 +397,13 @@ class ExcelTable:
             len(additions_columns),
             allow_formula_overwrite,
         )
+
+        # 表に無い列を黙って捨てると、綴りを間違えた列の値が消える（replace と同じく止める）
+        unknown = list(
+            dict.fromkeys(c for row in additions for c in row if c not in existing_headers)
+        )
+        if unknown:
+            raise _table_column_mismatch_error(self._name, unknown)
 
         formula_in_additions = [c for c in additions_columns if c in formula_columns]
 

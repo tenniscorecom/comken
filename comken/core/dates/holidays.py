@@ -426,9 +426,13 @@ class _Holidays:
             return -1
         return (last - today).days
 
-    def _maybe_warn_expiring(self, today: _dt.date) -> None:
+    def _maybe_warn_expiring(self, target: _dt.date) -> None:
         """期限切れが近いとき、または収録範囲外の日付を問い合わせたとき、
         **それぞれ 1度だけ** WARNING ログを出す。
+
+        範囲外は問い合わせた日付 ``target`` で、期限切れは**本当の今日**で判定する。
+        期限切れを ``target`` で判定すると、収録最終日に近い日付をいくつも問い合わせる
+        処理（年末の営業日計算など）で日付の数だけ警告が出てしまう。
 
         - 範囲外警告はプロセスで 1度だけ（``_out_of_range_warned``）
         - 期限切れ警告は「同じ日付で 1度だけ」（``_expiry_warned_on``）
@@ -440,7 +444,7 @@ class _Holidays:
         last = self.last_known_date()
         if last is None:
             return
-        if not self._out_of_range_warned and today > last:
+        if not self._out_of_range_warned and target > last:
             logger.warning(
                 "会社用カレンダーの収録範囲外の日付が問い合わせられました: %s"
                 "（最終収録日: %s）。"
@@ -450,14 +454,15 @@ class _Holidays:
                 "python -m comken holidays を実行して"
                 "comken/core/dates/data/company_calendar.csv を"
                 "再生成してください（docs/機能/dates.md の「年1回の更新手順」参照）。",
-                today,
+                target,
                 last,
             )
             self._out_of_range_warned = True
             return
-        if self._expiry_warned_on == today:
+        current = today()
+        if self._expiry_warned_on == current:
             return
-        remaining = self.days_until_expiry(today)
+        remaining = self.days_until_expiry(current)
         if 0 <= remaining < EXPIRING_WARNING_DAYS:
             logger.warning(
                 "会社用カレンダーの収録期限が近づいています: 残り %d 日"
@@ -471,7 +476,7 @@ class _Holidays:
                 remaining,
                 last,
             )
-            self._expiry_warned_on = today
+            self._expiry_warned_on = current
 
 
 def _non_workday_run(

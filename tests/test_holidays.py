@@ -28,6 +28,7 @@ from comken.core.dates import (
     workday_on_or_after,
     workday_on_or_before,
 )
+from comken.core.dates import holidays as holidays_module
 from comken.core.dates.holidays import (
     EXPIRING_WARNING_DAYS,
     HOLIDAYS_CSV_PATH,
@@ -220,15 +221,15 @@ class TestExpiringWarning:
     """期限切れ警告（30日切ったら 1度だけ WARNING）の挙動。"""
 
     def test_warning_logged_once_when_within_30_days(
-        self, caplog: pytest.LogCaptureFixture
+        self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """残り 30 日未満のとき WARNING が出る（同じ日で 1度だけ）。"""
+        """今日が残り 30 日未満のとき WARNING が出る（同じ日で 1度だけ）。"""
         set_holiday_calendar(_holiday_calendar({_dt.date(2024, 5, 5): "こどもの日"}))
+        monkeypatch.setattr(holidays_module, "today", lambda: _dt.date(2024, 4, 20))  # 残り 15 日
         try:
-            today = _dt.date(2024, 4, 20)  # 残り 15 日
             with caplog.at_level(logging.WARNING, logger="comken.core.dates.holidays"):
-                is_workday(today)
-                is_workday(today)  # 2回呼んでも 1度だけ
+                is_workday(_dt.date(2024, 4, 20))
+                is_workday(_dt.date(2024, 4, 20))  # 2回呼んでも 1度だけ
             warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
             assert len(warnings) == 1
             assert "15" in warnings[0].getMessage()
@@ -248,16 +249,44 @@ class TestExpiringWarning:
         finally:
             set_holiday_calendar(None)
 
-    def test_warning_not_repeated_on_next_day(self, caplog: pytest.LogCaptureFixture) -> None:
-        """翌日にもう一度 ``is_workday`` を呼ぶと、その日では 1度だけ出る。"""
+    def test_warning_not_repeated_on_next_day(
+        self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """翌日（本当の今日が変わった日）にもう一度呼ぶと、その日では 1度だけ出る。"""
         set_holiday_calendar(_holiday_calendar({_dt.date(2024, 5, 5): "こどもの日"}))
         try:
             with caplog.at_level(logging.WARNING, logger="comken.core.dates.holidays"):
+                monkeypatch.setattr(holidays_module, "today", lambda: _dt.date(2024, 4, 20))
                 is_workday(_dt.date(2024, 4, 20))
+                monkeypatch.setattr(holidays_module, "today", lambda: _dt.date(2024, 4, 21))
                 is_workday(_dt.date(2024, 4, 21))
                 is_workday(_dt.date(2024, 4, 21))
             warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
             assert len(warnings) == 2
+        finally:
+            set_holiday_calendar(None)
+
+    def test_expiry_is_judged_by_today_not_by_queried_dates(
+        self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """最終日に近い日付をいくつ問い合わせても、今日が遠ければ警告しない。
+
+        今日が近ければ、問い合わせた日付が何であっても 1 度だけ。
+        """
+        set_holiday_calendar(_holiday_calendar({_dt.date(2024, 12, 31): "大晦日"}))
+        try:
+            with caplog.at_level(logging.WARNING, logger="comken.core.dates.holidays"):
+                monkeypatch.setattr(holidays_module, "today", lambda: _dt.date(2024, 6, 1))
+                for day in range(10, 25):
+                    is_workday(_dt.date(2024, 12, day))
+                assert not [r for r in caplog.records if r.levelno == logging.WARNING]
+
+                monkeypatch.setattr(holidays_module, "today", lambda: _dt.date(2024, 12, 20))
+                for day in range(1, 15):
+                    is_workday(_dt.date(2024, 6, day))
+            warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+            assert len(warnings) == 1
+            assert "収録期限" in warnings[0].getMessage()
         finally:
             set_holiday_calendar(None)
 

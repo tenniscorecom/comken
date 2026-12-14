@@ -149,9 +149,15 @@ def unzip(src: str | Path, dst: str | Path | None = None) -> Path:
     Returns:
         展開先フォルダのパス。
 
+    Raises:
+        FileNotFoundError: src が存在しない場合（dry-run でも確かめる）。
+
     dry-run では展開せず（展開先フォルダも作らず）、ログだけ出す。
     """
     src = Path(src)
+    if not src.is_file():
+        logger.debug("unzip 失敗: zip が存在しません: %s", src)
+        raise FileNotFoundError(f"zip が見つかりません: {src}")
     dst = Path(dst) if dst else src.with_suffix("")
     if is_dry_run():
         dry_run_log("zip を展開: %s → %s", src, dst)

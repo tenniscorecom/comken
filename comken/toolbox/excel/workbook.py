@@ -7,6 +7,7 @@ import hashlib
 import logging
 import shutil
 import warnings
+from collections.abc import Iterator
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Literal, Self, cast
@@ -37,8 +38,8 @@ from comken.exceptions import (
     UnsupportedFileSuffixError,
 )
 from comken.runtime import dry_run_log, is_dry_run
-from comken.toolbox.excel.computed import ComputedValueReader
-from comken.toolbox.excel.sheet import Sheet
+from comken.toolbox.excel.computed import ComputedValueReader, load_workbook_or_explain
+from comken.toolbox.excel.sheet import Sheet, iter_rows_requires_read_only_error
 from comken.toolbox.excel.table import ExcelTable, table_from_rows
 from comken.toolbox.excel.table_validation import validate_range_for_table
 
@@ -114,6 +115,30 @@ def _parts_lost_by_openpyxl(path: Path) -> list[str]:
             if name.startswith("xl/media/") and openpyxl_image.PILImage is None:
                 lost.add("画像（Pillow が入っていないため）")
     return sorted(lost)
+
+
+# Excel がシート名に使えない文字と、長さの上限
+_SHEET_NAME_FORBIDDEN = set("\\/?*[]:")
+_SHEET_NAME_MAX = 31
+
+
+def _check_sheet_name(name: str) -> None:
+    """Excel が受け付けないシート名なら ``ExcelError`` で止める。
+
+    使えない文字は openpyxl が英語の ``ValueError`` で止め、31 文字を超える名前は
+    警告だけで保存してしまう（Excel で開くと修復を求められる）ため、ここで先に確かめる。
+    """
+    bad = sorted({char for char in name if char in _SHEET_NAME_FORBIDDEN})
+    if bad:
+        raise ExcelError(
+            f"シート名に使えない文字があります: {name}（{' '.join(bad)}）\n"
+            "対処: \\ / ? * [ ] : を含まない名前にしてください（全角に置き換えるなど）。"
+        )
+    if len(name) > _SHEET_NAME_MAX:
+        raise ExcelError(
+            f"シート名が {len(name)} 文字あります（Excel は {_SHEET_NAME_MAX} 文字まで）: {name}\n"
+            f"対処: {_SHEET_NAME_MAX} 文字以内の名前にしてください。"
+        )
 
 
 def _force_local_copy(path: Path) -> tuple[Path, Path]:
@@ -319,11 +344,7 @@ class Excel:
             # 書き込み用ブックは __enter__ で必ず開く。``_read_computed_rows`` のように
             # メモリ上のセル値を参照する経路があるため。
             if self._working_path.exists():
-                self._workbook = load_workbook(
-                    self._working_path,
-                    read_only=False,
-                    keep_vba=self.path.suffix.casefold() in {".xlsm", ".xltm"},
-                )
+                self._workbook = load_workbook_or_explain(self._working_path, self.path)
                 logger.debug(
                     "openpyxl でブックを読み込みました: working_path=%s read_only=False",
                     self._working_path,
@@ -571,6 +592,7 @@ class Excel:
     def _new_sheet(self, name: str) -> Sheet:
         """名前付きのシートを新規作成して ``Sheet`` を返す（``create_sheet`` / ``write`` 用）。"""
         assert self._workbook is not None
+        _check_sheet_name(name)
         worksheet = self._workbook.create_sheet(name)
         self._mark_dirty()
         logger.debug("シートを作成しました: name=%s", name)
@@ -1058,6 +1080,74 @@ class Excel:
             return table
         return self._excel_table(name, "read_table").read(force_com=force_com)
 
+    def iter_rows(self, sheet_name: str, *, header_row: int = 1) -> Iterator[Row]:
+        """シートの行を 1 行ずつ ``{列名: 値}`` の dict で流す（大きなシート向け）。
+
+        ``read()`` と違って表をメモリに作らず、ブック全体も読み込まない（ストリームで読む）。
+        ``Sheet.iter_rows()`` と同じ規則で、こちらはシート名だけで呼べる。
+        ``sheet("…").iter_rows()`` は ``sheet()`` の時点でブック全体を読み込むので、
+        大きなシートではこちらを使う。
+
+        - ``Excel(path, read_only=True)`` で開いたときだけ使える（それ以外は ``ExcelError``）
+        - 見出しの空セル・重複は呼んだ時点で止める
+        - 空のセルは ``""``。数式は保存済みの計算値。計算値が無い数式に当たったら ``ExcelError``
+        - 全部空の行は飛ばす。途中で ``break`` してもブックは閉じる
+
+        Raises:
+            SheetNotFoundError: ``sheet_name`` のシートが無い。
+        """
+        if self._engine == "com":
+            self._ensure_open()
+            raise _engine_not_supported_error("iter_rows")
+        self._ensure_open()
+        if not self._read_only:
+            raise iter_rows_requires_read_only_error()
+        Sheet._validate_header_row(header_row)
+        # 見出し検証は **呼んだ時点で** 発火させる必要があるため、生成器ではなく
+        # この時点で 2 本のストリーム Workbook を開き、見出しを読んで検証まで
+        # 済ませる。検証中の例外は両 Workbook を閉じてから再送する
+        # （閉じずに放置すると Windows で zip ハンドルがファイルに
+        # 居座り、リネームすらできない）。
+        workbook = self._computed._open_single_stream_workbook(data_only=True)
+        formula_workbook = self._computed._open_single_stream_workbook(data_only=False)
+        try:
+            if sheet_name not in workbook.sheetnames:
+                raise SheetNotFoundError(sheet_name, workbook.sheetnames)
+            cached_iter = workbook[sheet_name].iter_rows(min_row=header_row, values_only=True)
+            formula_iter = formula_workbook[sheet_name].iter_rows(
+                min_row=header_row, values_only=True
+            )
+            headers = Sheet._iter_rows_read_and_validate_header(
+                cached_iter, formula_iter, header_row
+            )
+        except BaseException:
+            workbook.close()
+            formula_workbook.close()
+            raise
+        if headers is None:
+            # ``header_row`` の行が無く（シート外）、または完全に空で
+            # その下にもデータが無いときは 0 行で終わる。
+            workbook.close()
+            formula_workbook.close()
+            return iter(())
+        logger.debug(
+            "Excel.iter_rows: sheet=%s header_row=%d columns=%d",
+            sheet_name,
+            header_row,
+            len(headers),
+        )
+        # 見出し行を既に消費した cached_iter / formula_iter をそのまま引き継ぎ、
+        # 残りの行を 1 行ずつ ``dict`` で流す。最後まで進めば / ``break`` すれば
+        # ``finally`` で workbook が閉じられる。
+        return Sheet._iter_rows_yield(
+            workbook,
+            formula_workbook,
+            cached_iter,
+            formula_iter,
+            headers,
+            header_row + 1,
+        )
+
     def replace_table(
         self,
         name: str,
@@ -1150,11 +1240,7 @@ class Excel:
         if self._workbook is not None:
             return
         if self._working_path.exists():
-            self._workbook = load_workbook(
-                self._working_path,
-                read_only=False,
-                keep_vba=self.path.suffix.casefold() in {".xlsm", ".xltm"},
-            )
+            self._workbook = load_workbook_or_explain(self._working_path, self.path)
             logger.debug(
                 "_ensure_normal_workbook: 遅延オープンしました: working_path=%s",
                 self._working_path,

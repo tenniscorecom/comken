@@ -9,17 +9,45 @@ Workbook キャッシュなど）を参照するため、コンポジション�
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from zipfile import BadZipFile
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.worksheet import Worksheet
 
 from comken.core.timer import measure
+from comken.exceptions import ExcelError
 
 if TYPE_CHECKING:
     from comken.toolbox.excel.workbook import Excel
 
 logger = logging.getLogger(__name__)
+
+
+def load_workbook_or_explain(
+    working_path: Path, path: Path, *, read_only: bool = False, data_only: bool = False
+) -> Workbook:
+    """openpyxl でブックを開く。Excel のファイルとして読めなければ ``ExcelError``。
+
+    中身が CSV のファイルや 0 バイトのファイルは、openpyxl から ``BadZipFile`` などの
+    英語の例外になり、どのファイルが悪いのか分からないため言い換える。
+    ``path`` は利用者が渡した元のパス（作業コピーではなく、こちらをメッセージに出す）。
+    """
+    try:
+        return load_workbook(
+            working_path,
+            read_only=read_only,
+            data_only=data_only,
+            keep_vba=path.suffix.casefold() in {".xlsm", ".xltm"},
+        )
+    except (BadZipFile, InvalidFileException) as error:
+        raise ExcelError(
+            f"Excel のファイルとして開けません: {path}\n"
+            "対処: Excel で開けるか確かめてください。中身が CSV なのに拡張子だけ .xlsx の"
+            "ファイルや、0 バイトのファイル、保存の途中で壊れたファイルはこうなります。"
+        ) from error
 
 
 class ComputedValueReader:
@@ -79,11 +107,8 @@ class ComputedValueReader:
         if cache is not None:
             logger.debug("_open_stream_workbook: キャッシュを返します: data_only=%s", data_only)
             return cache
-        workbook = load_workbook(
-            self._excel._working_path,
-            read_only=True,
-            data_only=data_only,
-            keep_vba=self._excel.path.suffix.casefold() in {".xlsm", ".xltm"},
+        workbook = load_workbook_or_explain(
+            self._excel._working_path, self._excel.path, read_only=True, data_only=data_only
         )
         if data_only:
             self._excel._stream_workbook_data_only = workbook
@@ -105,11 +130,8 @@ class ComputedValueReader:
         使おうとする」例外になるため、ダウンロード時点で別インスタンスにして
         ``try/finally`` でこちら側だけが閉じるようにする。
         """
-        workbook = load_workbook(
-            self._excel._working_path,
-            read_only=True,
-            data_only=data_only,
-            keep_vba=self._excel.path.suffix.casefold() in {".xlsm", ".xltm"},
+        workbook = load_workbook_or_explain(
+            self._excel._working_path, self._excel.path, read_only=True, data_only=data_only
         )
         logger.debug(
             "_open_single_stream_workbook: 新しいストリーム Workbook を開きました: "

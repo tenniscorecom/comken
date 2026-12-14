@@ -155,7 +155,7 @@ with Excel("顧客.xlsx") as excel:
 | `Excel.read_table(name)` | 構造化テーブルの中だけ | `Table` | COM で計算する | テーブル名だけで読む（engine によらず同じ） |
 | `ExcelTable.read()` | 構造化テーブルの中だけ | `Table` | COM で計算する | `sheet(…).table("名前")` の表を読む |
 | `Sheet.read_column(col)` | 1列 | `Table` | COM で計算する | 同名の見出しが複数ある列を1本ずつ読む |
-| `Sheet.iter_rows()` | シート全体を1行ずつ | 行の `dict` を1つずつ | `ExcelError` で止まる | 数万件以上の大きなシート |
+| `Excel.iter_rows(sheet_name)` | シート全体を1行ずつ | 行の `dict` を1つずつ | `ExcelError` で止まる | メモリに載らないほど大きなシート |
 | `Sheet.read_formula(cell)` | 1セル | 数式の文字列 | — | 数式かどうかを調べる |
 
 `force_com=True` を渡すと、保存済みの計算結果を使わず Excel 本体で計算し直す（`iter_rows` と `read_formula` 以外）。
@@ -190,9 +190,15 @@ ids = sheet.read_column("G").column("お客様ID")
 
 ## ストリーム読み取り（大量データ）
 
-`Sheet.iter_rows(*, header_row=1) -> Iterator[dict[str, Any]]` は、見出し行の次から
-1 行ずつ `{列名: 値}` の dict で流す。**数万件以上のシート**では `read()` /
-`read_range()` ではなくこちらを使う。シート全体をメモリに展開しない。
+`Excel.iter_rows(sheet_name, *, header_row=1) -> Iterator[dict[str, Any]]` は、見出し行の次から
+1 行ずつ `{列名: 値}` の dict で流す。表をメモリに作らず、ブック全体も読み込まない。
+
+**速さのためではなく、メモリのための読み方**。2 万行 × 20 列で測ると、`read()` は約 6 秒・34MB、
+`iter_rows()` は約 12 秒・4MB（数式の計算値を確かめるため、ブックを 2 本並べて読む）。
+`read()` で足りるならそちらの方が速い。メモリが足りないほど大きいときに使う。
+
+`sheet("…").iter_rows()` も同じ結果を返すが、`sheet()` を取る時点でブック全体を読み込む
+（2 万行で約 8 秒・156MB）ので、大きなシートでは `excel.iter_rows("シート名")` を使う。
 
 - 戻り値は `read_range` の数式なし経路と同じ形（空セルは `""`、それ以外はセルの値そのまま）。
   見出しは `str(value)`。
@@ -208,8 +214,7 @@ ids = sheet.read_column("G").column("お客様ID")
 
 ```python
 with Excel("big.xlsx", read_only=True) as excel:
-    sheet = excel.sheet("Sheet1")
-    for row in sheet.iter_rows():
+    for row in excel.iter_rows("Sheet1"):
         process(row)
 ```
 
