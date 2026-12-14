@@ -10,10 +10,11 @@ dry-run モードとデバッグモードの管理。
 `config.ini` も環境変数も setter も読まない。**コード上の `with` ブロックで
 切り替える**のが唯一の方法。
 
-`is_dry_run()` / `is_debug()` は **内部用** であり、`comken` の facade には
-載せていない（→ `comken/__init__.py`）。`delete_file` などの dry-run 対応
-関数が dry-run 中か判定するために呼ぶ。公開 API ではないので、利用者が
-直接呼ぶ必要はない。
+`is_dry_run()` / `is_debug()` は `comken` の facade には載せていない
+（→ `comken/__init__.py`）。comken の関数（`delete_file` など）は自分で dry-run を
+見るので、利用側は呼ばなくても dry-run が効く。利用側が自分で外部に影響する処理
+（自前のファイル書き出し・送信など）を書くときは、`from comken.runtime import is_dry_run`
+で分岐してよい。
 """
 
 import logging
@@ -28,10 +29,10 @@ _debug: bool = False
 
 
 def is_dry_run() -> bool:
-    """dry-run モードが有効か返す（内部用）。
+    """dry-run モードが有効か返す。
 
     `with dry_run():` のブロック内で True、それ以外では False。
-    `delete_file` などの dry-run 対応関数が dry-run 中か判定するために呼ぶ。
+    comken の dry-run 対応関数と、自前で外部に影響する処理を書く利用側が呼ぶ。
     """
     return _dry_run
 

@@ -14,6 +14,7 @@ from comken.core import timer as timer_module
 from comken.core.files import atomic_write, unzip, zip_files, zip_folder
 from comken.core.retry import retry
 from comken.core.timer import Timer
+from comken.runtime import dry_run
 
 
 class TestRetry:
@@ -718,3 +719,45 @@ class TestAtomicWrite:
         with atomic_write(target) as tmp:
             assert tmp.parent == target.parent
             tmp.write_text("x", encoding="utf-8")
+
+
+class TestZipDryRun:
+    """dry-run では検査だけして、zip を作らず展開もしない。"""
+
+    def test_zip_folder_and_files_are_not_created(self, tmp_path, caplog):
+        folder = tmp_path / "data"
+        folder.mkdir()
+        (folder / "a.txt").write_text("a", encoding="utf-8")
+
+        with caplog.at_level(logging.INFO), dry_run():
+            by_folder = zip_folder(folder)
+            by_files = zip_files([folder / "a.txt"], tmp_path / "out" / "files.zip")
+
+        assert by_folder == tmp_path / "data.zip"
+        assert not by_folder.exists()
+        assert not by_files.exists()
+        assert not (tmp_path / "out").exists()
+        assert caplog.text.count("[DRY-RUN]") == 2
+
+    def test_unzip_does_not_extract(self, tmp_path, caplog):
+        folder = tmp_path / "data"
+        folder.mkdir()
+        (folder / "a.txt").write_text("a", encoding="utf-8")
+        src = zip_folder(folder)
+
+        with caplog.at_level(logging.INFO), dry_run():
+            dst = unzip(src, tmp_path / "展開先")
+
+        assert not dst.exists()
+        assert "[DRY-RUN]" in caplog.text
+
+    def test_checks_still_run(self, tmp_path):
+        """本番で落ちることは試運転でも落ちる。"""
+        (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+        dst = tmp_path / "exists.zip"
+        dst.write_bytes(b"")
+
+        with dry_run(), pytest.raises(FileExistsError):
+            zip_files([tmp_path / "a.txt"], dst)
+        with dry_run(), pytest.raises(FileNotFoundError):
+            zip_files([tmp_path / "nai.txt"], tmp_path / "new.zip")

@@ -93,7 +93,10 @@ class State:
             values: dict[str, StateValue] = {}
             for key, raw_value in parser.items(STATE_SECTION):
                 self._validate_key(key)
-                value = json.loads(raw_value)
+                try:
+                    value = json.loads(raw_value)
+                except json.JSONDecodeError as error:
+                    raise _value_not_json_error(self._path.resolve(), key) from error
                 if not _is_state_value(value):
                     raise _file_corrupted_error(self._path.resolve())
                 values[key] = value
@@ -134,6 +137,19 @@ def _file_corrupted_error(path: Path) -> StateError:
     return StateError(
         f"state.ini を読み取れません: {path}\n"
         "ファイルの内容を確認してください。直せない場合は state.ini を別名に変更してから、"
+        "再実行してください。"
+    )
+
+
+def _value_not_json_error(path: Path, key: str) -> StateError:
+    """state.ini の値が読めない（手で書き換えて "" を付け忘れた等）ときの ``StateError``。
+
+    値は顧客情報のことがあるので出さず、キー名だけを出す。
+    """
+    return StateError(
+        f"state.ini の「{key}」の値を読み取れません: {path}\n"
+        '対処: 文字列は LAST_NO = "INV-001" のようにダブルクォートで囲んでください'
+        "（数値・true/false はそのまま）。直せない場合は state.ini を別名に変更してから、"
         "再実行してください。"
     )
 

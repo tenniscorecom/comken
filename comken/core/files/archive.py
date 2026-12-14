@@ -12,6 +12,7 @@ from pathlib import Path
 from comken.core.encoding import CP932
 from comken.core.files.atomic import atomic_write
 from comken.core.timer import measure
+from comken.runtime import dry_run_log, is_dry_run
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,8 @@ def zip_folder(folder: str | Path, dst: str | Path | None = None) -> Path:
     Raises:
         FileNotFoundError: folder が存在しない場合。
         FileExistsError: dst がすでにある場合（上書きしない）。
+
+    dry-run では検査だけして zip は作らず、作るはずだったパスをログに出す。
     """
     folder = Path(folder)
     if not folder.is_dir():
@@ -38,6 +41,10 @@ def zip_folder(folder: str | Path, dst: str | Path | None = None) -> Path:
         raise FileNotFoundError(f"フォルダが見つかりません: {folder}")
     dst = Path(dst) if dst else folder.parent / f"{folder.name}.zip"
     _ensure_zip_absent(dst)
+    if is_dry_run():
+        # 検査は済ませてから分岐する（本番で落ちることを試運転で見つけるため）
+        dry_run_log("フォルダを zip にまとめる: %s → %s", folder, dst)
+        return dst
     # 出力先の親フォルダはここで用意する。atomic_write は勝手に作らない
     dst.parent.mkdir(parents=True, exist_ok=True)
     logger.debug("zip_folder 開始: src=%s, dst=%s", folder, dst)
@@ -73,6 +80,8 @@ def zip_files(files: Sequence[str | Path], dst: str | Path) -> Path:
         FileNotFoundError: files の中に存在しないファイルがある場合。
         ValueError: zip 内で同じ名前になるファイルが複数ある場合。
         FileExistsError: dst がすでにある場合（上書きしない）。
+
+    dry-run では検査だけして zip は作らず、作るはずだったパスをログに出す。
     """
     paths = [Path(file) for file in files]
     for path in paths:
@@ -92,6 +101,9 @@ def zip_files(files: Sequence[str | Path], dst: str | Path) -> Path:
 
     dst = Path(dst)
     _ensure_zip_absent(dst)
+    if is_dry_run():
+        dry_run_log("%d ファイルを zip にまとめる: %s", len(paths), dst)
+        return dst
     # 出力先の親フォルダはここで用意する。atomic_write は勝手に作らない
     dst.parent.mkdir(parents=True, exist_ok=True)
     logger.debug("zip_files 開始: %d ファイル, dst=%s", len(paths), dst)
@@ -136,9 +148,14 @@ def unzip(src: str | Path, dst: str | Path | None = None) -> Path:
 
     Returns:
         展開先フォルダのパス。
+
+    dry-run では展開せず（展開先フォルダも作らず）、ログだけ出す。
     """
     src = Path(src)
     dst = Path(dst) if dst else src.with_suffix("")
+    if is_dry_run():
+        dry_run_log("zip を展開: %s → %s", src, dst)
+        return dst
     dst.mkdir(parents=True, exist_ok=True)
     logger.debug("unzip 開始: src=%s, dst=%s", src, dst)
 

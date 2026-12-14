@@ -86,3 +86,17 @@ class TestState:
     def test_rejects_lower_case_key(self, tmp_path: Path) -> None:
         with pytest.raises(StateError):
             State(tmp_path / "state.ini").set("last_file", "data.csv")
+
+
+def test_hand_written_value_without_quotes_names_the_key(tmp_path: Path) -> None:
+    """手で "" を付け忘れたとき、どのキーかと直し方を言い、値は出さない。"""
+    path = tmp_path / "state.ini"
+    path.write_text("[STATE]\nCOUNT = 3\nLAST_NO = ABC-777\n", encoding="utf-8")
+
+    with pytest.raises(StateError) as caught:
+        State(path)
+
+    message = str(caught.value)
+    assert "「LAST_NO」" in message
+    assert "ダブルクォート" in message
+    assert "ABC-777" not in message

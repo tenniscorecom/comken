@@ -178,6 +178,9 @@ comken は共有サーバー上の1か所を**直接参照する**（ローカ�
 | **comken の場所** | `実行.bat`（実行時の `PYTHONPATH`）・`.vscode/settings.json`（補完と定義ジャンプ） |
 | — | `README.md` から、ひな形の説明（作り終えたら消す節）が取り除かれる |
 
+作る場所は `--into フォルダ`、雛形に書く comken の場所は `--python-library フォルダ` で変えられる
+（省略すると、今いるフォルダと、この comken の場所）。`python -m comken init --help` で一覧が出る。
+
 ```
 勤怠集計/
   main.py                  エントリポイント（実行モードの切り替えと例外の受け口）

@@ -466,6 +466,8 @@ unzip(r"C:\作業\data.zip")                           # → C:\作業\data\ に
 「月ごとにまとめてから元のファイルを消す」流れで、遅れて届いた分をもう一度まとめると、前の中身が
 消えて戻せないため。上書きしてよいときは、先に `delete_file(パス, missing_ok=True)` で消す。
 
+dry-run（`with dry_run():`）では、無いファイル・すでにある zip などの検査だけして、zip は作らず展開もしない（作るはずだったパスをログに出す）。
+
 ---
 
 ## 表データ（`Table`） — よく使う操作
@@ -681,7 +683,7 @@ by_branch = sales.sort_by("支店", "日付")             # 支店ごとに、�
 ```python
 import comken
 
-comken.__version__        # → "1.3.0"
+comken.__version__        # → "3.0.0"
 
 # デバッグモード: `with debug():` ブロック内でのみ @measure が DEBUG ログを出す。
 with comken.debug():
@@ -691,6 +693,16 @@ with comken.debug():
 # 読み取り（CSV・Excel の読み込み）は通常どおり実行される
 with comken.dry_run():
     run()
+```
+
+comken の関数（ファイル操作・Excel・CSV・State など）は自分で dry-run を見る。利用側が自分で
+外部に影響する処理（自前のファイル書き出し・送信など）を書くときや、「完了」のログを分けたいときは
+`comken.runtime.is_dry_run()` で分岐してよい:
+
+```python
+from comken.runtime import is_dry_run
+
+logger.info("%s: %d 件", "試運転（書き込みなし）" if is_dry_run() else "取り込み完了", count)
 ```
 
 自作関数の出入りを同じ仕組みで記録できる（デバッグモード中だけログが出る）:

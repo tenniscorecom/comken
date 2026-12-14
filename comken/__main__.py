@@ -70,11 +70,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True, metavar="コマンド")
 
-    # init はこの場で組み立てる（旧 __main__.py に相当するものが無い＋対話入力が要る）
+    # init はこの場で組み立てる（旧 __main__.py に相当するものが無い＋対話入力が要る）。
+    # 下流の parser へ委譲しないので、--help はこの parser が処理する
     init = subparsers.add_parser(
         "init",
         help="新しいプロジェクトを雛形から作る（カレントに作る／名前は対話入力も可）",
-        add_help=False,
+        description="新しいプロジェクトを雛形から作る。",
     )
     init.add_argument(
         "project_name",
@@ -146,15 +147,29 @@ def _build_parser() -> argparse.ArgumentParser:
 # ── 各サブコマンドの実体 ─────────────────────────────────────────────────────
 
 
-def _run_init(args: argparse.Namespace, _remaining: list[str]) -> int:
+def _run_init(args: argparse.Namespace, remaining: list[str]) -> int:
     """``python -m comken init [プロジェクト名]`` の本体。
 
     名前が省略されたら ``input()`` で聞く。``new_project.create()`` が
     既存フォルダを拒否するので、上書き事故はそこで防がれる。
     """
+    # 打ち間違えたオプションを黙って捨てると、指定したつもりの場所・設定で作られてしまう
+    if remaining:
+        print(f"解釈できない引数があります: {' '.join(remaining)}", file=sys.stderr)
+        print("使い方は python -m comken init --help で確かめてください。", file=sys.stderr)
+        return 1
     name = args.project_name
     if not name:
-        name = input("プロジェクト名を入力してください: ")
+        try:
+            name = input("プロジェクト名を入力してください: ")
+        except EOFError:
+            # 入力が閉じている（bat やパイプから呼ばれた）ときは聞けない
+            print(
+                "\nプロジェクト名を入力できませんでした。"
+                "python -m comken init プロジェクト名 のように引数で渡してください。",
+                file=sys.stderr,
+            )
+            return 1
         if not name.strip():
             print("プロジェクト名が入力されなかったので、終了します。", file=sys.stderr)
             return 1
@@ -164,6 +179,9 @@ def _run_init(args: argparse.Namespace, _remaining: list[str]) -> int:
     python_library = args.python_library or Path(__file__).resolve().parent.parent
     try:
         target = create_project(name, args.into, python_library)
+    except FileExistsError as e:
+        print(f"[!] {e}", file=sys.stderr)
+        return 1
     except OSError as e:
         print(f"[!] {e}", file=sys.stderr)
         print(

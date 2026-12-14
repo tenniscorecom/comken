@@ -320,3 +320,51 @@ class TestErrors:
 
         assert result.returncode == 0, result.stderr
         assert "| `ComkenError` |" in (tmp_path / "docs" / "ERRORS.md").read_text(encoding="utf-8")
+
+
+class TestInit:
+    """``python -m comken init`` の入口。"""
+
+    def test_help_shows_options_without_asking_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.chdir(tmp_path)  # 壊れた版が雛形を作っても一時フォルダに収める
+        with mock.patch("builtins.input") as asked, pytest.raises(SystemExit) as exited:
+            main_cli(["init", "--help"])
+
+        assert exited.value.code == 0
+        asked.assert_not_called()
+        out = capsys.readouterr().out
+        assert "--into" in out
+        assert "--python-library" in out
+
+    def test_unknown_option_stops(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """打ち間違えたオプションを捨てて作らない。"""
+        monkeypatch.chdir(tmp_path)  # --into の既定（今いるフォルダ）を一時フォルダにする
+
+        code = main_cli(["init", "案件", "--intoo", str(tmp_path / "先")])
+
+        assert code == 1
+        assert "--intoo" in capsys.readouterr().err
+        assert list(tmp_path.iterdir()) == []
+
+    def test_closed_input_asks_for_argument(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with mock.patch("builtins.input", side_effect=EOFError):
+            code = main_cli(["init"])
+
+        assert code == 1
+        assert "引数で渡してください" in capsys.readouterr().err
+
+    def test_existing_folder_does_not_mention_invalid_characters(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "案件").mkdir()
+
+        code = main_cli(["init", "案件", "--into", str(tmp_path)])
+
+        err = capsys.readouterr().err
+        assert code == 1
+        assert "すでに同じ名前のフォルダがあります" in err
+        assert "使えない文字" not in err

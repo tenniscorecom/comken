@@ -106,11 +106,14 @@ class Table:
         except (KeyboardInterrupt, SystemExit):
             raise
         except Exception as exc:
+            # 値は顧客情報のことがあるので出さない。空欄かどうかと型名だけ
+            shown = "空欄" if value == "" else f"値（{type(value).__name__}）"
             raise TableError(
-                f"Table の{row_number}件目、列「{column}」の値"
-                f"「{value}」を型変換できません。"
+                f"Table の{row_number}件目、列「{column}」の{shown}を型変換できません。"
                 "\n対処: 表示された行番号・列名の値を、"
                 "指定した型へ変換できる内容に直してください。"
+                "空欄を許す列は、空のとき何を返すかを関数で書いてください"
+                '（例: types={"金額": lambda v: int(v) if v != "" else 0}）。'
             ) from exc
 
     @classmethod
@@ -462,7 +465,14 @@ class Table:
         結果に引き継がない。
         """
         if set(self.columns) != set(other.columns):
-            raise TableError("concatする表の列名が一致しません。")
+            only_self = [column for column in self.columns if column not in other.columns]
+            only_other = [column for column in other.columns if column not in self.columns]
+            raise TableError(
+                "concatする表の列名が一致しません。\n"
+                f"こちらにだけある列: {only_self}\n"
+                f"つなぐ表にだけある列: {only_other}\n"
+                "対処: 列名の綴りを直すか、select() で両方の列をそろえてからつないでください。"
+            )
         columns = self.columns
         # self 側の行は既に self.types で変換済みなので、再変換しない。
         # other 側の各列について、other.types に同じ変換関数が登録されていれば
@@ -498,7 +508,7 @@ class Table:
     def _check_columns(self, columns: Iterable[str]) -> None:
         missing = [column for column in columns if column not in self.columns]
         if missing:
-            raise TableColumnNotFoundError(missing)
+            raise TableColumnNotFoundError(missing, list(self.columns))
 
     def diff(self, other: Table, *, key: str) -> DiffResult:
         """self と other を ``key`` 列で突合し、差分を返す。

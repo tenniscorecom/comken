@@ -106,6 +106,16 @@ class TestParseCellDate:
         assert parse_cell_date("2026年04月22日") == expected
         assert parse_cell_date("2026/04/22 00:00:00") == expected
         assert parse_cell_date("2026-04-22T00:00:00") == expected
+        assert parse_cell_date("2026-04-22 10:30:00") == expected
+        assert parse_cell_date("2026/4/22 10:30") == expected  # Excel が CSV に書く形（秒なし）
+        assert parse_cell_date("2026-04-22 10:30") == expected
+        assert parse_cell_date("2026.04.22") == expected
+        assert parse_cell_date("20260422") == expected
+
+    def test_digits_must_be_exactly_eight(self) -> None:
+        """strptime は 7 桁も通すので、8 桁ちょうどの文字列だけを日付にする。"""
+        assert parse_cell_date("2026422") is None
+        assert parse_cell_date("202604221") is None
 
     def test_strips_surrounding_whitespace(self) -> None:
         """文字列の前後の空白は落として解釈する。"""
@@ -134,6 +144,22 @@ def test_dates_in_name_returns_all_dates_in_order() -> None:
     assert dates_in_name("日付なし.csv") == []
     # 数字は揃っているが日付として成立しないものは結果に含まない
     assert dates_in_name("bad_20261345.xlsx") == []
+
+
+def test_dates_in_name_reads_japanese_form() -> None:
+    """「2026年12月05日」「2026年1月5日」も読み、ほかの形と混ざっても出現順に返す。"""
+    assert date_in_name("請求_2026年12月05日.csv") == datetime.date(2026, 12, 5)
+    assert date_in_name("請求_2026年1月5日.csv") == datetime.date(2026, 1, 5)
+    assert dates_in_name("2026年1月5日〜20260131_集計.xlsx") == [
+        datetime.date(2026, 1, 5),
+        datetime.date(2026, 1, 31),
+    ]
+    assert dates_in_name("20260131_2026年1月5日.xlsx") == [
+        datetime.date(2026, 1, 31),
+        datetime.date(2026, 1, 5),
+    ]
+    # 前を数字で挟まれたものは日付にしない（番号の一部を拾わない）
+    assert dates_in_name("No12026年1月5日.csv") == []
 
 
 class TestFindDatedFile:

@@ -36,8 +36,12 @@ class TableColumnNotFoundError(TableError):
         Table.columns を確認し、存在する列名を指定する
     """
 
-    def __init__(self, columns: list[str]) -> None:
-        super().__init__(f"存在しない列です: {columns}")
+    def __init__(self, columns: list[str], existing: list[str]) -> None:
+        super().__init__(
+            f"存在しない列です: {columns}\n"
+            f"今ある列: {existing}\n"
+            "対処: 列名の綴り（全角・半角、前後の空白）を確かめてください。"
+        )
 
 
 class TableDuplicateKeyError(TableError):
