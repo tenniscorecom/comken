@@ -75,7 +75,11 @@ class Box(SiteBase):
             PROFILE_ROOT = r"C:\\\\作業\\\\box_profile"
 
         class MyBox(Box):
+            NAME = "my_box"  # comken の "box" と同じ名前は使えない
+            OWNER = "プロジェクト名 / 担当者"
             OPTIONS = MyBoxOptions
+
+    ログインからアップロードまでの例は ``examples/advanced/box_upload/run.py``。
     """
 
     NAME = "box"

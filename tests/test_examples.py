@@ -5,6 +5,8 @@
 README・ドキュメントが「そのまま動く」と案内している主張をテストで担保する。
 """
 
+from unittest.mock import MagicMock
+
 import pytest
 from openpyxl import load_workbook
 
@@ -433,3 +435,24 @@ class TestSalesforceQuery:
             assert find_account(sf, "O'Brien & Sons") is None
         finally:
             sf.close()
+
+
+class TestBoxUpload:
+    """``examples.advanced.box_upload`` を、Edge と Box の画面だけ偽物にして通す。"""
+
+    def test_starts_and_uploads(self, tmp_path, monkeypatch):
+        """継承した Box が起動時の検査（NAME・OWNER）を通り、指定のフォルダへ置く。"""
+        from comken.toolbox.browser import management
+        from examples.advanced.box_upload import run
+
+        box = MagicMock()
+        monkeypatch.setattr(management, "BrowserSession", MagicMock())
+        monkeypatch.setattr(run.MyBoxOptions, "PROFILE_ROOT", tmp_path)
+        monkeypatch.setattr(run, "setup_local_logging", lambda: None)
+        for name in ("login", "upload", "go_folder"):
+            monkeypatch.setattr(run.MyBox, name, getattr(box, name))
+
+        run.main()
+
+        assert [call[0] for call in box.mock_calls[:2]] == ["login", "upload"]
+        box.upload.assert_called_once_with(run.UPLOAD_PATH, run.DESTINATION)

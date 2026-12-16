@@ -42,6 +42,7 @@ comken の使い方を「動くコード」で覚えるためのサンプル。
 | 7 | outlook_inbox | 受信メール → CSV → 結果メールの下書き | Outlook / MailMessage / CSV | Classic Outlook |
 | 8 | copy_then_macro | 当日ファイルをコピー → Excel マクロ → 配布 | FileFinder / Excel.run_macro / copy_file | Microsoft Excel + パス設定 |
 | 9 | salesforce_query | `query()` / `bulk_query()` の使い分け（大量取得・1件・集計） | SalesforceBase.bulk_query / query | なし（疑似組織で動く） |
+| 10 | box_upload | Box にログイン → フォルダへアップロード（上書きは新しいバージョン） | Box / BrowserOptions | Microsoft Edge + Box のアカウント |
 
 ### 実行方法
 
@@ -55,7 +56,7 @@ python -m examples.advanced.csv_to_excel_report.run
   疑似組織が `SalesforceBase._send` だけを差し替えている。
   `bulk_query()` / `query()` 本体のロジックは変えていないので、
   実組織に切り替えるときはそのまま使える）
-- 5〜8 は各フォルダの Python ファイル冒頭に書いてある事前準備を済ませてから実行する
+- 5〜8・10 は各フォルダの Python ファイル冒頭に書いてある事前準備を済ませてから実行する
 
 > **run.py という名前について**: 実プロジェクトのエントリポイントは規約どおり `main.py`（docs/CONVENTIONS.md 参照）。
 > examples 内は複数のサンプルが同居し `python -m examples.advanced.<フォルダ名>.run` とモジュール実行するため、
