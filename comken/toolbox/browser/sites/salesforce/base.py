@@ -435,17 +435,6 @@ class SalesforceReportBrowser(SiteBase):
                 keep_alive_thread.join()
             logger.info("export_reports() 終了: 完了=%d/%d", done, len(reports))
 
-    def _require_session(self) -> BrowserSession:
-        """起動済みの BrowserSession を返す。未起動なら理由を示して落とす。"""
-        if self.session is None:
-            raise BrowserError(
-                f"{self.__class__.__name__} はまだ起動していません。"
-                f"`with {self.__class__.__name__}() as site:` の中で使ってください。"
-                "\n対処: `with SiteBase() as site:` の中で使ってください"
-                "（ブラウザは起動していないので実害はない）。"
-            )
-        return self.session
-
 
 def _start_keep_alive(
     session: BrowserSession, url: str | None, interval: float

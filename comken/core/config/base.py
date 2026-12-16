@@ -18,12 +18,14 @@ import configparser
 import functools
 import logging
 import math
+import re
 import shutil
 import types
 from pathlib import Path
 from typing import Any
 
 from comken.core.files.ops import project_dir
+from comken.core.ini import CaseSensitiveConfigParser
 from comken.core.text import is_true_word, strip_wrapping_quotes
 from comken.exceptions import (
     ComkenFileNotFoundError,
@@ -33,6 +35,8 @@ from comken.exceptions import (
 )
 
 logger = logging.getLogger(__name__)
+
+_DATE_VALUE = re.compile(r"[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}")
 
 
 # ── ConfigError の文言ヘルパー ───────────────────────────────────────────
@@ -106,22 +110,6 @@ def _subclassing_not_supported_error(subclass_name: str) -> ConfigError:
 # ``config.SECTION`` の遅延公開を行う。  ``_`` プレフィックス付きの名前は
 # ``__init__.py`` から再エクスポートしない（comken 内部の stubs.py と
 # tests/ は直接 ``from comken.core.config.base import _X`` で取りに来る）。
-
-
-class _CaseSensitiveConfigParser(configparser.ConfigParser):
-    """キー名を小文字に潰さない ``ConfigParser``。
-
-    ``configparser`` は既定でオプション名を小文字化するため、書かれたとおりの
-    綴りを保つには ``optionxform`` を差し替える必要がある。インスタンス属性へ
-    ``str`` を代入する慣用句（``cfg.optionxform = str``）は型スタブ上の
-    method slot と噛み合わず pyright が誤検知するため、代わりにサブクラスで
-    メソッドとして正しくオーバーライドする（``_validate_upper_case`` が
-    「大文字で書かれていたか」を判定するのに使う）。
-    """
-
-    def optionxform(self, optionstr: str) -> str:
-        """オプション名を変換せずそのまま返す（既定の小文字化を無効化する）。"""
-        return optionstr
 
 
 class Config:
@@ -213,7 +201,7 @@ class Config:
         # 社内 RPA 基盤は C:\ など別の場所をカレントにして
         # `python <絶対パス>\main.py` と呼ぶ。カレント基準だと C:\config.ini を探してしまう
         path = resolved_path
-        cfg = _CaseSensitiveConfigParser(interpolation=None)
+        cfg = CaseSensitiveConfigParser(interpolation=None)
         # utf-8-sig: メモ帳等で保存すると BOM 付き UTF-8 になるため（BOM なしも読める）
         loaded = cfg.read(path, encoding="utf-8-sig")
         if not loaded:
@@ -581,11 +569,14 @@ def _looks_like_path(value: str) -> bool:
     のような設定値は URL として ``str`` のまま扱う。 区切り ``/`` だけではパスと
     区別できないので、 ``://`` を「これは URL だ」と示すマーカーに使う。
 
+    **``2026/07/01`` のような日付は False を返す。** 基準日などの設定を ``parse_cell_date``
+    へ渡せるよう、文字列のまま返す。
+
     **strftime 書式（``%Y/%m/%d`` 等）は False を返す。** ``%`` の直後に英字が続く
     箇所が 1 つでもあれば strftime 書式とみなす（``://`` と同じ「値の意味を変える
     マーカー」としての扱い）。
     """
-    if "://" in value:
+    if "://" in value or _DATE_VALUE.fullmatch(value):
         return False
     if any(
         value[index] == "%" and index + 1 < len(value) and value[index + 1].isalpha()

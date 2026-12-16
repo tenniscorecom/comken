@@ -12,6 +12,7 @@ from pathlib import Path
 
 from comken.core.files.atomic import atomic_write
 from comken.core.files.ops import cleanup_stale_tmp, project_dir
+from comken.core.ini import CaseSensitiveConfigParser
 from comken.core.timer import measure
 from comken.exceptions import StateError
 from comken.runtime import dry_run_log, is_dry_run
@@ -23,21 +24,6 @@ STATE_SECTION = "STATE"
 StateValue = bool | int | float | str | list[str]
 
 __all__ = ["State"]
-
-
-class _CaseSensitiveConfigParser(configparser.ConfigParser):
-    """キー名を小文字に潰さない ``ConfigParser``。
-
-    ``configparser`` は既定でオプション名を小文字化するため、書かれたとおりの
-    綴りを保つには ``optionxform`` を差し替える必要がある。インスタンス属性へ
-    ``str`` を代入する慣用句（``parser.optionxform = str``）は型スタブ上の
-    method slot と噛み合わず pyright が誤検知するため、代わりにサブクラスで
-    メソッドとして正しくオーバーライドする。
-    """
-
-    def optionxform(self, optionstr: str) -> str:
-        """オプション名を変換せずそのまま返す（既定の小文字化を無効化する）。"""
-        return optionstr
 
 
 class State:
@@ -125,6 +111,9 @@ class State:
     def _validate_key(key: str) -> None:
         if key != key.upper():
             raise _lower_case_name_error(key)
+        # ini の区切り・コメント・セクションの記号が入ると、次に読むとき別のキーになる
+        if not key or key != key.strip() or key[0] in "#;[" or any(c in key for c in "=:\r\n"):
+            raise _invalid_key_error(key)
 
 
 # ── StateError の文言ヘルパー ─────────────────────────────────────────────
@@ -159,6 +148,15 @@ def _lower_case_name_error(key: str) -> StateError:
     return StateError(f"state のキー名は大文字で指定してください: {key} → {key.upper()}")
 
 
+def _invalid_key_error(key: str) -> StateError:
+    """state のキー名が ini に書けないときの ``StateError``。"""
+    return StateError(
+        f"state のキー名に使えない名前です: {key!r}\n"
+        "対処: 空・前後の空白・改行・= と : ・先頭の # ; [ を避けて、"
+        "LAST_NO のような名前にしてください。"
+    )
+
+
 def _value_type_error(value: object) -> StateError:
     """state に保存できない型の値が渡されたときの ``StateError``。"""
     return StateError(
@@ -169,7 +167,7 @@ def _value_type_error(value: object) -> StateError:
 
 
 def _new_parser() -> configparser.ConfigParser:
-    return _CaseSensitiveConfigParser(interpolation=None)
+    return CaseSensitiveConfigParser(interpolation=None)
 
 
 def _is_state_value(value: object) -> bool:

@@ -49,15 +49,15 @@ def test_split_hierarchy_separates_details_and_subtotals() -> None:
         {"大分類": "食品", "中分類": "野菜", "小分類": "にんじん", "金額": 100},
         {"大分類": "食品", "中分類": "野菜", "小分類": "たまねぎ", "金額": 50},
         {"大分類": "食品", "中分類": "果物", "小分類": "りんご", "金額": 80},
-        {"大分類": "日用品", "中分類": None, "小分類": "洗剤", "金額": 300},
-        {"大分類": "日用品", "中分類": None, "小分類": "時計", "金額": 1000},
+        {"大分類": "日用品", "中分類": "", "小分類": "洗剤", "金額": 300},
+        {"大分類": "日用品", "中分類": "", "小分類": "時計", "金額": 1000},
     ]
     # 小計は 3, 5, 6, 10 件目の 4 件
     assert result.subtotals.to_rows() == [
-        {"大分類": "食品", "中分類": "野菜計", "小分類": None, "金額": 150},
+        {"大分類": "食品", "中分類": "野菜計", "小分類": "", "金額": 150},
         {"大分類": "食品", "中分類": "果物", "小分類": "小計", "金額": 80},
-        {"大分類": "食品 合計", "中分類": None, "小分類": None, "金額": 230},
-        {"大分類": "総計", "中分類": None, "小分類": None, "金額": 1530},
+        {"大分類": "食品 合計", "中分類": "", "小分類": "", "金額": 230},
+        {"大分類": "総計", "中分類": "", "小分類": "", "金額": 1530},
     ]
     # 時計は「計」で終わるが小計ではないので unmatched に入る
     assert result.unmatched == [8]
@@ -105,7 +105,7 @@ def test_split_hierarchy_handles_numeric_category_codes() -> None:
     # 小計の「大分類」と「中分類」は元の int のまま
     assert result.subtotals.to_rows() == [
         {"大分類": 10, "中分類": "20計", "金額": 150},
-        {"大分類": "10計", "中分類": None, "金額": 150},
+        {"大分類": "10計", "中分類": "", "金額": 150},
     ]
     # int 型が保たれる（current から引き継いだ int 値）
     assert all(isinstance(row["大分類"], int) for row in result.details)
@@ -184,11 +184,11 @@ def test_split_hierarchy_resets_current_when_top_level_changes() -> None:
 
     result = table.split_hierarchy(["大分類", "中分類", "小分類"])
 
-    # 大分類が日用品に変わった行の中分類は None
+    # 大分類が日用品に変わった行の中分類は空
     assert result.details.to_rows() == [
         {"大分類": "食品", "中分類": "野菜", "小分類": "にんじん"},
         {"大分類": "食品", "中分類": "野菜", "小分類": "たまねぎ"},
-        {"大分類": "日用品", "中分類": None, "小分類": "洗剤"},
+        {"大分類": "日用品", "中分類": "", "小分類": "洗剤"},
     ]
 
 
@@ -348,8 +348,8 @@ def test_split_hierarchy_all_empty_rows_are_dropped() -> None:
 
     # 1, 3 件目はスキップ、2 と 4 件目は明細。4 件目の大分類は 2 件目の current が入る
     assert result.details.to_rows() == [
-        {"大分類": "食品", "中分類": None, "金額": 2},
-        {"大分類": "食品", "中分類": None, "金額": 3},
+        {"大分類": "食品", "中分類": "", "金額": 2},
+        {"大分類": "食品", "中分類": "", "金額": 3},
     ]
     assert result.subtotals.to_rows() == []
 
@@ -410,9 +410,9 @@ def test_split_hierarchy_uses_topmost_matched_level() -> None:
     result = table.split_hierarchy(["大分類", "中分類", "小分類"])
 
     # 一番上の大分類が基準になり、matched level（大分類）の上は current、
-    # matched level は元の値、下は None
+    # matched level は元の値、下は空
     assert result.subtotals.to_rows() == [
-        {"大分類": "小計", "中分類": None, "小分類": None},
+        {"大分類": "小計", "中分類": "", "小分類": ""},
     ]
 
 

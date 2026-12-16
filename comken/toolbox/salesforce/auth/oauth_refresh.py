@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _connection_error(url: str, detail: Exception) -> SalesforceError:
+def connection_error(url: str, detail: Exception) -> SalesforceError:
     """``SalesforceError`` の「Salesforce につながらない」文言。"""
     return SalesforceError(
         f"Salesforce に接続できませんでした: {url}\n"
@@ -295,7 +295,7 @@ def _post_token(
         response = requests.post(url, data=data, timeout=TIMEOUT_SECONDS)
     except requests.exceptions.RequestException as e:
         logger.debug("トークンエンドポイントへ接続できませんでした: url=%s", url)
-        raise _connection_error(url, e) from e
+        raise connection_error(url, e) from e
     logger.debug("トークンエンドポイントの応答: status=%d", response.status_code)
     if response.status_code >= 400:
         detail = response.text

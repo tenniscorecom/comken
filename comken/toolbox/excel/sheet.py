@@ -12,8 +12,6 @@ from typing import TYPE_CHECKING, Any
 from openpyxl import Workbook
 from openpyxl.styles import PatternFill
 from openpyxl.utils.cell import coordinate_from_string, range_boundaries
-from openpyxl.worksheet.table import Table as OpenPyXLTable
-from openpyxl.worksheet.table import TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
 from comken.core.columns import col_to_num, num_to_col
@@ -26,7 +24,7 @@ from comken.exceptions import (
     TableError,
 )
 from comken.toolbox.excel.computed import ComputedValueReader
-from comken.toolbox.excel.table import ExcelTable, table_not_unique_error
+from comken.toolbox.excel.table import ExcelTable, add_table_definition, table_not_unique_error
 
 if TYPE_CHECKING:
     from comken.toolbox.excel.workbook import Excel
@@ -127,14 +125,11 @@ class Sheet:
             start_column_number = col_to_num(start_column)
         except (TypeError, ValueError, InvalidColumnError):
             raise InvalidTableInputError(f"start_cell が不正です: {start_cell!r}") from None
-        logger.debug(
-            "create_table を開始: sheet=%s name=%s start_cell=%s columns=%d rows=%d",
-            self._worksheet.title,
-            name,
-            start_cell,
-            len(table.columns),
-            len(table),
-        )
+        end_row = start_row + max(len(table), 1)
+        end_column = start_column_number + len(table.columns) - 1
+        # Excel の実テーブル範囲は、無関係なセルではなく見出し・データから計算します。
+        ref = f"{start_cell.upper()}:{num_to_col(end_column)}{end_row}"
+        add_table_definition(self._worksheet, name, ref)
         for column, header in enumerate(table.columns, start_column_number):
             self._worksheet.cell(start_row, column, header)
         for row_number, row in enumerate(table.to_rows(), start_row + 1):
@@ -144,19 +139,6 @@ class Sheet:
                     start_column_number + column - 1,
                     row.get(header, ""),
                 )
-        end_row = max(start_row + len(table.to_rows()), start_row + 1)
-        end_column = start_column_number + len(table.columns) - 1
-        # Excel の実テーブル範囲は、無関係なセルではなく見出し・データから計算します。
-        ref = f"{start_cell.upper()}:{num_to_col(end_column)}{end_row}"
-        excel_table = OpenPyXLTable(displayName=name, ref=ref)
-        excel_table.tableStyleInfo = TableStyleInfo(
-            name="TableStyleMedium2",
-            showFirstColumn=False,
-            showLastColumn=False,
-            showRowStripes=True,
-            showColumnStripes=False,
-        )
-        self._worksheet.add_table(excel_table)
         self._excel._mark_dirty()
         logger.debug(
             "create_table が完了: sheet=%s name=%s ref=%s",
@@ -230,7 +212,6 @@ class Sheet:
             return "" if raw is None else raw
         column, row = coordinate_from_string(cell)
         column_index = col_to_num(column)
-        self._excel._ensure_open()
         if force_com:
             logger.debug(
                 "read_value: force_com=True で COM へ昇格します: sheet=%s cell=%s",
@@ -348,7 +329,8 @@ class Sheet:
             ]
         if not rows:
             return Table([], [])
-        headers = [str(value) for value in rows[0]]
+        # 計算値を読んだときの空セルは None（"None" という列名にしない）
+        headers = ["" if value is None else str(value) for value in rows[0]]
         data_rows = [dict(zip(headers, row, strict=True)) for row in rows[1:]]
         logger.debug(
             "read_range: sheet=%s range=%s headers=%d data_rows=%d",
@@ -391,6 +373,7 @@ class Sheet:
         """
         self._excel._ensure_open()
         self._validate_header_row(header_row)
+        col_to_num(col)  # "A1" のような指定で、別の範囲を読まないよう止める
         return self.read_range(
             f"{col}{header_row}:{col}{self._worksheet.max_row}", force_com=force_com
         )

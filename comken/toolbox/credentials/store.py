@@ -114,23 +114,12 @@ class Credentials:
             raise AttributeError(item)
         site_dict = self._site_dict()
         if item not in site_dict:
-            # 元の ``load_credential()`` と同じ例外型・同じメッセージにする。
-            # 「登録済みのキー名」を添える仕様は ``load_credential`` 側にあるので
-            # ここでも再現する（``CredentialNotFoundError(name, registered)``）。
-            # 名前は ``{サイト名}.{項目名}`` の形で表示する（フラットキーの再合成は
-            # やめ、 入れ子の構造をそのまま見せる）。
-            name = f"{self._site}{_DISPLAY_NAME_SEPARATOR}{item}"
-            registered = sorted(
-                f"{site}{_DISPLAY_NAME_SEPARATOR}{field}"
-                for site, fields in self._decrypted().items()
-                for field in fields
-            )
             logger.debug(
                 "Credentials の属性取得に失敗（未登録）: site=%s, field=%s",
                 self._site,
                 item,
             )
-            raise CredentialNotFoundError(name, registered)
+            raise _not_registered_error(self._site, item, self._decrypted())
         logger.debug("Credentials の属性を取得: site=%s, field=%s", self._site, item)
         return site_dict[item]
 
@@ -297,6 +286,27 @@ def save_credentials(items: dict[str, dict[str, str]], path: Path | None = None)
     _invalidate_instances_for(path)
 
 
+def _not_registered_error(
+    site: str, field: str, data: dict[str, dict[str, str]]
+) -> CredentialNotFoundError:
+    """``{サイト名}.{項目名}`` が未登録のエラー。登録済みの名前を添える。"""
+    registered = sorted(
+        f"{s}{_DISPLAY_NAME_SEPARATOR}{f}" for s, fields in data.items() for f in fields
+    )
+    return CredentialNotFoundError(f"{site}{_DISPLAY_NAME_SEPARATOR}{field}", registered)
+
+
+def _registered_fields(data: dict[str, dict[str, str]], site: str, field: str) -> dict[str, str]:
+    """``field`` が登録されているサイトの項目を返す。名前が不正・未登録なら止める。"""
+    if not CREDENTIAL_NAME_PATTERN.fullmatch(site):
+        raise _invalid_name_error("サイト名", site)
+    if not CREDENTIAL_NAME_PATTERN.fullmatch(field):
+        raise _invalid_name_error("項目名", field)
+    if field not in data.get(site, {}):
+        raise _not_registered_error(site, field, data)
+    return data[site]
+
+
 @measure
 def load_credential(site: str, field: str, path: Path | None = None) -> str:
     """保存済みの認証情報を復号して返す。
@@ -311,20 +321,9 @@ def load_credential(site: str, field: str, path: Path | None = None) -> str:
             別のユーザー・PC で登録されていて復号できない場合。
         CredentialNotFoundError: 指定した（サイト, 項目）が未登録の場合。
     """
-    if not CREDENTIAL_NAME_PATTERN.fullmatch(site):
-        raise _invalid_name_error("サイト名", site)
-    if not CREDENTIAL_NAME_PATTERN.fullmatch(field):
-        raise _invalid_name_error("項目名", field)
     path = path or CREDENTIALS_PATH
     data = _load_all(path)
-    site_dict = data.get(site)
-    name = f"{site}{_DISPLAY_NAME_SEPARATOR}{field}"
-    if not site_dict or field not in site_dict:
-        registered = sorted(
-            f"{s}{_DISPLAY_NAME_SEPARATOR}{f}" for s, fields in data.items() for f in fields
-        )
-        logger.debug("load_credential: 未登録: site=%s, field=%s, path=%s", site, field, path)
-        raise CredentialNotFoundError(name, registered)
+    site_dict = _registered_fields(data, site, field)
     logger.debug("load_credential 成功: site=%s, field=%s, path=%s", site, field, path)
     return site_dict[field]
 
@@ -338,20 +337,9 @@ def delete_credential(site: str, field: str, path: Path | None = None) -> None:
             既存ファイルを復号できない場合。
         CredentialNotFoundError: 指定した（サイト, 項目）が未登録の場合。
     """
-    if not CREDENTIAL_NAME_PATTERN.fullmatch(site):
-        raise _invalid_name_error("サイト名", site)
-    if not CREDENTIAL_NAME_PATTERN.fullmatch(field):
-        raise _invalid_name_error("項目名", field)
     path = path or CREDENTIALS_PATH
     data = _load_all(path)
-    site_dict = data.get(site)
-    name = f"{site}{_DISPLAY_NAME_SEPARATOR}{field}"
-    if not site_dict or field not in site_dict:
-        registered = sorted(
-            f"{s}{_DISPLAY_NAME_SEPARATOR}{f}" for s, fields in data.items() for f in fields
-        )
-        logger.debug("delete_credential: 未登録: site=%s, field=%s, path=%s", site, field, path)
-        raise CredentialNotFoundError(name, registered)
+    site_dict = _registered_fields(data, site, field)
     del site_dict[field]
     # サイトを空にしたら dict 自体も取り除く（``data[site] = {}`` の状態を残さない）
     if not site_dict:

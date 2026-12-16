@@ -20,13 +20,21 @@ def today() -> datetime.date:
     return now().date()
 
 
+def to_date(target: datetime.date) -> datetime.date:
+    """日時なら日付部分を返す（内部用）。
+
+    Excel から読んだ日付は ``datetime`` で、``date`` とは比べられず、等しくもならないため。
+    """
+    return target.date() if isinstance(target, datetime.datetime) else target
+
+
 def month_start(target: datetime.date) -> datetime.date:
     """``target`` が属する月の 1日を返す。
 
     祝日に依存しない純粋な暦計算。営業日計算の前段として
     「その月の最初の営業日を探す」ために使う。
     """
-    return target.replace(day=1)
+    return datetime.date(target.year, target.month, 1)
 
 
 def month_end(target: datetime.date) -> datetime.date:
@@ -35,4 +43,4 @@ def month_end(target: datetime.date) -> datetime.date:
     月ごとの日数・閏年を ``calendar.monthrange`` で正しく扱う。
     """
     last_day = _calendar.monthrange(target.year, target.month)[1]
-    return target.replace(day=last_day)
+    return datetime.date(target.year, target.month, last_day)

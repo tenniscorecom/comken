@@ -492,6 +492,19 @@ class TestMoveFile:
 class TestCopyFile:
     """copy_file のテスト。"""
 
+    def test_read_only_source_can_be_copied_again(self, tmp_path):
+        """読み取り専用の配布物を、毎日同じ場所へ配れる。"""
+        src = tmp_path / "price.csv"
+        src.write_text("1", encoding="utf-8")
+        src.chmod(stat.S_IREAD)
+        folder = tmp_path / "shared"
+        folder.mkdir()
+
+        copy_file(src, folder)
+        copy_file(src, folder)
+
+        assert (folder / "price.csv").read_text(encoding="utf-8") == "1"
+
     def test_copies_into_existing_folder(self, tmp_path):
         """dst が既存フォルダなら、その中に同名でコピーする（元は残る）。"""
         src = tmp_path / "report.xlsx"

@@ -8,7 +8,7 @@ import logging
 from collections.abc import Iterator
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Self, cast
+from typing import Self
 
 from comken.core.encoding import CP932, UTF8, UTF8_SIG, normalize_encoding
 from comken.core.files import atomic_write
@@ -19,6 +19,7 @@ from comken.core.types import Row, TypeMap, Value
 from comken.exceptions.files import (
     ComkenFileNotFoundError,
     CSVError,
+    FileNotWritableError,
     UnsupportedFileSuffixError,
 )
 from comken.exceptions.tables import InvalidTableInputError, TableError
@@ -28,6 +29,8 @@ logger = logging.getLogger(__name__)
 
 # 追記のとき、見出し行と文字コードを調べるために読むバイト数。全件は読まない
 _APPEND_HEAD_BYTES = 64 * 1024
+# 文字コードを調べるとき、1 回に読む文字数。全件をメモリに載せないため
+_DETECTION_CHUNK = 1024 * 1024
 
 
 def _table_not_open_error(table_type: str) -> TableError:
@@ -150,50 +153,38 @@ def _unencodable_error(
     )
 
 
-def _encoding_mismatch_error(path: Path, detected: str) -> CSVError:
-    """``CSVError`` の「先頭で判定した文字コードと途中の行が一致しない」文言。"""
+def _malformed_error(path: Path, line_number: int, error: csv.Error) -> CSVError:
+    """``CSVError`` の「CSV の形が崩れていて読めない」文言。"""
     return CSVError(
-        f"CSV の途中から判定した文字コード {detected!r} で読めない行があります: {path}"
-        "\n対処: encoding= 引数で文字コード（cp932 / utf-8-sig / utf-8 など）を明示してください。"
+        f"CSV の{line_number}行目までに、読めない行があります: {path}（{error}）\n"
+        '対処: 引用符（"）の閉じ忘れと、閉じた引用符の後ろの余分な文字を直してください。'
+        "閉じ忘れは、表示された行より前にあることがあります。"
     )
 
 
-_CSV_DETECTION_HEAD_BYTES = 1024 * 1024
+def _read_codec(encoding: str) -> str:
+    """読むときの codec を返す。``utf-8`` の指定でも、BOM を見出しの文字として読まない。"""
+    return UTF8_SIG if encoding == UTF8 else encoding
 
 
-def _trim_incomplete_multibyte_tail(raw: bytes) -> bytes:
-    """末尾の不完全なマルチバイトシーケンスを切り詰める。
+def _detect_stream_codec(path: Path) -> str:
+    """ファイルを少しずつ最後まで復号し、読むときの codec を決める（``read_text`` と同じ順）。
 
-    ファイル先頭から 1 MiB を読み出したとき、その境界で UTF-8 や CP932 の
-    文字が切れていると ``raw.decode("utf-8")`` / ``raw.decode("cp932")`` が
-    失敗し、``_detect_csv_encoding`` が誤判定する（切れたバイトをゴミとして
-    扱い、違う文字コードと判定される）。末尾から「両方の codec が strict で
-    復号できる最後の位置」を見つけて切り詰めることで、境界にある曖昧さだけを
-    取り除き、判定材料はできるかぎり残す。
+    先頭だけで決めると、先頭が英数字だけで途中から CP932 の日本語になるファイルを取り違える。
     """
-    if not raw:
-        return raw
-    n = len(raw)
-    # 末尾の UTF-8 は最大 4 バイト、CP932 は最大 2 バイト。
-    # 8 バイト以内のトリムで必ず安全な位置が見つかる想定で走査する。
-    for trim in range(8):
-        if trim >= n:
-            break
-        candidate = raw[: n - trim]
+    for codec in (UTF8_SIG, CP932):
         try:
-            candidate.decode(UTF8)
+            with path.open(encoding=codec, newline="") as stream:
+                while stream.read(_DETECTION_CHUNK):
+                    pass
         except UnicodeDecodeError:
             continue
-        try:
-            candidate.decode(CP932)
-        except UnicodeDecodeError:
-            continue
-        return candidate
-    return raw[: max(n - 8, 0)]
+        return codec
+    raise _encoding_detection_error(path)
 
 
 def _detect_csv_encoding(raw: bytes) -> str | None:
-    """CSV バイト列の文字コードを推定する（読み込みと書き込みで共有）。
+    """既存の CSV を書き直すとき、保つべき文字コードを推定する。
 
     戻り値:
 
@@ -202,14 +193,8 @@ def _detect_csv_encoding(raw: bytes) -> str | None:
     - ``cp932``: 上記以外で CP932 として読める
     - ``None``: 空 / 全部 ASCII（BOM なし）/ どちらも読めない
 
-    読み込み時は ``utf-8-sig`` codec を使い（``utf-8`` 判定の場合も
-    BOM の有無を codec が吸収する）、書き込み時は BOM の有無を保ったまま
-    codec を選ぶ。``None`` の場合は読み込み・書き込みとも既定の
-    ``utf-8-sig`` にフォールバックする。
-
-    ``read_text()``（読み込み）と ``CSV`` の書き込み（``_write_encoding``）で同じ判定を
-    共有する（プログラムが書く分は UTF-8 BOM 付きだが、人が Excel で開いて保存し直すと
-    CP932 へ化けることがあるため、読みと書きで規則が食い違わないようにする）。
+    ``None`` なら、書き込みの既定（``utf-8-sig``）を使う。読み込み（``read_text``）は BOM の
+    有無を区別しなくてよいので、この判定は使わない。
     """
     if not raw:
         return None
@@ -239,21 +224,11 @@ def read_text(path: str | Path, *, encoding: str | None = None) -> str:
     1. ``encoding`` が ``None`` 以外なら、それをそのまま使う
        （`csv.reader` 側にも渡す想定なので、Python の codec 名を入れる。
        ``normalize_encoding`` で表記ゆれを吸収してから復号する）
-    2. ``None``（既定）のときは ``_detect_csv_encoding`` で判定する:
-       - ``utf-8-sig`` / ``utf-8`` の判定 → ``utf-8-sig`` codec で復号する
-         （``utf-8-sig`` は BOM の有無を codec が吸収する）
-       - ``cp932`` の判定 → ``cp932`` codec で復号する
-       - 判定不能（空 / 全部 ASCII / どちらも読めない）→
-         従来どおり ``utf-8-sig`` → ``cp932`` の順で
-         ``UnicodeDecodeError`` をベースに再試行する
+    2. ``None``（既定）のときは ``utf-8-sig``（BOM の有無は codec が吸収する）→ ``cp932``
 
     ``None`` でどちらも読めなければ ``CSVError`` を投げる。
     ファイルの存在チェック・空ファイル分岐・BOM 除去などは呼び出し側に
     任せる（``CSV.read()`` では BOM 除去も含めて ``csv.reader`` が処理する）。
-
-    ``CSV`` の読み込みと書き込み（``_write_encoding``）で同じ判定（``_detect_csv_encoding``）を
-    共有する（プログラムが書く分は UTF-8 BOM 付きだが、人が Excel で開いて保存し直すと
-    CP932 へ化けることがあるため、書き込みでも既存ファイルの文字コードを保つ）。
     """
     path = Path(path)
     raw = path.read_bytes()
@@ -261,24 +236,13 @@ def read_text(path: str | Path, *, encoding: str | None = None) -> str:
         normalized = normalize_encoding(encoding)
         logger.debug("CSV 読み込み: %s, encoding=%s", path, normalized)
         try:
-            return raw.decode(normalized)
+            return raw.decode(_read_codec(normalized))
         except (LookupError, ValueError) as error:
             # ``normalize_encoding`` は ``ValueError`` を上げる。
             # それ以外の codec 失敗（通常は UnicodeDecodeError）も同じ ``CSVError`` に
             # 揃えて、利用者へ対処法を伝える。
             raise CSVError(_invalid_encoding_message(path, encoding, error)) from error
-    detected = _detect_csv_encoding(raw)
-    if detected is None:
-        # 判定不能（空 / 全部 ASCII）: 従来の utf-8-sig → cp932 の順で再試行する。
-        # ASCII ファイルでは utf-8-sig が必ず成功する。
-        candidates: tuple[str, ...] = (UTF8_SIG, CP932)
-    elif detected == UTF8:
-        # BOM なし UTF-8。``utf-8-sig`` codec なら BOM が無くても復号できる。
-        candidates = (UTF8_SIG,)
-    else:
-        # ``utf-8-sig`` (BOM あり) / ``cp932`` の判定結果そのまま。
-        candidates = (detected,)
-    for candidate in candidates:
+    for candidate in (UTF8_SIG, CP932):
         try:
             decoded = raw.decode(candidate)
             logger.debug("CSV 読み込み: %s, encoding=%s (auto)", path, candidate)
@@ -450,18 +414,8 @@ class CSV:
             if self._columns is None:
                 raise CSVError(_missing_header_message(self.path))
             return Table(self._columns, [], types=self._types)
-        reader = csv.reader(io.StringIO(self._read_text()))
-        # 行番号は「ファイル上の行番号」（``reader.line_num``）で記録する。
-        # 空行を読み飛ばしても、利用者が見ている行とずれないようにするため。
-        raw_rows: list[tuple[int, list[str]]] = []
-        for values in reader:
-            raw_rows.append((reader.line_num, values))
-        if not raw_rows and self._columns is None:
-            # UTF-8 BOM は文字ではなく署名なので、BOM だけのファイルにも見出しはない。
-            raise CSVError(_missing_header_message(self.path))
-        columns = self._columns if self._columns is not None else raw_rows.pop(0)[1]
-        self._validate_columns(columns)
-        rows = self._rows_from_raw_rows(columns, raw_rows)
+        columns, parsed = self._parse(io.StringIO(read_text(self.path, encoding=self._encoding)))
+        rows = list(parsed)
         logger.debug(
             "CSV 読み込み完了: %s, %d 行, %d 列",
             self.path,
@@ -470,37 +424,58 @@ class CSV:
         )
         return Table(columns, rows, types=self._types)
 
-    def _rows_from_raw_rows(
-        self, columns: list[str], raw_rows: list[tuple[int, list[str]]]
-    ) -> list[dict[str, str]]:
-        """読み取った行（行番号つき）を見出しに合わせて dict の行へ変える。
+    def _parse(self, source: io.TextIOBase) -> tuple[list[str], Iterator[Row]]:
+        """見出しを確かめ、``(列名, データ行を 1 行ずつ返すイテレーター)`` を返す。
+
+        ``read()`` と ``iter_rows()`` が同じ規則で読むよう、ここに 1 か所にまとめる。
+        """
+        records = self._records(source)
+        columns = self._columns or next(records, (0, []))[1]
+        self._validate_columns(columns)
+        return columns, self._data_rows(columns, records)
+
+    def _records(self, source: io.TextIOBase) -> Iterator[tuple[int, list[str]]]:
+        """``(ファイル上の行番号, 値のリスト)`` を順に返す。
+
+        空行を読み飛ばしても利用者が見ている行とずれないよう、行番号は ``line_num`` を使う。
+        ``strict=True`` にしないと、引用符の閉じ忘れで残りの行が 1 つの値に黙ってまとまる。
+        """
+        reader = csv.reader(source, strict=True)
+        try:
+            for values in reader:
+                yield reader.line_num, values
+        except csv.Error as error:
+            raise _malformed_error(self.path, reader.line_num, error) from error
+
+    def _data_rows(
+        self, columns: list[str], records: Iterator[tuple[int, list[str]]]
+    ) -> Iterator[Row]:
+        """データ行を見出しに合わせて dict にする。
 
         完全に空の行（ファイル末尾の余分な改行など）は読み飛ばす
-        （``iter_rows()`` と同じ扱い。区切りのある行は空行ではない）。
+        （区切りのある行は空行ではない）。
         """
-        rows: list[dict[str, str]] = []
-        for line_number, values in raw_rows:
+        for line_number, values in records:
             if not values:
                 continue
             if len(values) != len(columns):
                 raise _row_length_error(self.path, line_number, len(columns), len(values))
-            rows.append(dict(zip(columns, values, strict=True)))
-        return rows
+            yield dict(zip(columns, values, strict=True))
 
     def iter_rows(self) -> Iterator[Row]:
         """CSV を 1 行ずつ ``{列名: 値}`` の dict で返すイテレーター。
 
         ``read()`` と違ってファイル全体をメモリに展開しないため、**行数が大きい
         CSV（数万件以上）**ではこちらを使う。``read()`` と同じく見出し行を
-        自動で解釈し、列名は ``csv.DictReader`` の動作に従う。
+        自動で解釈し、空欄・重複の見出しや列数の違う行も同じように止める。
 
         列名は戻り値の dict から直接取れない（イテレーターは順番に値を返す
         だけ）。先に ``csv.read().columns`` または ``csv.columns`` 引数で
         列名を取得しておく。
 
         このメソッドは ``with`` の中でだけ呼ぶこと（``TableError``）。
-        文字コードの自動判定（``encoding=None`` のとき）は ``read()`` と
-        同じ ``_read_text`` を使う。
+        文字コードの自動判定（``encoding=None`` のとき）は ``read()`` と同じ結果になる。
+        判定のためにファイルを 1 回多く読むので、分かっていれば ``encoding=`` を渡す。
         """
         # generator 関数のため body は ``next()`` まで遅延評価される。
         # ``with`` 外での呼び出しを即座に ``TableError`` で止めるため、
@@ -524,89 +499,15 @@ class CSV:
             if self._columns is None:
                 raise CSVError(_missing_header_message(self.path))
             return
-        if self._encoding is None:
-            # 自動判定は先頭 1 MiB を読んで ``_detect_csv_encoding`` に渡す。
-            # ファイル全体を読み出す ``read_text`` 経由はメモリに全行を載せてしまうため、
-            # 数万件以上の CSV では避けたい。境界で切れたマルチバイト文字は
-            # ``_trim_incomplete_multibyte_tail`` で取り除いて誤判定を防ぐ。
-            with self.path.open("rb") as raw_stream:
-                head = raw_stream.read(_CSV_DETECTION_HEAD_BYTES)
-            head = _trim_incomplete_multibyte_tail(head)
-            detected = _detect_csv_encoding(head)
-            if detected is None:
-                # 判定不能（空 / 全部 ASCII）: 既存仕様の utf-8-sig を既定にする。
-                encoding = UTF8_SIG
-            elif detected == UTF8:
-                # BOM なし UTF-8。``utf-8-sig`` codec は BOM が無くても復号できる。
-                encoding = UTF8_SIG
-            else:
-                # ``utf-8-sig`` (BOM あり) / ``cp932`` の判定結果そのまま。
-                encoding = detected
-            logger.debug(
-                "CSV iter_rows: 文字コードを自動判定しました: %s, encoding=%s",
-                self.path,
-                encoding,
-            )
-            try:
-                with self.path.open("r", encoding=encoding, newline="") as text_stream:
-                    yield from self._iter_rows_from_source(text_stream)
-            except UnicodeDecodeError as error:
-                # 先頭 1 MiB から判定した文字コードで、途中のバイト列が読めない。
-                # 文字コードを明示してもらうために ``CSVError`` に揃えて送出する。
-                logger.debug(
-                    "CSV iter_rows: 自動判定した文字コードで読めませんでした: %s, encoding=%s",
-                    self.path,
-                    encoding,
-                )
-                raise _encoding_mismatch_error(self.path, encoding) from error
-            return
-        # encoding が明示されているときはファイルをストリームとして開き、
-        # 全体を読み込まずに 1 行ずつ ``DictReader`` に流す。``yield`` を含む
-        # 関数内の ``with`` は、ジェネレータの ``close()``/GC 時に自動で閉じる。
-        with self.path.open("r", encoding=self._encoding, newline="") as stream:
-            yield from self._iter_rows_from_source(stream)
-
-    def _iter_rows_from_source(self, source: io.TextIOBase) -> Iterator[Row]:
-        """``DictReader`` の ``source`` を受けて、見出し列の扱いだけを共通化する内部ヘルパー。
-
-        ``source`` は ``io.StringIO`` でも ``Path.open()`` したファイルでも
-        ``DictReader`` にとっては同じ iterable なので、AUTO 経路と明示 encoding 経路の
-        両方でこのヘルパーを共有する。
-
-        ``csv.DictReader`` は列数が合わない行を検証せず、余分な値は ``None``
-        キー配下へリストで積み、不足した列は ``None`` 値で埋めて黙って返す。
-        ``read()`` は同じ不正入力を ``CSVError`` にするため、ここでも
-        ``DictReader`` の戻り値からその2パターンを検出して揃える
-        （1行ずつの ``O(1)`` チェックなので、ストリーミングの利点は損なわない）。
-        """
-        if self._columns is None:
-            reader = csv.DictReader(source)
-        else:
-            # 列名があらかじめ決まっているときは DictReader の headers を上書きして
-            # ``csv.DictReader`` にヘッダー行を読ませない。残るのはデータ行のみ。
-            reader = csv.DictReader(source, fieldnames=self._columns)
-        # 見出し行（または columns で指定した列名）を 1 行も返さない前に検査する。
-        # 空欄・重複をそのまま通すと、後ろの列の値が黙って消える（``read()`` は
-        # 同じ検査を ``_validate_columns()`` で行う）。データ行が 0 行のファイルでも
-        # 検査されるように、行を返すループの前に行う。
-        self._validate_columns(list(reader.fieldnames or ()))
-        for row in reader:
-            # 行番号は「ファイル上の行番号」（``reader.line_num``）を使う。
-            # 空行を飛ばしても、利用者が見ている行とずれないようにするため。
-            line_number = reader.line_num
-            expected = len(reader.fieldnames or ())
-            # 型スタブ上は dict[str, str] だが、列数が多い行では csv.DictReader が
-            # 実際には None キー（restkey）へ余分な値のリストを積む。cast() で
-            # その実際のありうる形を明示し、ignore で握りつぶさない。
-            extra = cast("dict[str | None, Any]", row).pop(None, None)
-            if extra is not None:
-                raise _row_length_error(self.path, line_number, expected, expected + len(extra))
-            missing = sum(1 for value in row.values() if value is None)
-            if missing:
-                raise _row_length_error(self.path, line_number, expected, expected - missing)
-            # DictReader は None を含むキー/値を返さない(上のチェックで排除済み)ので
-            # ``dict(row)`` で十分
-            yield dict(row)
+        # ``yield`` を含む関数内の ``with`` は、ジェネレータの ``close()``/GC 時に自動で閉じる。
+        codec = _read_codec(self._encoding) if self._encoding else _detect_stream_codec(self.path)
+        logger.debug("CSV iter_rows: %s, encoding=%s", self.path, codec)
+        try:
+            with self.path.open(encoding=codec, newline="") as stream:
+                yield from self._parse(stream)[1]
+        except UnicodeDecodeError as error:
+            # 自動判定は最後まで復号できることを確かめてあるので、ここへ来るのは明示したときだけ
+            raise CSVError(_invalid_encoding_message(self.path, codec, error)) from error
 
     def _validate_columns(self, columns: list[str]) -> None:
         if not columns:
@@ -621,10 +522,6 @@ class CSV:
             raise CSVError(
                 _invalid_header_message(self.path, f"重複する見出しがあります: {duplicates}")
             )
-
-    def _read_text(self) -> str:
-        # 汎用ヘルパーに判定を委譲する（履歴CSVなどからも同じロジックを使う）
-        return read_text(self.path, encoding=self._encoding)
 
     def replace(self, rows: list[dict[str, Value]] | Table) -> None:
         """ファイルのデータ領域を全置換する。"""
@@ -753,6 +650,9 @@ class CSV:
         if self._appended is not None:
             logger.debug("CSV に追記分を書き足し: %s", self.path)
             self._flush_appended()
+            # 書けてから消す。Excel で開いていて失敗したとき、閉じてもう一度 save() できる
+            self._appended = None
+            self._append_plan = None
         elif self._pending is not None:
             logger.debug("CSV に保留内容を書き出し: %s", self.path)
             self._write(self._pending)
@@ -795,8 +695,6 @@ class CSV:
     def _flush_appended(self) -> None:
         """``_plan_in_place_append`` で保留した行を、ファイルの末尾へ書き足す（内部用）。"""
         table, plan = self._appended, self._append_plan
-        self._appended = None
-        self._append_plan = None
         if table is None or plan is None or len(table) == 0:
             return
         encoding, terminator = plan
@@ -810,7 +708,11 @@ class CSV:
         except UnicodeEncodeError as exc:
             raise _unencodable_error(self.path, encoding, exc) from exc
         logger.debug("CSV 書き足し: %s, +%d 行, encoding=%s", self.path, len(table), encoding)
-        with self.path.open("r+b") as binary:
+        try:
+            binary = self.path.open("r+b")
+        except PermissionError as error:
+            raise FileNotWritableError(self.path) from error
+        with binary:
             binary.seek(0, io.SEEK_END)
             if binary.tell() > 0:
                 # 前回の書き込みが途中で切れて末尾が改行で終わっていないときは、

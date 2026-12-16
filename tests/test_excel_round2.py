@@ -31,7 +31,7 @@ class TestAppendUnknownColumn:
         path = tmp_path / "book.xlsx"
         _book_with_table(path)
 
-        with Excel(path) as excel, pytest.raises(ExcelError, match="備考"):
+        with Excel(path) as excel, pytest.raises(TableError, match="備考"):
             excel.append_table("PY_T_顧客", {"顧客番号": 2, "氏名": "佐藤", "備考": "至急"})
 
         with Excel(path, read_only=True) as excel:
@@ -41,7 +41,7 @@ class TestAppendUnknownColumn:
         path = tmp_path / "book.xlsx"
         _book_with_table(path)
 
-        with Excel(path) as excel, pytest.raises(ExcelError, match="しめい"):
+        with Excel(path) as excel, pytest.raises(TableError, match="しめい"):
             excel.append_table("PY_T_顧客", {"顧客番号": 2, "しめい": "佐藤"})
 
 

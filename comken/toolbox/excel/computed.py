@@ -147,11 +147,10 @@ class ComputedValueReader:
         ``read_only`` の Excel で ``_read_computed_rows`` だけを呼ぶ経路では
         通常 Workbook を開かず、openpyxl のストリーム読みだけで値を取り出す。
         数式が1つもないブックでは ``data_only=False`` の Workbook を開かない。
-        書き込み後の dirty 時 (``_is_dirty=True``) や作業ファイルがまだ無い
-        新規ブックではメモリ上の Workbook を読む（ストリームは古い値しか
-        持っていないため）。
+        作業ファイルが今の内容を持っていないとき（``_reads_from_memory``）は
+        メモリ上の Workbook を読む。
         """
-        if self._excel._is_dirty or not self._excel._working_path.exists():
+        if self._excel._reads_from_memory():
             logger.debug(
                 "_cached_rows: メモリから読みます: sheet=%s min_row=%d",
                 sheet_name,
@@ -186,9 +185,8 @@ class ComputedValueReader:
                 continue
             rows.append(row_tuple)
             for value in row_tuple:
-                # OpenPyXL で何かを書いた後は既存キャッシュが残っていても現在の値に
-                # 対応する保証がないので、Excel で再計算する。
-                if isinstance(value, str) and value.startswith("=") and self._excel._is_dirty:
+                # メモリ上の数式は計算結果を持たないので、Excel で再計算する
+                if isinstance(value, str) and value.startswith("="):
                     needs_com = True
         logger.debug(
             "_cached_rows_from_memory: sheet=%s min_row=%d rows=%d needs_com=%s",
@@ -339,7 +337,7 @@ class ComputedValueReader:
         `_cached_rows_from_stream()` と同じ理由（キャッシュされた Workbook を
         同一セッション内で使い回すため）で、閉じるのは ``Excel.close()`` に任せる。
         """
-        if self._excel._is_dirty or not self._excel._working_path.exists():
+        if self._excel._reads_from_memory():
             self._excel._ensure_normal_workbook()
             assert self._excel._workbook is not None
             formula_sheet = self._excel._workbook[sheet_name]

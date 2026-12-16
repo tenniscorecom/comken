@@ -15,12 +15,11 @@ from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.drawing import image as openpyxl_image
-from openpyxl.worksheet.table import Table as OpenPyXLTable
-from openpyxl.worksheet.table import TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
 from comken.core.columns import num_to_col
 from comken.core.files import atomic_write
+from comken.core.files.atomic import clear_read_only
 from comken.core.files.ops import (
     copy_to_local_if_large,
     new_excel_working_copy_path,
@@ -40,7 +39,7 @@ from comken.exceptions import (
 from comken.runtime import dry_run_log, is_dry_run
 from comken.toolbox.excel.computed import ComputedValueReader, load_workbook_or_explain
 from comken.toolbox.excel.sheet import Sheet, iter_rows_requires_read_only_error
-from comken.toolbox.excel.table import ExcelTable, table_from_rows
+from comken.toolbox.excel.table import ExcelTable, add_table_definition, table_from_rows
 from comken.toolbox.excel.table_validation import validate_range_for_table
 
 if TYPE_CHECKING:
@@ -150,6 +149,7 @@ def _force_local_copy(path: Path) -> tuple[Path, Path]:
     """
     tmp_path = new_excel_working_copy_path(path.suffix)
     shutil.copy2(path, tmp_path)
+    clear_read_only(tmp_path)  # 元が読み取り専用だと、コピーも消せなくなる
     logger.debug("作業コピーを作成しました: src=%s tmp=%s", path, tmp_path)
     return tmp_path, tmp_path
 
@@ -785,17 +785,9 @@ class Excel:
             raise ExcelError(
                 f"テーブル「{table_name}」は既に存在します。\n別のテーブル名を指定してください。"
             )
-        # テーブル化: 既存値はそのままで ``Table`` 定義だけを書き加える。
+        # 既存値はそのままで ``Table`` 定義だけを書き加える。
         ref = f"{num_to_col(_min_col)}{header_row}:{num_to_col(range_max_col)}{range_max_row}"
-        excel_table = OpenPyXLTable(displayName=table_name, ref=ref)
-        excel_table.tableStyleInfo = TableStyleInfo(
-            name="TableStyleMedium2",
-            showFirstColumn=False,
-            showLastColumn=False,
-            showRowStripes=True,
-            showColumnStripes=False,
-        )
-        worksheet.add_table(excel_table)
+        add_table_definition(worksheet, table_name, ref)
         self._mark_dirty()
         logger.debug(
             "convert_range_to_table が完了しました: table_name=%s ref=%s header_row=%d",
@@ -821,10 +813,7 @@ class Excel:
         finally:
             if self._workbook is not None:
                 self._workbook.close()
-            self._close_stream_workbook(self._stream_workbook)
-            self._close_stream_workbook(self._stream_workbook_data_only)
-            self._stream_workbook = None
-            self._stream_workbook_data_only = None
+            self._close_stream_workbooks()
             # engine='com' で開いていた場合は ExcelCOMHandler を閉じる。
             # ExcelCOMHandler.close() は2回呼んでも安全な実装なので、ここで再代入だけ行う。
             if self._com_handler is not None:
@@ -837,11 +826,13 @@ class Excel:
                 # 手放すまで待って消す
                 remove_local_copy(self._local_copy_path)
 
-    @staticmethod
-    def _close_stream_workbook(workbook: Workbook | None) -> None:
-        """read_only ストリームの Workbook をクローズする。None なら何もしない。"""
-        if workbook is not None:
-            workbook.close()
+    def _close_stream_workbooks(self) -> None:
+        """読み取り用に開いたままにしているストリームの Workbook を閉じる。"""
+        for workbook in (self._stream_workbook, self._stream_workbook_data_only):
+            if workbook is not None:
+                workbook.close()
+        self._stream_workbook = None
+        self._stream_workbook_data_only = None
 
     @measure
     def save(self) -> None:
@@ -890,6 +881,8 @@ class Excel:
         logger.debug("Excel を保存します: path=%s", self.path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         original_vba = self._vba_digest(self.path)
+        # 先に read() していると、自分が開いたままのファイルを置き換えられない（Windows）
+        self._close_stream_workbooks()
         with atomic_write(self.path) as temporary_path:
             self._workbook.save(temporary_path)
             verification = None
@@ -1026,21 +1019,14 @@ class Excel:
                 header_row,
             )
             return Table([], [])
-        headers = list(rows[0])
-        empty_columns = [index for index, header in enumerate(headers, start=1) if header is None]
-        if empty_columns:
-            raise ExcelError(
-                f"ヘッダー行に空のセルがあります。列番号: {empty_columns}\n"
-                "Excelの1行目（ヘッダー行）を確認してください。"
-            )
-        data_rows = [dict(zip(headers, row, strict=False)) for row in rows[1:]]
+        table = table_from_rows(rows, {}, sheet_name)
         logger.debug(
             "read を実行しました (openpyxl): sheet=%s header_row=%d data_rows=%d",
             sheet_name,
             header_row,
-            len(data_rows),
+            len(table),
         )
-        return Table(headers, data_rows)
+        return table
 
     def read_table(self, name: str, *, force_com: bool = False) -> Table:
         """Excel のテーブルをテーブル名だけで読み、``Table`` で返す。
@@ -1278,15 +1264,20 @@ class Excel:
         if sheet_name not in sheet_names:
             raise SheetNotFoundError(sheet_name, sheet_names)
 
+    def _reads_from_memory(self) -> bool:
+        """作業ファイルが今の内容を持っておらず、メモリ上の Workbook から読むべきか。
+
+        書き込んだ後・``save()`` の後の作業コピー（保存先は元のファイル）・新規ブックが当たる。
+        """
+        return self._is_dirty or self._working_copy_is_stale or not self._working_path.exists()
+
     def _sheet_names(self) -> list[str]:
         """ブックに実在するシート名一覧を返す。
 
-        どこから読むかは ``_cached_rows`` と同じ判定にそろえる（変更済み
-        （dirty）または作業ファイルが無いときはメモリ上の Workbook、
-        それ以外はストリームの Workbook）。``read_only=True`` の読み取りで
-        通常 Workbook を余計に開かないため。
+        どこから読むかは ``_cached_rows`` と同じ判定にそろえる（``_reads_from_memory``）。
+        ``read_only=True`` の読み取りで通常 Workbook を余計に開かないため。
         """
-        if self._is_dirty or not self._working_path.exists():
+        if self._reads_from_memory():
             self._ensure_normal_workbook()
             assert self._workbook is not None
             return list(self._workbook.sheetnames)
@@ -1364,10 +1355,7 @@ class Excel:
         if self._workbook is not None:
             self._workbook.close()
             self._workbook = None
-        self._close_stream_workbook(self._stream_workbook)
-        self._close_stream_workbook(self._stream_workbook_data_only)
-        self._stream_workbook = None
-        self._stream_workbook_data_only = None
+        self._close_stream_workbooks()
         self._workbook = load_workbook(
             self._working_path,
             keep_vba=self.path.suffix.casefold() in {".xlsm", ".xltm"},

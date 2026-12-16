@@ -330,20 +330,17 @@ class BrowserSession:
             BrowserError: with に入る前に操作した場合、with を抜けた後に操作した場合
                 （具体的な理由はメッセージに出る）。
         """
-        if self._is_closed:
-            raise _browser_closed_error(self.name, operation)
-        if self._driver is None:
-            raise _browser_not_started_error(operation)
+        self._require_driver(operation)
         yield
 
     # ------------------------------------------------------------ 内部処理
 
-    def _require_driver(self) -> webdriver.Edge:
+    def _require_driver(self, operation: str = "driver") -> webdriver.Edge:
         """起動済みの WebDriver を返す。使える状態でなければ理由を示して落とす。"""
         if self._is_closed:
-            raise _browser_closed_error(self.name, "driver")
+            raise _browser_closed_error(self.name, operation)
         if self._driver is None:
-            raise _browser_not_started_error("driver")
+            raise _browser_not_started_error(operation)
         return self._driver
 
     def _save_error_screenshot(self) -> None:

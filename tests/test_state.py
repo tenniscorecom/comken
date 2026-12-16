@@ -100,3 +100,14 @@ def test_hand_written_value_without_quotes_names_the_key(tmp_path: Path) -> None
     assert "「LAST_NO」" in message
     assert "ダブルクォート" in message
     assert "ABC-777" not in message
+
+
+@pytest.mark.parametrize("key", ["A=B", "得意先:A", "#A", ";A", "[A]", " A", ""])
+def test_key_that_breaks_ini_is_rejected(tmp_path: Path, key: str) -> None:
+    """ini の記号が入ったキーを保存すると、次の起動で全部読めなくなる。"""
+    path = tmp_path / "state.ini"
+    state = State(path)
+    state.set("LAST", "x")
+    with pytest.raises(StateError, match="使えない名前"):
+        state.set(key, "y")
+    assert State(path).get("LAST") == "x"

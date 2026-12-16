@@ -306,11 +306,11 @@ class AccessDatabase(FileBase):
             name = str(current_data.AllTables.Item(index).Name)
             if not name.startswith("MSys"):
                 tables.append(name)
-        queries = [
-            str(current_data.AllQueries.Item(index).Name)
-            for index in range(current_data.AllQueries.Count)
-        ]
-        return tables + queries
+        return tables + self._query_names()
+
+    def _query_names(self) -> list[str]:
+        queries = self._access.CurrentData.AllQueries
+        return [str(queries.Item(index).Name) for index in range(queries.Count)]
 
     def _close(self) -> None:
         """Access を終了し、一時コピーを削除する。2回呼んでも安全。"""
@@ -334,10 +334,7 @@ class AccessDatabase(FileBase):
             raise _source_not_found_error(source, names)
 
     def _ensure_query(self, name: str) -> None:
-        query_names = [
-            str(self._access.CurrentData.AllQueries.Item(index).Name)
-            for index in range(self._access.CurrentData.AllQueries.Count)
-        ]
+        query_names = self._query_names()
         if name not in query_names:
             raise _source_not_found_error(name, query_names)
 

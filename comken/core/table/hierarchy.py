@@ -63,7 +63,7 @@ class HierarchyResult:
     Attributes:
         details: 明細の行（全階層が current で埋まった状態）。
         subtotals: 小計の行。matched level より上は current、matched level は
-            元の値、下は None。
+            元の値、下は空（``""``）。
         unmatched: 「計」で終わる値があるのに小計と判定しなかった行の
             **件目**（1始まり、元の Table の何件目か）。
     """
@@ -121,7 +121,7 @@ def _matches_subtotal(
         if stripped.endswith(suffix):
             return True
     for c_value in current:
-        if c_value is None:
+        if _is_empty_value(c_value):
             continue
         if stripped == _strip_value(c_value) + "計":
             return True
@@ -173,7 +173,7 @@ def _build_subtotal_row(
     topmost_idx: int,
 ) -> Row:
     """小計行の出力を作る。matched level より上は current、matched level は
-    元の値、下は None。階層以外の列は元の値のまま。"""
+    元の値、下は空。階層以外の列は元の値のまま。"""
     out_row = dict(row)
     for level_idx, level_name in enumerate(levels):
         if level_idx < topmost_idx:
@@ -181,7 +181,7 @@ def _build_subtotal_row(
         elif level_idx == topmost_idx:
             out_row[level_name] = row[level_name]
         else:
-            out_row[level_name] = None
+            out_row[level_name] = ""
     return out_row
 
 
@@ -202,7 +202,7 @@ def _advance_current(row: Row, levels: list[str], current: list[Any]) -> None:
             continue
         current[level_idx] = value
         for j in range(level_idx + 1, len(current)):
-            current[j] = None
+            current[j] = ""
 
 
 def _collect_unmatched_for_row(
@@ -273,7 +273,7 @@ def split_hierarchy_rows(
     subtotal_rows: list[Row] = []
     unmatched: list[int] = []
     # 各階層の現在の値。上の階層が変わったら「それより下」を None に戻す
-    current: list[Any] = [None] * len(levels)
+    current: list[Any] = [""] * len(levels)
 
     for row_number, row in enumerate(rows, 1):
         _check_excel_errors(row, levels, row_number)

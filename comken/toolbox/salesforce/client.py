@@ -42,22 +42,12 @@ from comken.toolbox.csv import CSV
 from comken.toolbox.csv.file import parse_text
 
 # 既定は Refresh Token Flow（→ docs/HISTORY.md）。
-from comken.toolbox.salesforce.auth.oauth_refresh import RefreshTokenOAuth
+from comken.toolbox.salesforce.auth.oauth_refresh import RefreshTokenOAuth, connection_error
 from comken.toolbox.salesforce.metrics import APIMetrics, RetryReason
 from comken.toolbox.salesforce.report import ReportAPI
 from comken.toolbox.salesforce.sandbox import sandbox_class_of
 
 logger = logging.getLogger(__name__)
-
-
-def _connection_error(url: str, detail: Exception) -> SalesforceError:
-    """``SalesforceError`` の「Salesforce につながらない」文言。"""
-    return SalesforceError(
-        f"Salesforce に接続できませんでした: {url}\n"
-        f"（{detail}）\n"
-        "ネットワーク接続と URL を確認してください。"
-        "\n対処: ネットワークの状態を確認して、少し待ってから再実行してください。"
-    )
 
 
 def _insert_error_text(errors: object) -> str:
@@ -397,7 +387,7 @@ class SalesforceBase:
         logger.debug("Salesforce SOQL取得開始")
         # 副問い合わせが 2 つ以上あると、親と子の組合せの分だけ行が膨らむ。
         # 通信する前に止める（Salesforce にも繋がない）
-        subqueries = _subquery_clauses(soql)
+        _, subqueries = _split_select_clause(soql)
         if len(subqueries) > 1:
             raise _too_many_subqueries_error(len(subqueries))
         path = self.data_path(f"/query?q={urllib.parse.quote(soql)}")
@@ -931,7 +921,7 @@ class SalesforceBase:
                 method, url, json=body, data=data, headers=headers, timeout=self.TIMEOUT_SECONDS
             )
         except requests.exceptions.RequestException as e:
-            raise _connection_error(url, e) from e
+            raise connection_error(url, e) from e
 
     @staticmethod
     def _body_of(response: requests.Response) -> dict[str, Any] | list[Any] | str | None:
@@ -1234,11 +1224,6 @@ def _split_select_clause(soql: str) -> tuple[str, list[str]]:
                 cursor = index + 1
     parent_parts.append(clause[cursor:])
     return "".join(parent_parts), subqueries
-
-
-def _subquery_clauses(soql: str) -> list[str]:
-    """SELECT 句にある副問い合わせ（子リレーションの SELECT 句）を返す。"""
-    return _split_select_clause(soql)[1]
 
 
 def _subquery_relation_name(clause: str) -> str:

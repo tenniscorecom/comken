@@ -221,6 +221,28 @@ def _stub_type_name(value: bool | int | float | Path | list[Any] | str) -> str:
     return type(value).__name__
 
 
+def _section_class_lines(
+    cfg: configparser.ConfigParser, section_map: dict[str, str], base_dir: Path | None
+) -> list[str]:
+    """セクションごとのクラス定義（``class _SECTION:`` とキーの型）の行を返す。"""
+    lines: list[str] = []
+    for name, original_section in section_map.items():
+        lines.append(f"class _{name.upper()}:")
+        options = cfg.options(original_section)
+        if not options:
+            lines.append("    pass")
+        for key in options:
+            value = parse_value(cfg, original_section, key, base_dir=base_dir)
+            lines.append(f"    {key.upper()}: {_stub_type_name(value)}")
+        lines.append("")
+    return lines
+
+
+def _section_attr_lines(section_map: dict[str, str]) -> list[str]:
+    """``SECTION: _SECTION`` の行を返す（字下げなし）。"""
+    return [f"{name.upper()}: _{name.upper()}" for name in section_map]
+
+
 def _build_stub_content(
     cfg: configparser.ConfigParser,
     section_map: dict[str, str],
@@ -233,19 +255,6 @@ def _build_stub_content(
     解決済みの親を渡す。実行時の ``Config._initialize`` と同じ判定結果を
     返すことで、スタブの型ヒントと実行時の型が一致する。
     """
-    section_lines: list[str] = []
-    config_attrs: list[str] = []
-    for stripped_section, original_section in section_map.items():
-        class_name = f"_{stripped_section.upper()}"
-        config_attrs.append(f"    {stripped_section.upper()}: {class_name}")
-        section_lines.append(f"class {class_name}:")
-        options = cfg.options(original_section)
-        if not options:
-            section_lines.append("    pass")
-        for key in options:
-            value = parse_value(cfg, original_section, key, base_dir=base_dir)
-            section_lines.append(f"    {key.upper()}: {_stub_type_name(value)}")
-        section_lines.append("")
 
     # Path は Config.__init__ のシグネチャでも使うため常に import する
     # typing を使うのは module スタブの `__getattr__ -> Any` だけなので import しない
@@ -254,9 +263,9 @@ def _build_stub_content(
         "from pathlib import Path\n",
         "",
     ]
-    lines.extend(section_lines)
+    lines.extend(_section_class_lines(cfg, section_map, base_dir))
     lines.append("class Config:")
-    lines.extend(config_attrs or ["    pass"])
+    lines.extend([f"    {line}" for line in _section_attr_lines(section_map)] or ["    pass"])
     lines.append("    def __init__(self, path: str | Path = ...) -> None: ...")
     lines.append("")
     lines.append("config: Config")
@@ -274,19 +283,6 @@ def _build_module_stub_content(
     合わせて上書きし、config.SECTION.KEY を補完させる。公開シンボル
     （Config）も宣言して他の import を壊さない。
     """
-    section_lines: list[str] = []
-    module_attrs: list[str] = []
-    for stripped_section, original_section in section_map.items():
-        class_name = f"_{stripped_section.upper()}"
-        module_attrs.append(f"{stripped_section.upper()}: {class_name}")
-        section_lines.append(f"class {class_name}:")
-        options = cfg.options(original_section)
-        if not options:
-            section_lines.append("    pass")
-        for key in options:
-            value = parse_value(cfg, original_section, key, base_dir=base_dir)
-            section_lines.append(f"    {key.upper()}: {_stub_type_name(value)}")
-        section_lines.append("")
 
     lines = [
         _STUB_HEADER,
@@ -294,12 +290,12 @@ def _build_module_stub_content(
         "from typing import Any\n",
         "",
     ]
-    lines.extend(section_lines)
+    lines.extend(_section_class_lines(cfg, section_map, base_dir))
     lines.append("class Config:")
     lines.append("    def __init__(self, path: str | Path = ...) -> None: ...")
     lines.append("    def __getattr__(self, name: str) -> Any: ...")
     lines.append("")
-    lines.extend(module_attrs)
+    lines.extend(_section_attr_lines(section_map))
     return "\n".join(lines) + "\n"
 
 
@@ -344,20 +340,9 @@ def _build_package_init_stub(
         lines.append(f"from {module} import (\n{inner})")
     lines.extend(sorted(module_aliases))
     lines.append("")
-    config_attrs: list[str] = []
-    for stripped_section, original_section in section_map.items():
-        class_name = f"_{stripped_section.upper()}"
-        config_attrs.append(f"    {stripped_section.upper()}: {class_name}")
-        lines.append(f"class {class_name}:")
-        options = cfg.options(original_section)
-        if not options:
-            lines.append("    pass")
-        for key in options:
-            value = parse_value(cfg, original_section, key, base_dir=base_dir)
-            lines.append(f"    {key.upper()}: {_stub_type_name(value)}")
-        lines.append("")
+    lines.extend(_section_class_lines(cfg, section_map, base_dir))
     lines.append("class _ConfigFacade:")
-    lines.extend(config_attrs or ["    pass"])
+    lines.extend([f"    {line}" for line in _section_attr_lines(section_map)] or ["    pass"])
     lines.append("")
     lines.append("config: _ConfigFacade")
     lines.append("")

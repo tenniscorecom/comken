@@ -53,19 +53,18 @@ class TestCSV:
             ]
 
     def test_iter_rows_with_explicit_encoding_streams_file_directly(self, tmp_path) -> None:
-        """明示 encoding 指定時は ``_read_text`` を経由せずファイルから直接ストリーミングする。"""
+        """明示 encoding 指定時は ``read_text`` を経由せずファイルから直接ストリーミングする。"""
         path = tmp_path / "data.csv"
         path.write_text("id,name\n1,山田\n2,鈴木\n", encoding="utf-8")
         with (
             CSV(path, encoding="utf-8") as csv_file,
-            patch.object(
-                CSV,
-                "_read_text",
-                side_effect=AssertionError("明示 encoding 指定時は _read_text を呼ばないはず"),
+            patch(
+                "comken.toolbox.csv.file.read_text",
+                side_effect=AssertionError("iter_rows は全件を読む read_text を呼ばないはず"),
             ),
         ):
             # 明示 encoding のときは文字コード判定のためにファイル全体を読む必要がないため、
-            # ``_read_text`` を呼ばずに ``Path.open`` から直接 ``DictReader`` に流す。
+            # ``read_text`` を呼ばずにファイルから 1 行ずつ読む。
             # 呼ばれたら失敗する ``AssertionError`` で検証する。
             assert list(csv_file.iter_rows()) == [
                 {"id": "1", "name": "山田"},
@@ -78,10 +77,9 @@ class TestCSV:
         path.write_text("A001,1000\nA002,2000\n", encoding="cp932")
         with (
             CSV(path, encoding="cp932", columns=["id", "amount"]) as csv_file,
-            patch.object(
-                CSV,
-                "_read_text",
-                side_effect=AssertionError("明示 encoding 指定時は _read_text を呼ばないはず"),
+            patch(
+                "comken.toolbox.csv.file.read_text",
+                side_effect=AssertionError("iter_rows は全件を読む read_text を呼ばないはず"),
             ),
         ):
             assert list(csv_file.iter_rows()) == [
@@ -92,7 +90,7 @@ class TestCSV:
     def test_auto_iter_rows_does_not_read_full_file_into_memory(self, tmp_path) -> None:
         """``encoding=None`` の ``iter_rows()`` はファイル全体を読まない。
 
-        ファイル全体を読む ``Path.read_bytes`` / ``_read_text`` を ``AssertionError`` で
+        ファイル全体を読む ``Path.read_bytes`` / ``read_text`` を ``AssertionError`` で
         塞いでも ``iter_rows`` が通れば、先頭からのストリームで動いている証拠。
         """
         path = tmp_path / "data.csv"
@@ -104,10 +102,9 @@ class TestCSV:
                 "read_bytes",
                 side_effect=AssertionError("iter_rows は read_bytes を呼ばないはず"),
             ),
-            patch.object(
-                CSV,
-                "_read_text",
-                side_effect=AssertionError("iter_rows は _read_text を呼ばないはず"),
+            patch(
+                "comken.toolbox.csv.file.read_text",
+                side_effect=AssertionError("iter_rows は全件を読む read_text を呼ばないはず"),
             ),
         ):
             assert list(csv_file.iter_rows()) == [
@@ -183,26 +180,46 @@ class TestCSV:
             assert row["あ"] == "あ"
             assert row["い"] == "い"
 
-    def test_auto_iter_rows_raises_when_only_head_is_ascii_but_tail_is_cp932(
-        self, tmp_path
-    ) -> None:
-        """先頭 1 MiB が ASCII だけ、末尾に CP932 の行があると ``CSVError``。"""
-        path = tmp_path / "mixed.csv"
-        # 1 MiB + 100 byte まで ASCII の繰り返し
-        padding = b"a" * (1024 * 1024 + 100)
-        # 末尾に CP932 の「あ,い」行
-        tail = b"\x82\xa0,\x82\xa2\n"  # あ,い
-        path.write_bytes(padding + tail)
+    @pytest.mark.parametrize("padding", range(6))
+    def test_auto_iter_rows_reads_cp932_larger_than_one_mib(self, tmp_path, padding) -> None:
+        """1 MiB を超える CP932 も、どこで区切れても ``read()`` と同じに読める。"""
+        path = tmp_path / "cp932.csv"
+        body = "名前,備考\n" + "a" * padding + ",\n" + "表示,予定あり\n" * 90_000
+        path.write_text(body, encoding="cp932", newline="")
         assert path.stat().st_size > 1024 * 1024
-        with (
-            CSV(path) as csv_file,
-            pytest.raises(CSVError) as exc_info,
-        ):
+
+        with CSV(path) as csv_file:
+            assert list(csv_file.iter_rows()) == csv_file.read().to_rows()
+
+    def test_auto_iter_rows_reads_japanese_after_long_ascii(self, tmp_path) -> None:
+        """先頭 1 MiB が英数字だけで、後ろに CP932 の日本語があっても読める。"""
+        path = tmp_path / "mixed.csv"
+        path.write_text("id,name\n" + "1,abcdefgh\n" * 110_000 + "2,山田\n", encoding="cp932")
+        assert path.stat().st_size > 1024 * 1024
+
+        with CSV(path) as csv_file:
+            assert list(csv_file.iter_rows())[-1] == {"id": "2", "name": "山田"}
+
+    @pytest.mark.parametrize("read", [CSV.read, lambda csv_file: list(csv_file.iter_rows())])
+    def test_unclosed_quote_stops(self, tmp_path, read) -> None:
+        """引用符の閉じ忘れで、残りの行を 1 つの値に黙ってまとめない。"""
+        path = tmp_path / "data.csv"
+        path.write_text('商品,備考\nA,"閉じ忘れ\nB,普通\n', encoding="utf-8")
+        with CSV(path) as csv_file, pytest.raises(CSVError, match="引用符"):
+            read(csv_file)
+
+    @pytest.mark.parametrize("read", [CSV.read, lambda csv_file: list(csv_file.iter_rows())])
+    def test_explicit_utf8_does_not_put_bom_in_header(self, tmp_path, read) -> None:
+        path = tmp_path / "data.csv"
+        path.write_text("名前\n山田\n", encoding="utf-8-sig")
+        with CSV(path, encoding="utf-8") as csv_file:
+            assert list(read(csv_file)) == [{"名前": "山田"}]
+
+    def test_iter_rows_wrong_explicit_encoding_is_csv_error(self, tmp_path) -> None:
+        path = tmp_path / "data.csv"
+        path.write_text("名前\n山田\n", encoding="cp932")
+        with CSV(path, encoding="utf-8") as csv_file, pytest.raises(CSVError, match="encoding"):
             list(csv_file.iter_rows())
-        # 「encoding= を指定」「encoding を明示」など、利用者への対処が示されている
-        assert "encoding" in str(exc_info.value)
-        # UnicodeDecodeError がそのまま漏れていないこと
-        assert not isinstance(exc_info.value, UnicodeDecodeError)
 
     def test_auto_reads_cp932(self, tmp_path) -> None:
         path = tmp_path / "data.csv"

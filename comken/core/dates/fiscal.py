@@ -7,6 +7,8 @@
 
 import datetime as _dt
 
+from comken.core.dates.clock import to_date
+
 # 年度の開始月（4 月始まりは日本の会計年度・多くの社内運用に合わせた既定値）
 FISCAL_YEAR_START_MONTH: int = 4
 
@@ -23,5 +25,5 @@ def fiscal_year(target: _dt.date | _dt.datetime) -> int:
     Returns:
         ``target`` が属する年度の西暦。
     """
-    day = target.date() if isinstance(target, _dt.datetime) else target
+    day = to_date(target)
     return day.year if day.month >= FISCAL_YEAR_START_MONTH else day.year - 1

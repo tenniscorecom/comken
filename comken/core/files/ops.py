@@ -442,7 +442,7 @@ def _move_by_copy(src: Path, target: Path) -> None:
 
 @measure
 def copy_file(src: str | Path, dst: str | Path) -> Path:
-    """ファイルをコピーする（更新日時などの属性も保持する）。
+    """ファイルをコピーする（更新日時は保ち、読み取り専用は引き継がない）。
 
     ルールは move_file と同じ:
         - dst が既存フォルダなら、その中に同名でコピーする
@@ -479,6 +479,8 @@ def copy_file(src: str | Path, dst: str | Path) -> Path:
     # 一時ファイルへ書いてから置き換える。途中で切れても前の内容が残る
     with atomic_write(target) as tmp_path:
         shutil.copy2(src, tmp_path)
+        # 読み取り専用まで写すと、次に配るとき自分で置き換えられない
+        clear_read_only(tmp_path)
     return target
 
 

@@ -75,8 +75,9 @@ def match_tables(
     if collisions:
         raise TableError(
             f"突合する 2 つの表に、同じ名前の列があります: {', '.join(collisions)}"
-            "\n対処: other.select(...) で要らない列を外すか、aliases= で列の名前を"
-            "変えてから突合してください。"
+            "\n対処: other.select(...) で要らない列を外すか、"
+            'other.select("ID", "新しい列名", aliases={"新しい列名": "元の列名"}) のように'
+            "名前を変えてから突合してください。"
         )
 
     logger.debug(

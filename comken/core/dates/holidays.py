@@ -14,7 +14,7 @@ import logging
 from pathlib import Path
 from typing import Final
 
-from comken.core.dates.clock import month_end, month_start, today
+from comken.core.dates.clock import month_end, month_start, to_date, today
 from comken.exceptions import HolidayError, WorkdayNotFoundError
 
 logger = logging.getLogger(__name__)
@@ -68,14 +68,14 @@ def is_holiday(target: _dt.date) -> bool:
     には内閣府 CSV を入れ替えて ``python -m comken holidays`` で
     再生成する。
     """
-    return _resolve_singleton().is_holiday(target)
+    return _resolve_singleton().is_holiday(to_date(target))
 
 
 def holiday_name(target: _dt.date) -> str | None:
     """``target`` の祝日・会社休日名称を返す。祝日でも会社休日でもなければ
     ``None``。
     """
-    return _resolve_singleton().holiday_name(target)
+    return _resolve_singleton().holiday_name(to_date(target))
 
 
 def is_workday(
@@ -94,6 +94,7 @@ def is_workday(
     通知する。判定自体は通常どおり行う（誤って平日扱いにならないよう、
     **収録範囲外は祝日ではない側に倒す**）。
     """
+    target = to_date(target)
     cal = _resolve_singleton()
     cal._maybe_warn_expiring(target)
     if skip_weekends and target.weekday() >= 5:  # 5 = Saturday, 6 = Sunday
@@ -118,6 +119,7 @@ def workday(
     Raises:
         WorkdayNotFoundError: 探索が ``WORKDAY_SEARCH_LIMIT`` に達した。
     """
+    target = to_date(target)
     if n == 0:
         return target
     cursor = target
@@ -145,6 +147,7 @@ def count_workdays(
     ``WORKDAY_SEARCH_LIMIT`` は使わない（日数を数えるだけなので、
     祝日データが壊れていても上限に当たって例外にはならない）。
     """
+    start, end = to_date(start), to_date(end)
     if start <= end:
         lo, hi = start, end
         sign = 1
@@ -186,7 +189,7 @@ def non_workdays_after(
     ``WORKDAY_SEARCH_LIMIT`` 日分で打ち切る（``workday`` と違い、
     営業日が見つからなくても例外にしない。祝日データが壊れているときの無限ループ防止）。
     """
-    return _non_workday_run(target, step_days=1, skip_weekends=skip_weekends)
+    return _non_workday_run(to_date(target), step_days=1, skip_weekends=skip_weekends)
 
 
 def non_workdays_before(
@@ -199,7 +202,7 @@ def non_workdays_before(
     ``target`` に近い順に並ぶ。``target`` の前日が営業日なら空リスト。
     ``target`` 自身は含まない。打ち切りは ``non_workdays_after`` と同じ。
     """
-    return _non_workday_run(target, step_days=-1, skip_weekends=skip_weekends)
+    return _non_workday_run(to_date(target), step_days=-1, skip_weekends=skip_weekends)
 
 
 def workday_on_or_after(
@@ -216,6 +219,7 @@ def workday_on_or_after(
         WorkdayNotFoundError: ``WORKDAY_SEARCH_LIMIT`` 日探索しても
             営業日が見つからなかった。
     """
+    target = to_date(target)
     if is_workday(target, skip_weekends=skip_weekends):
         return target
     return _step_workday(target, 1, skip_weekends=skip_weekends)
@@ -235,6 +239,7 @@ def workday_on_or_before(
         WorkdayNotFoundError: ``WORKDAY_SEARCH_LIMIT`` 日探索しても
             営業日が見つからなかった。
     """
+    target = to_date(target)
     if is_workday(target, skip_weekends=skip_weekends):
         return target
     return _step_workday(target, -1, skip_weekends=skip_weekends)

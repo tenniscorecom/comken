@@ -339,16 +339,7 @@ def _prepare_grouped_parse(
 
     detail_labels = [detail_info.get(name, {}).get("label", name) for name in detail_columns]
 
-    if data.get("allData") is False:
-        if metrics is not None:
-            metrics.record_truncated_report(report_id)
-        if not allow_truncated:
-            raise SalesforceReportTruncatedError(report_id, ROW_LIMIT)
-        logger.warning(
-            "レポート %s は上限（%d 行）で切り捨てられました。全件ではありません。",
-            report_id,
-            ROW_LIMIT,
-        )
+    _check_truncated(data, report_id, allow_truncated, metrics)
 
     grouping_info = extended.get("groupingColumnInfo", {}) or {}
     # グループの列メタは ``reportMetadata.groupingsDown``（段ごとの定義 list）から取り、
@@ -478,6 +469,23 @@ def _parse_grouped_report(
     return _parse_matrix_report(data, report_id, allow_truncated, metrics=metrics)
 
 
+def _check_truncated(
+    data: dict[str, Any], report_id: str, allow_truncated: bool, metrics: Any | None
+) -> None:
+    """上限行数で切り捨てられたレポートなら、止める（許可されていれば警告だけ出す）。"""
+    if data.get("allData") is not False:
+        return
+    if metrics is not None:
+        metrics.record_truncated_report(report_id)
+    if not allow_truncated:
+        raise SalesforceReportTruncatedError(report_id, ROW_LIMIT)
+    logger.warning(
+        "レポート %s は上限（%d 行）で切り捨てられました。全件ではありません。",
+        report_id,
+        ROW_LIMIT,
+    )
+
+
 def _parse_tabular_report(
     data: dict[str, Any], report_id: str, allow_truncated: bool, *, metrics: Any | None
 ) -> Table:
@@ -485,16 +493,7 @@ def _parse_tabular_report(
     metadata = data.get("reportMetadata", {}) or {}
     extended = data.get("reportExtendedMetadata", {}) or {}
 
-    if data.get("allData") is False:
-        if metrics is not None:
-            metrics.record_truncated_report(report_id)
-        if not allow_truncated:
-            raise SalesforceReportTruncatedError(report_id, ROW_LIMIT)
-        logger.warning(
-            "レポート %s は上限（%d 行）で切り捨てられました。全件ではありません。",
-            report_id,
-            ROW_LIMIT,
-        )
+    _check_truncated(data, report_id, allow_truncated, metrics)
 
     columns = metadata.get("detailColumns", []) or []
     column_info = extended.get("detailColumnInfo", {}) or {}

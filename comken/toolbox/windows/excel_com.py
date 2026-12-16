@@ -196,7 +196,7 @@ class ExcelCOMHandler(FileBase):
         ws = self._sheet(sheet_name)
         last_row = self.last_row(sheet_name)
         last_col = ws.UsedRange.Column + ws.UsedRange.Columns.Count - 1
-        return _block_values(ws, int(min_row), last_row, last_col)
+        return _range_values(ws, int(min_row), 1, last_row, last_col)
 
     @measure
     def read_block(
@@ -266,12 +266,12 @@ class ExcelCOMHandler(FileBase):
             data_rows = [
                 # headers が実データ列より多い場合は、従来どおり余った見出しを含めない。
                 dict(zip(self._headers, row, strict=False))
-                for row in _block_values(ws, 1, last_row, last_col)
+                for row in _range_values(ws, 1, 1, last_row, last_col)
                 if not all(c is None for c in row)
             ]
             return Table(list(self._headers), data_rows)
         header_row = int(header_row)
-        header_values = _block_values(ws, header_row, header_row, last_col)
+        header_values = _range_values(ws, header_row, 1, header_row, last_col)
         file_headers = list(header_values[0]) if header_values else []
         if not file_headers or all(h is None for h in file_headers):
             return Table([], [])  # 空シート（Excel 側と挙動を揃える）
@@ -285,7 +285,7 @@ class ExcelCOMHandler(FileBase):
             )
         data_rows = [
             dict(zip(file_headers, row, strict=False))
-            for row in _block_values(ws, header_row + 1, last_row, last_col)
+            for row in _range_values(ws, header_row + 1, 1, last_row, last_col)
         ]
         return Table(file_headers, data_rows)
 
@@ -359,15 +359,7 @@ class ExcelCOMHandler(FileBase):
         # ローカルコピーで開いているときは SaveAs で元ファイルへ。
         # FileFormat を明示しないと xlOpenXMLWorkbook 固定になり、.xlsm などの
         # マクロ付きブックが壊れるため、同じパスへの上書きは避ける。
-        file_format = self._wb.FileFormat
-        suffix_format = _SUFFIX_TO_FORMAT.get(original.suffix.lower())
-        if suffix_format is not None and suffix_format != file_format:
-            raise ExcelError(
-                f"保存先の拡張子（{original.suffix}）が元ファイルの形式と一致しません。\n"
-                "形式を変換して保存する場合は file_format 引数で FileFormat 定数を"
-                "指定してください。（例: file_format=FileFormat.CSV）"
-            )
-        self._wb.SaveAs(str(original), FileFormat=file_format)
+        self._wb.SaveAs(str(original), FileFormat=self._format_for(original))
         # SaveAs 後は開いているブック自体が元ファイルへ切り替わる。
         # 次回の save() は同じファイルに対する Save() にする。
         self._working_path = original
@@ -395,16 +387,7 @@ class ExcelCOMHandler(FileBase):
         """
         save_path = Path(path).resolve()
         if file_format is None:
-            file_format = self._wb.FileFormat
-            # 拡張子と中身の形式がズレたファイルは Excel で開くときに警告が出るため、
-            # 変換の意図がある場合は file_format の明示を必須にする
-            suffix_format = _SUFFIX_TO_FORMAT.get(save_path.suffix.lower())
-            if suffix_format is not None and suffix_format != file_format:
-                raise ExcelError(
-                    f"保存先の拡張子（{save_path.suffix}）が元ファイルの形式と一致しません。\n"
-                    "形式を変換して保存する場合は file_format 引数で FileFormat 定数を"
-                    "指定してください。（例: file_format=FileFormat.CSV）"
-                )
+            file_format = self._format_for(save_path)
         if is_dry_run():
             # パスワードは秘匿値なのでログには出さない（save_path のみ）
             dry_run_log("Excel を別名保存: %s", save_path)
@@ -417,6 +400,21 @@ class ExcelCOMHandler(FileBase):
             Password=read_pw,
             WriteResPassword=write_pw,
         )
+
+    def _format_for(self, save_path: Path) -> int:
+        """開いているブックの形式を返す。保存先の拡張子と食い違えば止める。
+
+        拡張子と中身の形式がズレたファイルは Excel で開くときに警告が出るため、
+        変換の意図がある場合は file_format の明示を必須にする。
+        """
+        file_format = self._wb.FileFormat
+        if _SUFFIX_TO_FORMAT.get(save_path.suffix.lower(), file_format) != file_format:
+            raise ExcelError(
+                f"保存先の拡張子（{save_path.suffix}）が元ファイルの形式と一致しません。\n"
+                "形式を変換して保存する場合は file_format 引数で FileFormat 定数を"
+                "指定してください。（例: file_format=FileFormat.CSV）"
+            )
+        return file_format
 
     @measure
     def close(self) -> None:
@@ -453,23 +451,6 @@ class ExcelCOMHandler(FileBase):
             return
         if remove_local_copy(tmp):
             self._tmp = None
-
-
-def _block_values(ws: Any, first_row: int, last_row: int, last_col: int) -> list[tuple[Any, ...]]:
-    """シートの矩形範囲をまとめて読み、行ごとのタプルにして返す。
-
-    セルを1つずつ読むと COM の往復が「行数 × 列数」になり、数万行では実用にならない。
-    Range で一度に読めば往復は1回で済む。
-    """
-    if first_row > last_row or last_col < 1:
-        return []
-    values = ws.Range(ws.Cells(first_row, 1), ws.Cells(last_row, last_col)).Value
-    # Range.Value は1セルだけの範囲でスカラーを返すため、行のタプルの形にそろえる。
-    if not isinstance(values, tuple):
-        return [(values,)]
-    if not isinstance(values[0], tuple):
-        return [values]
-    return [tuple(row) for row in values]
 
 
 def _values_to_rows(values: Any) -> list[tuple[Any, ...]]:
@@ -509,12 +490,13 @@ def to_plain_value(value: Any) -> Any:
 def _range_values(
     ws: Any, first_row: int, first_col: int, last_row: int, last_col: int
 ) -> list[tuple[Any, ...]]:
-    """指定した矩形だけを1回のCOM呼出しで読む。"""
+    """指定した矩形をまとめて読み、行ごとのタプルにして返す。
+
+    セルを1つずつ読むと COM の往復が「行数 × 列数」になり、数万行では実用にならない。
+    Range で一度に読めば往復は1回で済む。
+    """
     if first_row > last_row or first_col > last_col:
         return []
-    values = ws.Range(ws.Cells(first_row, first_col), ws.Cells(last_row, last_col)).Value
-    if not isinstance(values, tuple):
-        return [(values,)]
-    if values and not isinstance(values[0], tuple):
-        return [values]
-    return [tuple(row) for row in values]
+    return _values_to_rows(
+        ws.Range(ws.Cells(first_row, first_col), ws.Cells(last_row, last_col)).Value
+    )

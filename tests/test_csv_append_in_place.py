@@ -8,11 +8,12 @@
 
 import csv
 import io
+import stat
 from unittest.mock import patch
 
 import pytest
 
-from comken.exceptions import CSVError, InvalidTableInputError, TableError
+from comken.exceptions import CSVError, FileNotWritableError, InvalidTableInputError, TableError
 from comken.toolbox.csv import CSV
 from comken.toolbox.csv import file as csv_file_module
 
@@ -186,6 +187,22 @@ class TestAppendInPlace:
         _write(path, [["0", "n", "m"]], encoding="utf-8-sig")
         with CSV(path) as csv_file, pytest.raises(TableError):
             csv_file.append({"id": "1", "name": "a", "memo": "", "typo": "x"})
+
+
+def test_failed_append_can_be_saved_again(tmp_path) -> None:
+    """書き込めなかった追記は、閉じてもらってからもう一度 ``save()`` できる。"""
+    path = tmp_path / "ledger.csv"
+    _write(path, [("1", "山田", "")], encoding="utf-8-sig", header=("番号", "氏名", "備考"))
+    path.chmod(stat.S_IREAD)
+    with CSV(path) as csv_file:
+        csv_file.append({"番号": "2", "氏名": "佐藤", "備考": ""})
+        with pytest.raises(FileNotWritableError):
+            csv_file.save()
+        path.chmod(stat.S_IWRITE)
+        csv_file.save()
+
+    with CSV(path) as csv_file:
+        assert csv_file.read().column("氏名") == ["山田", "佐藤"]
 
 
 class TestFallsBackToFullRewrite:

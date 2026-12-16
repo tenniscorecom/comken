@@ -927,3 +927,32 @@ class TestModuleConstants:
         """``HOLIDAYS_CSV_PATH`` は data/company_calendar.csv。"""
         assert HOLIDAYS_CSV_PATH.name == "company_calendar.csv"
         assert HOLIDAYS_CSV_PATH.parent.name == "data"
+
+
+class TestDatetimeFromExcel:
+    """Excel から読んだ日付（``datetime``）を、そのまま渡せる。"""
+
+    HOLIDAY = _dt.datetime(2026, 1, 1, 9, 30)  # noqa: DTZ001 （木曜・元日。Excel の日付はタイムゾーンを持たない）
+
+    def test_holiday(self) -> None:
+        assert holidays_module.is_holiday(self.HOLIDAY)
+        assert holidays_module.holiday_name(self.HOLIDAY) == "元日"
+        assert not holidays_module.is_workday(self.HOLIDAY)
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda d: holidays_module.workday(d, 0),
+            lambda d: holidays_module.workday(d, 2),
+            holidays_module.workday_on_or_after,
+            holidays_module.workday_on_or_before,
+            holidays_module.first_workday,
+            holidays_module.last_workday,
+            lambda d: holidays_module.nth_workday(d, 3),
+            holidays_module.non_workdays_after,
+            holidays_module.non_workdays_before,
+            lambda d: holidays_module.count_workdays(d, _dt.date(2026, 2, 1)),
+        ],
+    )
+    def test_same_result_as_date(self, call) -> None:
+        assert repr(call(self.HOLIDAY)) == repr(call(self.HOLIDAY.date()))

@@ -337,9 +337,7 @@ class SiteBase:
         Raises:
             BrowserError: まだ起動していない場合。
         """
-        if self.session is None:
-            raise _site_not_started_error(self)
-        return self.session.download_dir
+        return self._require_session().download_dir
 
     def to[P: Page](self, page_class: type[P]) -> P:
         """このサイトの画面へ移る。
@@ -367,9 +365,13 @@ class SiteBase:
         Returns:
             そのサイトのブラウザに紐づいた画面クラスのインスタンス。
         """
+        return page_class(self._require_session())
+
+    def _require_session(self) -> BrowserSession:
+        """起動済みの BrowserSession を返す。未起動なら理由を示して落とす。"""
         if self.session is None:
             raise _site_not_started_error(self)
-        return page_class(self.session)
+        return self.session
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}(name={self.NAME!r})"

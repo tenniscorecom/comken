@@ -34,7 +34,6 @@ from comken.exceptions import BrowserError, LoginFailedError
 from comken.toolbox.browser import BrowserOptions, SiteBase
 
 if TYPE_CHECKING:
-    from comken.toolbox.browser.management import BrowserSession
     from comken.toolbox.browser.sites.box.pages.file_page import FilePage
     from comken.toolbox.browser.sites.box.pages.folder_page import BoxItem, FolderPage
     from comken.toolbox.browser.sites.box.pages.login_page import LoginPage
@@ -306,14 +305,3 @@ class Box(SiteBase):
         # find_elements は要素が無ければ空リストを返す（例外は出ない）
         elements = session.raw.find_elements(*LoginPage.CONTINUE_BTN)
         return any(element.is_displayed() for element in elements)
-
-    def _require_session(self) -> BrowserSession:
-        """起動済みの BrowserSession を返す。未起動なら理由を示して落とす。"""
-        if self.session is None:
-            raise BrowserError(
-                f"{self.__class__.__name__} はまだ起動していません。"
-                f"`with {self.__class__.__name__}() as site:` の中で使ってください。"
-                "\n対処: `with SiteBase() as site:` の中で使ってください"
-                "（ブラウザは起動していないので実害はない）。"
-            )
-        return self.session
