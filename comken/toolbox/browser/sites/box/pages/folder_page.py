@@ -1,12 +1,12 @@
 """comken/toolbox/browser/sites/box/pages/folder_page.py — Box のフォルダ画面。
 
-Box のファイル一覧は遅延読み込み（末尾までスクロールすると次のページが
-読み込まれる）なので、``items()`` は末尾までスクロールして件数が増えなくなる
-まで読んでから返す。
+Box の一覧は、画面の外の行を HTML から消し、件数が多いとページを分ける。
+``items()`` は上から少しずつスクロールし、次のページもたどって、見えた行を集める。
 
-セレクターは実機未確認の推測。実機（F12）で確かめた値へ書き換えること。
-各定数のコメントに「根拠」（参照したファイル・URL）を書いてあるので、
-根拠が無いものは ``# 未確認: 推測`` と書いてある。
+セレクターの根拠は各定数のコメントに書いてある（2026-12-16 に確認）。
+「共有フォルダの画面」はログインせずに開ける公開フォルダの実際の HTML、
+「Box の配信コード」は app.box.com が読み込む JavaScript のこと。
+ログイン後の画面では確かめていない。画面で確かめられていないものは ``# 未確認`` と書いてある。
 """
 
 from __future__ import annotations
@@ -14,12 +14,14 @@ from __future__ import annotations
 import logging
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 from urllib.parse import urlsplit
 
+from selenium.common.exceptions import StaleElementReferenceException
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.remote.webelement import WebElement
 
 from comken.exceptions import BrowserError
@@ -155,14 +157,100 @@ _ITEM_HREF_PATTERN = re.compile(r"/(?P<kind>file|folder)/(?P<id>\d+)(?:[/?#]|$)"
 # 読み込み・出現待ちの合間に状態を確かめる間隔（秒）
 _POLL_INTERVAL_SECONDS = 0.5
 
-# 遅延読み込みが落ち着いたとみなす連続回数
-_LOAD_STABLE_CHECKS = 2
+# 一覧が描かれるまでの待ち時間（秒）
+_LIST_LOAD_TIMEOUT_SECONDS = 30
+
+# 下までスクロールしたとみなす、動かなかった連続回数（遅れて読み込まれる行を待つため）
+_LIST_END_CHECKS = 2
+
+# 一覧のスクロール。ページ全体ではなく、一覧を囲む枠がスクロールする画面がある
+_FIND_LIST_SCROLLER = """
+let scroller = document.querySelector("div[data-item-index]");
+while (scroller && !(scroller.scrollHeight > scroller.clientHeight
+        && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) {
+    scroller = scroller.parentElement;
+}
+scroller = scroller || document.scrollingElement;
+"""
+_SCROLL_LIST_TOP_SCRIPT = _FIND_LIST_SCROLLER + "scroller.scrollTop = 0;"
+# 少し重ねて進み、動いたかどうかを返す
+_SCROLL_LIST_NEXT_SCRIPT = (
+    _FIND_LIST_SCROLLER
+    + """
+const before = scroller.scrollTop;
+scroller.scrollTop = before + scroller.clientHeight * 0.8;
+return scroller.scrollTop > before;
+"""
+)
 
 # 操作した項目が一覧に現れるまでの待ち時間（秒）
 _ITEM_APPEAR_TIMEOUT_SECONDS = 60
 
+# アップロードが終わるまでの待ち時間（秒）。大きいファイルもあるので長めにとる
+_UPLOAD_TIMEOUT_SECONDS = 600
+
+# アップロードのメニューを押してから、ファイルを受け付けるようになるまでの待ち時間（秒）
+_UPLOAD_READY_TIMEOUT_SECONDS = 30
+
+# Windows のファイル選択ダイアログを開かせず、Box が開こうとしたことだけを記録する。
+# ダイアログは Selenium から閉じられず、開くとそこで止まるため
+_BLOCK_FILE_DIALOG_SCRIPT = """
+window.comkenFileDialogRequested = false;
+if (!window.comkenFileDialogBlocked) {
+    const originalClick = HTMLInputElement.prototype.click;
+    HTMLInputElement.prototype.click = function () {
+        if (this.type === "file") {
+            window.comkenFileDialogRequested = true;
+        } else {
+            originalClick.call(this);
+        }
+    };
+    window.comkenFileDialogBlocked = true;
+}
+"""
+_FILE_DIALOG_REQUESTED_SCRIPT = "return window.comkenFileDialogRequested === true;"
+
 # 移動ダイアログで、開いたフォルダの中身が出るまでの待ち時間（秒）
 _DIALOG_FOLDER_TIMEOUT_SECONDS = 30
+
+
+def _page_not_turned_error() -> BrowserError:
+    """一覧のページを移れなかった。"""
+    return BrowserError(
+        f"{_LIST_LOAD_TIMEOUT_SECONDS} 秒待ちましたが、Box の一覧のページが切り替わりませんでした。"
+        "\n対処: ネットワークを確かめてから、もう一度実行してください。"
+    )
+
+
+def _upload_not_ready_error() -> BrowserError:
+    """アップロードのメニューを押しても、ファイルを受け付ける状態にならない。"""
+    return BrowserError(
+        "Box のアップロードのメニューからファイルを選べる状態になりませんでした。\n"
+        "次を確認してください:\n"
+        "  - このフォルダにアップロードする権限があるか\n"
+        "  - Box の画面が変わっていないか（FolderPage の UPLOAD_BTN / UPLOAD_MENU_ITEM）"
+        "\n対処: 画面でアップロードできるか確かめてから、もう一度実行してください"
+        "（ファイルは送っていません）。"
+    )
+
+
+def _upload_failed_error(name: str, status: str) -> BrowserError:
+    """Box がアップロードを失敗と表示した。"""
+    return BrowserError(
+        f"Box へのアップロードに失敗しました: {name}（Box の表示: {status}）"
+        "\n対処: 権限・空き容量・ファイルの大きさを確かめてから、もう一度実行してください。"
+    )
+
+
+def _upload_not_finished_error(name: str, timeout: float) -> BrowserError:
+    """アップロードの完了を確かめられないまま時間切れになった。"""
+    return BrowserError(
+        f"{timeout:.0f} 秒待ちましたが、アップロードの完了を確認できませんでした: {name}\n"
+        "次を確認してください:\n"
+        "  - ネットワークが遅くないか、ファイルが大きすぎないか\n"
+        "  - Box の画面が変わっていないか（FolderPage の UPLOAD_ROWS）"
+        "\n対処: Box でファイルのバージョン履歴を見て、届いているか確かめてください。"
+    )
 
 
 @dataclass(frozen=True)
@@ -191,122 +279,106 @@ class FolderPage(AppPage):
     PATH = "/folder"
 
     # ── セレクター ──
-    # 一覧の1行。行の中に「名前へのリンク」と「削除ボタン」がある
-    # 根拠: https://github.com/veerDS/automation_test_jenkins の
-    # BoxAppHomePage.java（``By.xpath("//div[@data-item-index='0']")`` で
-    # 行を掴み、``data-resin-folder_id`` 属性で ID を取り出している）。
-    # 表示方法（表・タイル）ごとに class 名が変わると壊れるため、
-    # class ではなく属性で指定している。
+    # 一覧の1行。ID は行の中のリンクから取る
+    # 根拠: 共有フォルダの画面
     ROWS = Locator.css("div[data-item-index]")
 
-    # 行の中の項目リンク。ファイルとフォルダで href の形が変わる
-    # 根拠: https://github.com/bhandigare/UIAutomation の
-    # src/main/java/.../pageObjects/HomePage.java
-    # （``@FindBy(css = "a.item-link")``）と
-    # https://github.com/robertdavidgraham/box-scrape の get-urls.js
-    # （``document.querySelectorAll('a.item-link')``）。
-    # 2 つの独立した事例が同じ class を使っている。
-    # class 名は Box が変更することがあるため、href の形でも拾えるように
-    # なぞっている（行の中で使うので、サイドバーの /folder/0 とは混ざらない）。
+    # 行の中の項目リンク。class が変わっても拾えるよう、href の形でも探す
+    # 根拠: 共有フォルダの画面（``a.item-link``、``data-target-id="ItemList-openItem"``）
     ITEM_LINK = Locator.css("a.item-link, a[href*='/file/'], a[href*='/folder/']")
 
-    # 行の「…」メニューから trash へ移すボタン
-    # 依頼では「行の「…」メニュー → 削除 → 確認」の順だが、公開資料から
-    # 確認できるのは行に直接出ている trash ボタンの方なので、そちらを掴む
-    # （「…」メニューを開く手順にするなら、ここを行の「…」ボタンに
-    # 差し替えて、メニュー内の削除項目を押す形に直す）。
-    # 根拠: https://github.com/veerDS/automation_test_jenkins の
-    # BoxAppHomePage.java（``By.xpath("//button[@data-resin-target='trash']")``）。
-    # 表示文字列ではなく data-resin-target なので UI の言語に依存しない。
-    ROW_TRASH_BTN = Locator.css("button[data-resin-target='trash']")
+    # フォルダが空のときの表示
+    # 根拠: Box の配信コード（files）
+    EMPTY_LIST = Locator.xpath(
+        "//*[@data-testid='emptystatearea' or normalize-space(text())='このフォルダは空です']"
+    )
 
-    # 「新規 +」ボタン（アップロード・新規フォルダのメニューを開く）
-    # 根拠: https://github.com/bhandigare/UIAutomation の HomePage.java
-    # （``@FindBy(css="button.create-dropdown-menu-toggle-button")``）と
-    # https://github.com/veerDS/automation_test_jenkins の BoxAppHomePage.java
-    # （``button.create-dropdown-menu-toggle-button:not([aria-disabled])``）。
-    NEW_BTN = Locator.css("button.create-dropdown-menu-toggle-button")
+    # 前後のページへのリンク。移れないときはリンクではなく、押せないボタンになる
+    # 根拠: 共有フォルダの画面
+    PREVIOUS_PAGE_LINK = Locator.css("a[data-target-id='IconButton-previousPage']")
+    NEXT_PAGE_LINK = Locator.css("a[data-target-id='IconButton-nextPage']")
 
-    # メニューの中の「新規フォルダ」
-    # 根拠: https://github.com/bhandigare/UIAutomation の HomePage.java と
-    # https://github.com/veerDS/automation_test_jenkins の BoxAppHomePage.java
-    # の ``//li[@aria-label='Create a new Folder']``。
-    # aria-label は UI の言語で変わるため、英語のときの表示文字列
-    # （"New Folder"）と日本語のときの表示文字列（"新規フォルダ"）の
-    # どちらでも当たるようにしている。日本語の aria-label は未確認。
+    # 「新規」ボタン。後ろの class は以前の画面のもの
+    # 根拠: 文言は Box の配信コード（日本語）。ボタンの属性は未確認
+    NEW_BTN = Locator.xpath(
+        "//button[normalize-space()='新規' or normalize-space()='New'"
+        " or @aria-label='新規' or @aria-label='New'"
+        " or contains(@class, 'create-dropdown-menu-toggle-button')]"
+    )
+
+    # 「新規」メニューの中の「フォルダ」
+    # 根拠: 文言は Box の配信コード（日本語「フォルダ」「フォルダを作成」）。
+    # 「フォルダをアップロード」を押さないよう、完全一致で探す
     NEW_FOLDER_MENU_ITEM = Locator.xpath(
-        "//li[@role='menuitem']"
-        "[contains(@aria-label, 'Create a new Folder')"
-        " or contains(@aria-label, '新しいフォルダ')"
-        " or contains(., 'New Folder') or contains(., '新規フォルダ')]"
+        "//*[@role='menuitem']"
+        "[normalize-space()='フォルダ' or normalize-space()='フォルダを作成'"
+        " or normalize-space()='新規フォルダ' or normalize-space()='Folder'"
+        " or normalize-space()='New Folder' or @aria-label='Create a new Folder']"
     )
 
     # フォルダ名を入力する欄
-    # 根拠: https://github.com/bhandigare/UIAutomation の
-    # src/main/java/.../pageObjects/NewFolderPage.java
-    # （``@FindBy(css = "input[name='folder-name']")``）と
-    # veerDS/automation_test_jenkins の ``//input[@name='folder-name']``。
+    # 根拠: Box の配信コード（create-folder-modal）
     FOLDER_NAME_INPUT = Locator.css("input[name='folder-name']")
 
-    # 「作成」ボタン（ダイアログの主ボタン）
-    # 根拠: https://github.com/bhandigare/UIAutomation の NewFolderPage.java と
-    # veerDS/automation_test_jenkins の
-    # ``//button[@data-resin-target='primarybutton']``。
-    CREATE_FOLDER_BTN = Locator.css("button[data-resin-target='primarybutton']")
+    # 「作成」ボタン
+    # 根拠: Box の配信コード（create-folder-modal）
+    CREATE_FOLDER_BTN = Locator.css("[data-target-id='CreateFolderModalV2-createFolder']")
 
-    # アップロードするファイルを選ぶ入力欄
-    # 根拠: https://github.com/bhandigare/UIAutomation の HomePage.java
-    # （``driver.findElement(By.cssSelector("input[type='file']")).sendKeys(...)``）。
-    # ファイル選択ダイアログは開かずに、この要素へ直接パスを送る。
-    FILE_INPUT = Locator.css("input[type='file']")
-
-    # メニューの中の「ファイルをアップロード」
-    # 根拠: https://github.com/JanSteinhauer/UTBoxUpload の index.js
-    # （``await page.click('.menu-item.UploadMenuItem')``）と
-    # https://github.com/bhandigare/UIAutomation の HomePage.java
-    # （``@FindBy(css = "li.UploadMenuItem:nth-child(1)")``）。
-    # 別の入口の uploading ボタン
-    # （``[data-resin-target="uploadmenubutton"]``、JanSteinhauer/UTBoxUpload）
-    # を使う画面なら、ここをそのボタンに差し替える。
-    UPLOAD_MENU_ITEM = Locator.css("li.UploadMenuItem")
-
-    # 同名ファイルがあるときの確認ダイアログの
-    # 「新しいバージョンとしてアップロード」
-    # 根拠: ボタンの表示文字列は Box の公式ヘルプで裏付けが取れている
-    # （英語 "Upload New Version"、日本語「新しいバージョンをアップロード」:
-    # https://docs.box.com/ja/box-fundamentals/for-users/getting-started/collaborate-on-files
-    # ）。ダイアログの DOM 構造は公開資料から確認できなかったため、
-    # 要素の属性ではなく表示文字列で拾っている（英語と日本語の両方）。
-    UPLOAD_NEW_VERSION_BTN = Locator.xpath(
-        "//button[contains(., 'Upload New Version') or contains(., '新しいバージョン')]"
+    # 「アップロード」ボタン。無い画面では「新規」メニューの中にある
+    # 根拠: 文言は Box の配信コード（日本語）。ボタンの属性は未確認
+    UPLOAD_BTN = Locator.xpath(
+        "//button[normalize-space()='アップロード' or normalize-space()='Upload'"
+        " or @aria-label='アップロード' or @aria-label='Upload']"
     )
 
-    # 削除確認ダイアログの「削除」（ゴミ箱へ移す）
-    # 根拠: https://github.com/bhandigare/UIAutomation の HomePage.java
-    # （``@FindBy(css = "button[data-resin-target='primarybutton']")``
-    # が削除確認の OK ボタン）と
-    # veerDS/automation_test_jenkins の ``//button[@data-resin-target='primarybutton']``。
-    CONFIRM_DELETE_BTN = Locator.css("button[data-resin-target='primarybutton']")
+    # メニューの中の「ファイルをアップロード」。後ろの class は以前の画面のもの
+    # 根拠: 文言は Box の配信コード（日本語）
+    UPLOAD_MENU_ITEM = Locator.xpath(
+        "//*[@role='menuitem']"
+        "[contains(., 'ファイルをアップロード') or contains(., 'ファイルのアップロード')"
+        " or contains(., 'Upload File') or contains(., 'File Upload')]"
+        " | //li[contains(@class, 'UploadMenuItem')][1]"
+    )
+
+    # アップロードするファイルを受け取る入力欄（画面には見えない）。
+    # メニューで「ファイルをアップロード」を選ぶ前に送っても、Box は無視する
+    # 根拠: Box の配信コード（uploads-manager-enduser の UploadInput）
+    FILE_INPUT = Locator.css("input[data-target-id='UploadInput-selectFiles']")
+
+    # アップロードの進み具合の一覧（画面の隅に出る）の1行。ファイル名と状態が出る
+    # 根拠: Box の配信コード（uploads-manager-enduser）
+    UPLOAD_ROWS = Locator.css("[data-testid='uploads-manager-item-list'] [role='row']")
 
     # 行の「…」（その他のオプション）ボタン
-    # 未確認: 推測。公開資料で行の「…」ボタンの属性を確かめられなかったため、
-    # data-resin-target と aria-label（英語・日本語）のどれかに当たるようにしている。
+    # 根拠: 文言は Box の配信コード（日本語「その他のオプション{項目名}」）
     ROW_MORE_OPTIONS_BTN = Locator.css(
-        "button[data-resin-target='moreoptions'],"
-        " button[aria-label*='More Options'], button[aria-label*='More options'],"
-        " button[aria-label*='その他のオプション']"
+        "button[aria-label*='その他のオプション'],"
+        " button[aria-label*='More Options'], button[aria-label*='More options']"
     )
 
+    # 「…」メニューの中の「ごみ箱」「削除」
+    # 根拠: 文言は Box の配信コード（日本語）。メニューにどちらが出るかは未確認
+    DELETE_MENU_ITEM = Locator.xpath(
+        "//*[@role='menuitem']"
+        "[normalize-space()='ごみ箱' or normalize-space()='削除'"
+        " or normalize-space()='Trash' or normalize-space()='Delete']"
+    )
+
+    # 削除確認ダイアログの「OK」（ゴミ箱へ移す）
+    # 根拠: Box の配信コード（delete-items-modal）
+    CONFIRM_DELETE_BTN = Locator.css("[data-target-id='DeleteItemsModal-deleteItems']")
+
     # 「…」メニューの中の「移動またはコピー」
-    # 未確認: 推測。メニューの DOM を公開資料で確かめられなかったため、表示文字列
-    # （英語 "Move or Copy"・日本語「移動またはコピー」、どちらも推測）で拾っている。
+    # 根拠: 文言は Box の配信コード（move-copy-modal）
     MOVE_COPY_MENU_ITEM = Locator.xpath(
-        "//li[@role='menuitem'][contains(., 'Move or Copy') or contains(., '移動またはコピー')]"
+        "//*[@role='menuitem'][contains(., 'Move or Copy') or contains(., '移動またはコピー')]"
     )
 
     # 移動ダイアログ（移動先のフォルダを選ぶダイアログ）。以下のダイアログの中の部品は、
     # Box が公開している UI 部品 box/box-ui-elements の features/content-explorer の
-    # class 名を根拠にしている（app.box.com の移動ダイアログがこの部品で作られていることは未確認）。
+    # class 名を根拠にしている。
+    # 未確認: Box は移動ダイアログを新旧 2 種類持っていて、設定でどちらかが出る（配信コードの
+    # move-copy-modal）。新しい方には対応していない（移動先を選ぶ前にエラーで止まる）。
     # 根拠: src/features/content-explorer/content-explorer-modal/ContentExplorerModal.js
     # （``className={classNames('content-explorer-modal', ...)}``）
     MOVE_DIALOG = Locator.css(".content-explorer-modal")
@@ -328,17 +400,16 @@ class FolderPage(AppPage):
     MOVE_BTN = Locator.css(".content-explorer-modal button.content-explorer-move-button")
 
     def items(self) -> list[BoxItem]:
-        """表示中のフォルダの中身（読み込みが終わるまで読み切った分）を返す。
-
-        Box のファイル一覧は遅延読み込み（末尾までスクロールすると次の
-        ページが読み込まれる）ので、末尾までスクロールして件数が増えなく
-        なるまで読んでから返す。
+        """表示中のフォルダの中身を、すべてのページ分返す。
 
         Returns:
             フォルダ内の項目。ファイルもフォルダも ``BoxItem`` で返す。
         """
-        self._load_all_items()
-        return self._read_items()
+        items: dict[str, BoxItem] = {}
+        for _ in self._walk_list():
+            for item in self._read_items():
+                items.setdefault(item.id, item)
+        return list(items.values())
 
     def find(self, name: str) -> BoxItem | None:
         """名前が完全一致する項目を返す。見つからなければ ``None``。
@@ -361,10 +432,9 @@ class FolderPage(AppPage):
     def upload(self, path: Path) -> BoxItem:
         """ファイルをアップロードして、アップロードした項目を返す。
 
-        同名のファイルが既にあれば、確認ダイアログで「新しいバージョンとして
-        アップロード」を選ぶ（旧版は Box の版履歴に残り、完全に置き換わる）。
-        ファイル選択ダイアログは開かない（ページの中の
-        ``input[type=file]`` へ直接パスを送る）。
+        同名のファイルが既にあれば、Box が確認なしで新しいバージョンにする
+        （旧版は Box の版履歴に残る）。Box が「完了」と表示するまで待つので、
+        上書きが届く前に終わったことにはならない。
 
         Args:
             path: アップロードするローカルファイルのパス。
@@ -373,24 +443,22 @@ class FolderPage(AppPage):
             アップロード後の項目。
 
         Raises:
-            BrowserError: ファイルが見つからない場合、一覧に現れない場合。
+            BrowserError: ファイルが見つからない場合、同名のフォルダや重複があって
+                置き先を決められない場合、Box がアップロードを失敗と表示した場合、
+                完了を確認できない場合。
         """
         if not path.is_file():
             raise upload_source_not_found_error(path)
-
-        # 同名のファイルが既にあるかを先に確かめる（確認ダイアログを出すか
-        # どうかの判断に使う）
         existing = self.find(path.name)
-        self._open_upload_dialog()
+        if existing is not None and existing.kind != "file":
+            raise _not_a_file_error(path.name)
 
-        file_input = self.find_element(self.FILE_INPUT)
-        file_input.send_keys(str(path.resolve()))
-
-        if existing is not None and existing.kind == "file":
-            # 旧版を残したまま差し替える
-            self.wait_visible(self.UPLOAD_NEW_VERSION_BTN)
-            self.click(self.UPLOAD_NEW_VERSION_BTN)
-
+        if self.has_element(self.UPLOAD_ROWS):
+            # 前のアップロードの「完了」を、今回のものと読み違えないように消す
+            self.session.raw.refresh()
+        self._open_file_input()
+        self.find_element(self.FILE_INPUT).send_keys(str(path.resolve()))
+        self._wait_for_upload(path.name)
         return self._wait_for_item(path.name)
 
     def create_folder(self, name: str) -> BoxItem:
@@ -445,9 +513,8 @@ class FolderPage(AppPage):
     def delete(self, name: str) -> None:
         """その項目をゴミ箱へ移す（完全削除はしない）。
 
-        行にある trash ボタン（Box の「…」メニューに当たる操作）を押し、
-        確認ダイアログでも trash へ移す方を選ぶ。Box 側はゴミ箱へ移すだけ
-        なので、誤操作しても元に戻せる。
+        行の「…」メニューから削除を選び、確認ダイアログの「OK」を押す。
+        Box 側はゴミ箱へ移すだけなので、誤操作しても元に戻せる。
 
         Args:
             name: ゴミ箱へ移す項目の名前。
@@ -460,6 +527,7 @@ class FolderPage(AppPage):
             raise _item_not_found_error(name)
 
         self._open_item_menu(item)
+        self.click(self.DELETE_MENU_ITEM)
         self.click(self.CONFIRM_DELETE_BTN)
 
     def move(self, name: str, destination: Sequence[str]) -> None:
@@ -482,7 +550,7 @@ class FolderPage(AppPage):
         if item is None:
             raise _item_not_found_error(name)
 
-        self._find_row(item).find_element(*self.ROW_MORE_OPTIONS_BTN).click()
+        self._open_item_menu(item)
         self.click(self.MOVE_COPY_MENU_ITEM)
         self.wait_visible(self.MOVE_DIALOG)
         # ダイアログは今のフォルダを開いた状態で出るので、「すべてのファイル」から開き直す
@@ -513,27 +581,64 @@ class FolderPage(AppPage):
             raise _not_a_folder_error(name)
         return self.to(FolderPage).go(f"/folder/{item.id}")
 
-    def _load_all_items(self) -> None:
-        """遅延読み込みで増える項目がなくなるまで、末尾までスクロールする。"""
-        previous_count = -1
-        stable_count = 0
-        while stable_count < _LOAD_STABLE_CHECKS:
-            count = self.count_elements(self.ROWS)
-            if count == previous_count:
-                stable_count += 1
-            else:
-                stable_count = 0
-                previous_count = count
-            if stable_count < _LOAD_STABLE_CHECKS:
-                self.scroll_bottom()
+    def _walk_list(self) -> Iterator[None]:
+        """一覧を最初のページの上から最後まで動かし、止まるたびに yield する。
+
+        途中でやめれば、そのときに見えている行を操作できる。
+        """
+        driver = self.session.raw
+        self._wait_for_list()
+        while self._turn_page(self.PREVIOUS_PAGE_LINK):
+            pass
+        while True:
+            driver.execute_script(_SCROLL_LIST_TOP_SCRIPT)
+            time.sleep(_POLL_INTERVAL_SECONDS)
+            end_count = 0
+            while end_count < _LIST_END_CHECKS:
+                yield
+                moved = driver.execute_script(_SCROLL_LIST_NEXT_SCRIPT)
+                end_count = 0 if moved else end_count + 1
                 time.sleep(_POLL_INTERVAL_SECONDS)
+            yield
+            if not self._turn_page(self.NEXT_PAGE_LINK):
+                return
+
+    def _wait_for_list(self) -> None:
+        """一覧か「空です」の表示が出るまで待つ（描かれる前に空と判断しないため）。"""
+        deadline = time.monotonic() + _LIST_LOAD_TIMEOUT_SECONDS
+        while not (self.has_element(self.ROWS) or self.has_element(self.EMPTY_LIST)):
+            if time.monotonic() >= deadline:
+                logger.warning("Boxの一覧が表示されないため、空のフォルダとして扱います")
+                return
+            time.sleep(_POLL_INTERVAL_SECONDS)
+
+    def _turn_page(self, link: Locator) -> bool:
+        """前後のページへ移る。移れるページが無ければ何もせず False を返す。"""
+        if not self.has_element(link):
+            return False
+        url = self.session.raw.current_url
+        before = self._read_items()
+        self.click(link)
+        deadline = time.monotonic() + _LIST_LOAD_TIMEOUT_SECONDS
+        while self.session.raw.current_url == url or self._read_items() in ([], before):
+            if time.monotonic() >= deadline:
+                raise _page_not_turned_error()
+            time.sleep(_POLL_INTERVAL_SECONDS)
+        return True
 
     def _read_items(self) -> list[BoxItem]:
-        """画面に出ている項目を読み取る（スクロールはしない）。"""
-        if self.count_elements(self.ROWS) == 0:
-            return []
+        """今 HTML にある行の項目を読み取る（スクロールはしない）。"""
+        while True:
+            try:
+                return self._parse_rows()
+            except StaleElementReferenceException:
+                # 読んでいる途中で一覧が描き直されたので、最初から読み直す
+                logger.debug("Boxの一覧を読み直します")
+
+    def _parse_rows(self) -> list[BoxItem]:
+        """行のリンクから項目を作る。"""
         result = []
-        for row in self.find_elements(self.ROWS):
+        for row in self.session.raw.find_elements(*self.ROWS):
             for link in row.find_elements(*self.ITEM_LINK):
                 parsed = _parse_item_href(link.get_attribute("href") or "")
                 if parsed is None:
@@ -544,25 +649,69 @@ class FolderPage(AppPage):
         return result
 
     def _find_row(self, item: BoxItem) -> WebElement:
-        """指定の項目の行を返す。"""
-        for row in self.find_elements(self.ROWS):
-            for link in row.find_elements(*self.ITEM_LINK):
-                parsed = _parse_item_href(link.get_attribute("href") or "")
-                if parsed is not None and parsed[0] == item.id:
-                    return row
+        """指定の項目の行が見えるところまで一覧を動かして、その行を返す。"""
+        for _ in self._walk_list():
+            for row in self.session.raw.find_elements(*self.ROWS):
+                for link in row.find_elements(*self.ITEM_LINK):
+                    parsed = _parse_item_href(link.get_attribute("href") or "")
+                    if parsed is not None and parsed[0] == item.id:
+                        return row
         raise _row_not_found_error(item.name)
 
     def _open_item_menu(self, item: BoxItem) -> None:
-        """項目の行にある trash への操作を出す（行の「…」メニュー）。"""
+        """項目の行の「…」メニューを開く。"""
         row = self._find_row(item)
-        row.find_element(*self.ROW_TRASH_BTN).click()
+        # 「…」は行にマウスを乗せるまで出ないことがある
+        ActionChains(self.session.raw).move_to_element(row).perform()
+        row.find_element(*self.ROW_MORE_OPTIONS_BTN).click()
 
-    def _open_upload_dialog(self) -> None:
-        """アップロード用のファイル入力欄を出す（既にあれば何もしない）。"""
-        if self.has_element(self.FILE_INPUT):
-            return
-        self.click(self.NEW_BTN)
-        self.click(self.UPLOAD_MENU_ITEM)
+    def _open_file_input(self) -> None:
+        """「ファイルをアップロード」を選び、Box がファイルを受け付ける状態にする。"""
+        driver = self.session.raw
+        driver.execute_script(_BLOCK_FILE_DIALOG_SCRIPT)
+        deadline = time.monotonic() + _UPLOAD_READY_TIMEOUT_SECONDS
+        while not (self.has_element(self.UPLOAD_BTN) or self.has_element(self.NEW_BTN)):
+            if time.monotonic() >= deadline:
+                raise _upload_not_ready_error()
+            time.sleep(_POLL_INTERVAL_SECONDS)
+        self.click(self.UPLOAD_BTN if self.has_element(self.UPLOAD_BTN) else self.NEW_BTN)
+
+        menu_clicked = False
+        while not driver.execute_script(_FILE_DIALOG_REQUESTED_SCRIPT):
+            if not menu_clicked and self.has_element(self.UPLOAD_MENU_ITEM):
+                self.click(self.UPLOAD_MENU_ITEM)
+                menu_clicked = True
+                continue
+            if time.monotonic() >= deadline:
+                raise _upload_not_ready_error()
+            time.sleep(_POLL_INTERVAL_SECONDS)
+
+    def _wait_for_upload(self, name: str) -> None:
+        """Box がそのファイルを「完了」と表示するまで待つ。"""
+        deadline = time.monotonic() + _UPLOAD_TIMEOUT_SECONDS
+        while True:
+            status = self._upload_status(name)
+            if status.startswith(("完了", "Completed")):
+                logger.info("Boxへのアップロードが終わりました: %s（%s）", name, status)
+                return
+            if status.startswith(("エラー", "Error", "キャンセル", "Canceled")):
+                raise _upload_failed_error(name, status)
+            if time.monotonic() >= deadline:
+                raise _upload_not_finished_error(name, _UPLOAD_TIMEOUT_SECONDS)
+            time.sleep(_POLL_INTERVAL_SECONDS)
+
+    def _upload_status(self, name: str) -> str:
+        """アップロードの一覧に出ている、そのファイルの状態を返す（まだ出ていなければ空）。"""
+        try:
+            for row in self.session.raw.find_elements(*self.UPLOAD_ROWS):
+                # 1 行目がファイル名、2 行目からが状態（例: 「完了」「· バージョン2」）
+                row_name, _, status = row.text.strip().partition("\n")
+                if row_name.strip() == name:
+                    return " ".join(status.split())
+        except StaleElementReferenceException:
+            # 進み具合の表示が書き換わった瞬間に読んだだけなので、次の確認で読み直す
+            logger.debug("アップロードの状態を読み直します: %s", name)
+        return ""
 
     def _wait_for_dialog_folder(self, name: str, destination: Sequence[str]) -> WebElement:
         """移動ダイアログの一覧に、その名前のフォルダが出るまで待って返す。"""
@@ -592,7 +741,7 @@ class FolderPage(AppPage):
     def _wait_for_item_gone(self, name: str) -> None:
         """指定の名前が一覧から消えるまで待つ。"""
         deadline = time.monotonic() + _ITEM_APPEAR_TIMEOUT_SECONDS
-        while any(item.name == name for item in self._read_items()):
+        while any(item.name == name for item in self.items()):
             if time.monotonic() >= deadline:
                 raise _item_not_gone_error(name, _ITEM_APPEAR_TIMEOUT_SECONDS)
             time.sleep(_POLL_INTERVAL_SECONDS)
@@ -605,7 +754,7 @@ class FolderPage(AppPage):
         """指定の名前が一覧に現れるまで待って、項目を返す。"""
         deadline = time.monotonic() + timeout
         while True:
-            for item in self._read_items():
+            for item in self.items():
                 if item.name == name:
                     return item
             if time.monotonic() >= deadline:

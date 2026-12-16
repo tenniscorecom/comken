@@ -19,10 +19,6 @@ class AppPage(SitePage):
     # ログイン後の画面（右上に出てくるアカウントアイコン）にある目印。
     # 「ログイン済み」の判定に使う（URL がログイン画面でなく、かつこれが
     # 出ていればログイン済みとみなす）。
-    # 根拠: https://github.com/bhandigare/UIAutomation の
-    # src/main/java/.../pageObjects/HomePage.java に
-    # ``@FindBy(css = "span.avatar-initials")`` があり、
-    # ``isSuccessfulLogin()`` がこの要素の ``isDisplayed()`` で判定している。
-    # 表示文字列（日本語／英語）ではなく要素そのもので判定するため、
-    # UI の言語に依存しない。
-    APP_SHELL = Locator.css("span.avatar-initials")
+    # 根拠: Box の配信コード（main の HeaderUserMenu。2026-12-16）。
+    # 後ろの ``avatar-initials`` は以前の画面のもの。
+    APP_SHELL = Locator.css("[data-target-id='HeaderUserMenu-toggleMenu'], span.avatar-initials")

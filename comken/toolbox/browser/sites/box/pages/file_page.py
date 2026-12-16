@@ -33,20 +33,11 @@ class FilePage(AppPage):
     PATH = "/file"
 
     # ── セレクター ──
-    # ダウンロードボタン。画面（一覧／詳細）によって属性が違うため、
-    # 候補を順番に試す。data-testid / data-resin-target は表示文字列に
-    # 依存しないので、日本語UIでもそのまま使える。
-    # 根拠: https://github.com/BlueMath-Warriors/clouddownloader の
-    # src/clouddownloader/providers/box.py の _SELECTORS
-    # （``button[aria-label="Download"]`` / ``button[data-testid="download-button"]``
-    # / ``button[data-resin-target="bulkdownload"]``
-    # / ``button[data-resin-target="download"]`` をこの順に試している）。
-    DOWNLOAD_BTNS = (
-        Locator.css("button[data-testid='download-button']"),
-        Locator.css("button[data-resin-target='download']"),
-        Locator.css("button[data-resin-target='bulkdownload']"),
-        Locator.css("button[aria-label='Download']"),
-    )
+    # ファイルのダウンロードボタン。
+    # ``data-testid="download-button"`` と ``data-resin-target="bulkdownload"`` は、
+    # 後ろにあるフォルダ画面の一括ダウンロードなので使わない
+    # 根拠: 公開フォルダのファイル画面の実際の HTML（2026-12-16）。ログイン後の画面では未確認
+    DOWNLOAD_BTN = Locator.css("button[data-resin-target='download']")
 
     def download(self) -> Path:
         """ファイルをダウンロードし、保存されたファイルのパスを返す。
@@ -61,23 +52,9 @@ class FilePage(AppPage):
             BrowserError: ダウンロードが終わる前に時間切れになった場合。
             ElementNotFoundError: ダウンロードボタンが見つからない場合。
         """
-        self._click_download_button()
+        self.click(self.DOWNLOAD_BTN)
         files = self.session.download_dir.wait()
         if not files:
             raise _download_not_finished_error()
         logger.info("ダウンロードが完了しました: 件数=%d", len(files))
         return files[0]
-
-    def _click_download_button(self) -> None:
-        """ダウンロードボタンを押す。
-
-        ボタンの属性は画面によって違うため、候補を順番に試す。
-        """
-        for locator in self.DOWNLOAD_BTNS:
-            if self.has_element(locator):
-                self.click(locator)
-                return
-        # どれも見つからない。描画が遅れているだけなら、
-        # 1番目の候補で要素待ちをしてから押す（見つからなければ
-        # ElementNotFoundError になる）
-        self.click(self.DOWNLOAD_BTNS[0])

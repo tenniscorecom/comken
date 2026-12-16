@@ -20,6 +20,7 @@ from selenium.webdriver.common.by import By
 from comken.exceptions import BrowserError, LoginFailedError
 from comken.toolbox.browser import BrowserOptions, DownloadDir, Locator
 from comken.toolbox.browser.management.sessions import BrowserSession
+from comken.toolbox.browser.sites.box.pages import folder_page as folder_page_module
 from comken.toolbox.browser.sites.box.pages.app_page import AppPage
 from comken.toolbox.browser.sites.box.pages.folder_page import BoxItem, FolderPage
 from comken.toolbox.browser.sites.box.pages.login_page import LoginPage
@@ -111,6 +112,7 @@ def _make_driver(elements: dict[tuple[str, str], list[Any]]) -> MagicMock:
 
     driver.find_element.side_effect = find_element
     driver.find_elements.side_effect = find_elements
+    driver.execute_script.return_value = False  # スクロールしても動かない（1 画面に収まる一覧）
     driver.current_url = "https://app.box.com/login"
     return driver
 
@@ -204,6 +206,27 @@ def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
         "comken.toolbox.browser.sites.box.pages.folder_page._POLL_INTERVAL_SECONDS",
         0,
     )
+    monkeypatch.setattr(folder_page_module, "_LIST_LOAD_TIMEOUT_SECONDS", 0)
+
+
+@pytest.fixture(autouse=True)
+def hovered(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """マウスを乗せた要素の記録（ActionChains は本物の WebElement しか受け付けないため）。"""
+    result: list[Any] = []
+
+    class _Actions:
+        def __init__(self, driver: Any) -> None:
+            pass
+
+        def move_to_element(self, element: Any) -> _Actions:
+            result.append(element)
+            return self
+
+        def perform(self) -> None:
+            pass
+
+    monkeypatch.setattr(folder_page_module, "ActionChains", _Actions)
+    return result
 
 
 class TestItemReading:
@@ -252,28 +275,77 @@ class TestItemReading:
 
         assert page.items() == []
 
-    def test_reads_items_that_load_while_scrolling(self, tmp_path):
-        """遅延読み込みで増えるので、末尾までスクロールして読み切る。"""
-        first = _row(_element("1.txt", "/file/1"))
-        second = _row(_element("2.txt", "/file/2"))
-        elements: dict[tuple[str, str], list[Any]] = {
-            _key(FolderPage.ROWS): [first],
-        }
+    @staticmethod
+    def _paged(tmp_path: Path, pages: list[list[list[Any]]]) -> tuple[FolderPage, dict[str, int]]:
+        """ページ → スクロール位置 → 見えている行、の一覧を持つ画面を作る。"""
+        elements: dict[tuple[str, str], list[Any]] = {}
         page, driver = _make_folder_page(tmp_path, elements)
+        position = {"page": 0, "scroll": 0}
+        previous_link, next_link = _mock_element(), _mock_element()
 
-        def _on_scroll(script: str, *args: Any) -> None:
-            # 末尾までスクロールすると次のページが読み込まれる
-            elements[_key(FolderPage.ROWS)] = [first, second]
+        def _draw() -> None:
+            elements[_key(FolderPage.ROWS)] = pages[position["page"]][position["scroll"]]
+            elements[_key(FolderPage.PREVIOUS_PAGE_LINK)] = (
+                [previous_link] if position["page"] > 0 else []
+            )
+            elements[_key(FolderPage.NEXT_PAGE_LINK)] = (
+                [next_link] if position["page"] < len(pages) - 1 else []
+            )
+            driver.current_url = f"https://app.box.com/folder/0?page={position['page'] + 1}"
 
-        driver.execute_script.side_effect = _on_scroll
+        def _turn(step: int) -> None:
+            position.update(page=position["page"] + step, scroll=0)
+            _draw()
 
-        items = page.items()
+        def _on_script(script: str, *args: Any) -> bool:
+            before = position["scroll"]
+            if script == folder_page_module._SCROLL_LIST_TOP_SCRIPT:
+                position["scroll"] = 0
+            else:
+                position["scroll"] = min(before + 1, len(pages[position["page"]]) - 1)
+            _draw()
+            return position["scroll"] > before
 
-        assert items == [
-            BoxItem(id="1", name="1.txt", kind="file"),
-            BoxItem(id="2", name="2.txt", kind="file"),
-        ]
-        assert driver.execute_script.called
+        previous_link.click.side_effect = lambda: _turn(-1)
+        next_link.click.side_effect = lambda: _turn(1)
+        driver.execute_script.side_effect = _on_script
+        _draw()
+        return page, position
+
+    def test_reads_rows_removed_while_scrolling_and_next_pages(self, tmp_path):
+        """スクロールで消える行も、次のページの行も、重複せずに返す。"""
+        rows = [_row(_element(f"{n}.txt", f"/file/{n}")) for n in range(1, 6)]
+        pages = [[rows[0:2], rows[1:3]], [rows[3:4], rows[4:5]]]
+        page, _ = self._paged(tmp_path, pages)
+
+        names = ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"]
+        assert [item.name for item in page.items()] == names
+        # 最後のページにいても、最初のページから読み直す
+        assert [item.name for item in page.items()] == names
+
+    def test_row_is_found_where_it_is_visible(self, tmp_path):
+        """行を操作するときは、その行が見えている位置で止まる。"""
+        rows = [_row(_element(f"{n}.txt", f"/file/{n}")) for n in range(1, 6)]
+        page, position = self._paged(tmp_path, [[rows[0:2], rows[2:3]], [rows[3:4], rows[4:5]]])
+
+        assert page._find_row(BoxItem(id="3", name="3.txt", kind="file")) is rows[2]
+        assert position == {"page": 0, "scroll": 1}
+
+    def test_waits_until_list_is_drawn(self, tmp_path, monkeypatch):
+        """一覧が描かれる前に、空のフォルダと判断しない。"""
+        monkeypatch.setattr(folder_page_module, "_LIST_LOAD_TIMEOUT_SECONDS", 30)
+        elements: dict[tuple[str, str], list[Any]] = {}
+
+        def _draw() -> None:
+            if clock.sleep_count == 10:
+                elements[_key(FolderPage.ROWS)] = [_row(_element("1.txt", "/file/1"))]
+
+        clock = _FakeClock(_draw)
+        monkeypatch.setattr(folder_page_module, "time", clock)
+        monkeypatch.setattr(folder_page_module, "_POLL_INTERVAL_SECONDS", 0.5)
+        page, _ = _make_folder_page(tmp_path, elements)
+
+        assert [item.name for item in page.items()] == ["1.txt"]
 
 
 class TestFolderPageFind:
@@ -386,69 +458,156 @@ class TestFolderPageUpload:
         # 入力欄へ何も送っていない（要素の探索すらしていない）
         assert driver.find_element.call_args_list == []
 
-    def test_sends_path_to_file_input(self, tmp_path):
-        """ファイル入力欄へパスを送る（ファイル選択ダイアログは開かない）。"""
-        source = tmp_path / "元データ.csv"
-        source.write_text("a,b\n", encoding="utf-8")
+    @staticmethod
+    def _page(
+        tmp_path: Path,
+        statuses: list[str],
+        existing: bool = False,
+        upload_button: bool = True,
+        accepts: bool = True,
+    ) -> tuple[FolderPage, MagicMock, MagicMock]:
+        """アップロードできる画面を作る。
+
+        Box と同じく、メニューを押す前に送ったファイルは無視する。送ったあとは、
+        一覧の状態が ``statuses`` の順に変わる（最後の状態のまま止まる）。
+        """
+        row = _row(_element("報告書.csv", "/file/123"))
+        menu_item = _element("ファイルをアップロード")
         file_input = _mock_element()
+        button = FolderPage.UPLOAD_BTN if upload_button else FolderPage.NEW_BTN
+        label = "アップロード" if upload_button else "新規"
         elements: dict[tuple[str, str], list[Any]] = {
-            _key(FolderPage.ROWS): [],
+            _key(FolderPage.ROWS): [row] if existing else [],
+            _key(button): [_element(label)],
+            _key(FolderPage.UPLOAD_MENU_ITEM): [menu_item],
             _key(FolderPage.FILE_INPUT): [file_input],
         }
+        page, driver = _make_folder_page(tmp_path, elements)
+        state = {"requested": False}
+
+        def _on_menu() -> None:
+            state["requested"] = accepts
+
+        def _on_script(script: str, *args: Any) -> Any:
+            if script == folder_page_module._FILE_DIALOG_REQUESTED_SCRIPT:
+                return state["requested"]
+            return None
+
+        class _UploadRow:
+            @property
+            def text(self) -> str:
+                status = statuses.pop(0) if len(statuses) > 1 else statuses[0]
+                if status.startswith("完了"):
+                    elements[_key(FolderPage.ROWS)] = [row]
+                return f"報告書.csv\n{status}"
 
         def _on_send(path: str) -> None:
-            elements[_key(FolderPage.ROWS)] = [_row(_element("元データ.csv", "/file/321"))]
+            if state["requested"]:
+                elements[_key(FolderPage.UPLOAD_ROWS)] = [_UploadRow()]
 
+        menu_item.click.side_effect = _on_menu
+        driver.execute_script.side_effect = _on_script
         file_input.send_keys.side_effect = _on_send
-        page, _ = _make_folder_page(tmp_path, elements)
+        return page, driver, file_input
+
+    @staticmethod
+    def _source(tmp_path: Path) -> Path:
+        source = tmp_path / "報告書.csv"
+        source.write_text("a,b\n", encoding="utf-8")
+        return source
+
+    @pytest.mark.parametrize("upload_button", [True, False])
+    def test_chooses_upload_menu_before_sending(self, tmp_path, upload_button):
+        """メニューを選んでからパスを送る。「アップロード」が無ければ「新規」から開く。"""
+        source = self._source(tmp_path)
+        page, _, file_input = self._page(tmp_path, ["完了"], upload_button=upload_button)
 
         result = page.upload(source)
 
         file_input.send_keys.assert_called_once_with(str(source.resolve()))
-        assert result == BoxItem(id="321", name="元データ.csv", kind="file")
-
-    def test_selects_new_version_when_same_name_exists(self, tmp_path):
-        """同名ファイルが既にあれば「新しいバージョン」を選ぶ。"""
-        source = tmp_path / "報告書.csv"
-        source.write_text("a,b\n", encoding="utf-8")
-        existing_link = _element("報告書.csv", "/file/123")
-        file_input = _mock_element()
-        new_version_button = _mock_element()
-        elements: dict[tuple[str, str], list[Any]] = {
-            _key(FolderPage.ROWS): [_row(existing_link)],
-            _key(FolderPage.FILE_INPUT): [file_input],
-            _key(FolderPage.UPLOAD_NEW_VERSION_BTN): [new_version_button],
-        }
-        page, driver = _make_folder_page(tmp_path, elements)
-
-        result = page.upload(source)
-
         assert result == BoxItem(id="123", name="報告書.csv", kind="file")
-        new_version_button.click.assert_called_once()
-        assert _key(FolderPage.UPLOAD_NEW_VERSION_BTN) in _looked_up(driver)
 
-    def test_does_not_ask_for_new_version_when_name_is_new(self, tmp_path):
-        """同名のファイルが無ければ、確認ダイアログは出さない。"""
-        source = tmp_path / "新しい.csv"
-        source.write_text("a,b\n", encoding="utf-8")
-        file_input = _mock_element()
-        new_version_button = _mock_element()
+    def test_overwrite_waits_until_box_says_completed(self, tmp_path):
+        """同名が既にあっても、一覧にあるだけでは終わりとせず「完了」まで待つ。"""
+        statuses = ["1.0 / 2.0 MB", "2.0 / 2.0 MB", "完了\n· バージョン2"]
+        page, _, _ = self._page(tmp_path, statuses, existing=True)
+
+        result = page.upload(self._source(tmp_path))
+
+        assert result.id == "123"
+        assert statuses == ["完了\n· バージョン2"]
+
+    def test_clears_previous_result_before_sending(self, tmp_path):
+        """前のアップロードの「完了」が残っていれば、画面を読み直してから送る。"""
+        page, driver, _ = self._page(tmp_path, ["完了"], existing=True)
+
+        page.upload(self._source(tmp_path))
+        driver.refresh.assert_not_called()
+        page.upload(self._source(tmp_path))
+
+        driver.refresh.assert_called_once()
+
+    def test_overwrite_raises_when_box_shows_error(self, tmp_path):
+        """上書きが失敗したら、元のファイルが一覧にあってもエラーにする。"""
+        page, _, _ = self._page(tmp_path, ["エラー: 権限がありません"], existing=True)
+
+        with pytest.raises(BrowserError, match="権限がありません"):
+            page.upload(self._source(tmp_path))
+
+    def test_raises_when_completion_is_not_shown(self, tmp_path, monkeypatch):
+        """「完了」が出ないまま時間切れになったらエラーにする。"""
+        monkeypatch.setattr(folder_page_module, "_UPLOAD_TIMEOUT_SECONDS", 0)
+        page, _, _ = self._page(tmp_path, ["1.0 / 2.0 MB"], existing=True)
+
+        with pytest.raises(BrowserError, match="完了を確認できません"):
+            page.upload(self._source(tmp_path))
+
+    def test_does_not_send_when_box_is_not_ready(self, tmp_path, monkeypatch):
+        """メニューを押しても Box が受け付けなければ、送らずにエラーにする。"""
+        monkeypatch.setattr(folder_page_module, "_UPLOAD_READY_TIMEOUT_SECONDS", 0)
+        page, _, file_input = self._page(tmp_path, ["完了"], accepts=False)
+
+        with pytest.raises(BrowserError, match="選べる状態"):
+            page.upload(self._source(tmp_path))
+
+        file_input.send_keys.assert_not_called()
+
+    def test_raises_when_folder_has_the_same_name(self, tmp_path):
+        """同名のフォルダがあれば、送る前にエラーにする。"""
+        page, driver, file_input = self._page(tmp_path, ["完了"])
+        driver.find_elements.side_effect = lambda by, value: (
+            [_row(_element("報告書.csv", "/folder/9"))]
+            if (by, value) == _key(FolderPage.ROWS)
+            else []
+        )
+
+        with pytest.raises(BrowserError, match=r"報告書\.csv"):
+            page.upload(self._source(tmp_path))
+
+        file_input.send_keys.assert_not_called()
+
+
+class TestFolderPageDelete:
+    """delete() — ゴミ箱へ移す。"""
+
+    def test_opens_row_menu_then_confirms(self, tmp_path, hovered):
+        """行にマウスを乗せて「…」→「ごみ箱」→確認の順に押す。"""
+        row = _row(_element("古い.txt", "/file/123"))
+        menu_item = _element("ごみ箱")
+        confirm = _mock_element()
         elements: dict[tuple[str, str], list[Any]] = {
-            _key(FolderPage.ROWS): [],
-            _key(FolderPage.FILE_INPUT): [file_input],
-            _key(FolderPage.UPLOAD_NEW_VERSION_BTN): [new_version_button],
+            _key(FolderPage.ROWS): [row],
+            _key(FolderPage.DELETE_MENU_ITEM): [menu_item],
+            _key(FolderPage.CONFIRM_DELETE_BTN): [confirm],
         }
+        page, _ = _make_folder_page(tmp_path, elements)
 
-        def _on_send(path: str) -> None:
-            elements[_key(FolderPage.ROWS)] = [_row(_element("新しい.csv", "/file/654"))]
+        page.delete("古い.txt")
 
-        file_input.send_keys.side_effect = _on_send
-        page, driver = _make_folder_page(tmp_path, elements)
-
-        page.upload(source)
-
-        new_version_button.click.assert_not_called()
-        assert _key(FolderPage.UPLOAD_NEW_VERSION_BTN) not in _looked_up(driver)
+        assert hovered == [row]
+        row.find_element.assert_called_once_with(*FolderPage.ROW_MORE_OPTIONS_BTN)
+        menu_item.click.assert_called_once()
+        confirm.click.assert_called_once()
 
 
 class TestFolderPageMove:
