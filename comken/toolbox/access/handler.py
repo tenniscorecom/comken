@@ -16,6 +16,7 @@ import win32com.client
 
 from comken.core.dates import now
 from comken.core.encoding import CP932, code_page
+from comken.core.files.atomic import clear_read_only
 from comken.core.files.base import FileBase
 from comken.core.files.ops import remove_local_copy, remove_stale_local_copies
 from comken.core.table import Table
@@ -112,6 +113,8 @@ class AccessDatabase(FileBase):
             self._working_path = self._local_copy_folder / f"database{self._path.suffix}"
             try:
                 shutil.copy2(self._path, self._working_path)
+                # 読み取り専用の元を写したままだと、後から消せない（Windows は unlink できない）
+                clear_read_only(self._working_path)
             except Exception as e:
                 remove_local_copy(self._local_copy_folder)
                 self._local_copy_folder = None

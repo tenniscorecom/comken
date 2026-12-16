@@ -5,6 +5,7 @@
 何も消さないことを確認する。
 """
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -106,3 +107,68 @@ class TestDeleteFiles:
 
         with pytest.raises(FileNotFoundError):
             delete_files([path], missing_ok=False)
+
+    def test_single_string_raises_type_error(self, tmp_path: Path) -> None:
+        """文字列を1つだけ渡したら TypeError（1文字ずつパスにしない）。"""
+        path = tmp_path / "a.txt"
+        path.write_text("data", encoding="utf-8")
+
+        with pytest.raises(TypeError):
+            delete_files(str(path))
+
+        assert path.exists()
+
+    def test_single_path_raises_type_error(self, tmp_path: Path) -> None:
+        """Path を1つだけ渡したら TypeError。"""
+        path = tmp_path / "a.txt"
+        path.write_text("data", encoding="utf-8")
+
+        with pytest.raises(TypeError):
+            delete_files(path)  # type: ignore[arg-type]
+
+        assert path.exists()
+
+    def test_missing_ok_false_deletes_the_others_before_raising(self, tmp_path: Path) -> None:
+        """missing_ok=False でファイルが無くても、残りは消してから FileNotFoundError。"""
+        missing = tmp_path / "missing.txt"
+        present = tmp_path / "present.txt"
+        present.write_text("data", encoding="utf-8")
+
+        with pytest.raises(FileNotFoundError):
+            delete_files([missing, present], missing_ok=False)
+
+        assert not present.exists()
+
+    def test_missing_and_undeletable_reports_file_deletion_error(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """消せなかったもの（使用中）と無いものが混ざったら FileDeletionError を出す。"""
+        missing = tmp_path / "missing.txt"
+        locked = tmp_path / "locked.txt"
+        locked.write_text("data", encoding="utf-8")
+
+        real_unlink = Path.unlink
+
+        def fake_unlink(self, *args, **kwargs):
+            if str(self) == str(locked):
+                raise PermissionError("別のプロセスが使用中です")
+            return real_unlink(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", fake_unlink)
+
+        with pytest.raises(FileDeletionError) as excinfo:
+            delete_files([missing, locked], missing_ok=False)
+
+        assert excinfo.value.remaining == [locked]
+
+    def test_missing_file_is_logged_as_error(self, tmp_path: Path, caplog) -> None:
+        """missing_ok=False でファイルが無かったときは ERROR ログに残す。"""
+        missing = tmp_path / "missing.txt"
+
+        with (
+            caplog.at_level(logging.ERROR, logger="comken.core.files.ops"),
+            pytest.raises(FileNotFoundError),
+        ):
+            delete_files([missing], missing_ok=False)
+
+        assert "missing.txt" in caplog.text

@@ -1219,7 +1219,7 @@ class TestCleanupStaleTmp:
 
         target = tmp_path / "config.pyi"
         # ``atomic_write`` の命名規則 ``~{stem}.{hex}{suffix}`` に合わせた残骸
-        stale = tmp_path / "~config.deadbeef.pyi"
+        stale = tmp_path / f"~config.{'deadbeef' * 4}.pyi"
         stale.write_text("残骸", encoding="utf-8")
         os.utime(stale, (0, 0))  # 大昔の更新日時にする
         fresh = tmp_path / "~config.cafef00d.pyi"
@@ -1256,7 +1256,7 @@ class TestCleanupStaleTmp:
             "from comken.core.config import Config\nCONFIG = Config()\n", encoding="utf-8"
         )
         # ``atomic_write`` の命名規則 ``~{stem}.{hex}{suffix}`` に合わせた残骸
-        stale = tmp_path / "src" / "~config.deadbeef.pyi"
+        stale = tmp_path / "src" / f"~config.{'deadbeef' * 4}.pyi"
         stale.write_text("残骸", encoding="utf-8")
         os.utime(stale, (0, 0))
 
@@ -1278,7 +1278,7 @@ class TestCleanupStaleTmp:
 
         target = tmp_path / "data.csv"
         # ``atomic_write`` の命名規則 ``~{stem}.{hex}{suffix}`` のダミー残骸を置く
-        orphan = tmp_path / "~data.deadbeef.csv"
+        orphan = tmp_path / f"~data.{'deadbeef' * 4}.csv"
         orphan.write_text("前回クラッシュ時の残骸", encoding="utf-8")
         os.utime(orphan, (0, 0))  # 大昔の mtime にする
 

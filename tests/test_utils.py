@@ -6,9 +6,12 @@ utils モジュールのテスト。
 """
 
 import datetime
+import logging
 import os
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -19,12 +22,14 @@ from comken import dry_run
 from comken.core.dates import now, parse_cell_date, today
 from comken.core.dates.parse import date_in_name, dates_in_name
 from comken.core.files import (
+    atomic_write,
     copy_file,
     delete_file,
     find_dated_file,
+    local_copy,
     move_file,
 )
-from comken.core.files.ops import copy_to_local_if_large, project_dir
+from comken.core.files.ops import cleanup_stale_tmp, copy_to_local_if_large, project_dir
 from comken.core.table import Table
 from comken.core.table.diff import diff_row, index_by_key
 from comken.core.text import (
@@ -40,6 +45,32 @@ from comken.toolbox.browser.download import DownloadDir
 from comken.toolbox.windows import Paths
 
 _ROOT = Path(__file__).resolve().parent.parent
+
+
+def _patch_replace_error(src: Path, winerror: int, message: str):
+    """1回目の ``replace`` だけを指定の winerror で失敗させるパッチを返す。
+
+    2回目以降（自分自身への replaceなど）は本物の動作に戻す。
+    Windows の実機では、別のドライブへ ``os.replace`` すると winerror 17 になる。
+    テストでは実際に別のドライブを持ってはいないため、このエラーを作って
+    同じ動きを確認する。
+    """
+
+    real_replace = Path.replace
+    state = {"count": 0}
+
+    def fake_replace(self, other):
+        state["count"] += 1
+        if state["count"] == 1:
+            raise OSError(18, message, str(self), winerror)
+        return real_replace(self, other)
+
+    return patch.object(type(src), "replace", fake_replace)
+
+
+def _patch_cross_drive_move(src: Path):
+    """別ドライブへの移動（winerror 17）を再現するパッチを返す。"""
+    return _patch_replace_error(src, 17, "別のドライブへ移動できません")
 
 
 class TestClock:
@@ -352,7 +383,7 @@ class TestMoveFile:
         target.write_text("old", encoding="utf-8")
 
         with (
-            patch.object(type(src), "replace", side_effect=OSError),
+            _patch_cross_drive_move(src),
             patch("comken.core.files.ops.shutil.copy2", side_effect=OSError("copy failed")),
             pytest.raises(OSError, match="copy failed"),
         ):
@@ -361,6 +392,101 @@ class TestMoveFile:
         assert src.read_text(encoding="utf-8") == "new"
         assert target.read_text(encoding="utf-8") == "old"
         assert list(target.parent.glob(f".{target.name}.*.tmp")) == []
+        # 一時ファイルへ書いてから置き換えるので、残骸も残さない
+        assert list(target.parent.glob("~report*.xlsx")) == []
+
+    def test_raises_when_source_is_missing(self, tmp_path):
+        """移動元が無いときは、移動先のフォルダを作らずに FileNotFoundError。"""
+        src = tmp_path / "missing.xlsx"
+        target = tmp_path / "out" / "report.xlsx"
+
+        with pytest.raises(FileNotFoundError):
+            move_file(src, target)
+
+        assert not (tmp_path / "out").exists()
+
+    def test_other_errors_are_not_treated_as_cross_drive(self, tmp_path):
+        """winerror 17 以外の失敗は、コピーせずにそのまま上げる。"""
+        src = tmp_path / "report.xlsx"
+        src.write_text("data", encoding="utf-8")
+        target = tmp_path / "out" / "report.xlsx"
+
+        with (
+            _patch_replace_error(src, 13, "他のプロセスが使用中"),
+            pytest.raises(OSError, match="他のプロセスが使用中"),
+        ):
+            move_file(src, target)
+
+        assert src.exists()
+        assert not target.exists()
+
+    def test_copies_when_moving_across_drives(self, tmp_path):
+        """別ドライブへの移動では、コピーしてから元を消す。"""
+        src = tmp_path / "report.xlsx"
+        src.write_text("data", encoding="utf-8")
+        target = tmp_path / "out" / "report.xlsx"
+
+        with _patch_cross_drive_move(src):
+            result = move_file(src, target)
+
+        assert result == target
+        assert target.read_text(encoding="utf-8") == "data"
+        assert not src.exists()
+
+    def test_cross_drive_move_deletes_read_only_source(self, tmp_path):
+        """別ドライブへ移動するとき、読み取り専用の元も消せる。"""
+        src = tmp_path / "report.xlsx"
+        src.write_text("data", encoding="utf-8")
+        src.chmod(stat.S_IREAD)
+        target = tmp_path / "out" / "report.xlsx"
+
+        try:
+            with _patch_cross_drive_move(src):
+                result = move_file(src, target)
+        finally:
+            if src.exists():
+                src.chmod(stat.S_IWRITE)
+
+        assert result == target
+        assert target.read_text(encoding="utf-8") == "data"
+        assert not src.exists()
+
+    def test_case_only_name_change_renames_the_file(self, tmp_path):
+        """同じフォルダの中で大文字小文字だけが違う名前への変更なら、名前を変える。"""
+        src = tmp_path / "Report.xlsx"
+        src.write_text("data", encoding="utf-8")
+
+        result = move_file(src, tmp_path / "report.xlsx")
+
+        assert result == tmp_path / "report.xlsx"
+        # Windows は大文字小文字を区別しないので、フォルダの中身を確かめる
+        assert [p.name for p in tmp_path.iterdir()] == ["report.xlsx"]
+
+    def test_target_without_extension_is_rejected(self, tmp_path):
+        """移動先に拡張子が無く元にはあるとき、フォルダのつもりと見て止める。"""
+        src = tmp_path / "report.xlsx"
+        src.write_text("data", encoding="utf-8")
+        dst = tmp_path / "out"
+
+        with pytest.raises(FileNotFoundError) as excinfo:
+            move_file(src, dst)
+
+        message = str(excinfo.value)
+        assert str(dst) in message
+        assert "フォルダ" in message
+        assert "拡張子" in message
+        assert not dst.exists()
+
+    def test_dry_run_also_rejects_folder_like_target(self, tmp_path):
+        """dry-run でも、フォルダのつもりの移動先は止める。"""
+        src = tmp_path / "report.xlsx"
+        src.write_text("data", encoding="utf-8")
+        dst = tmp_path / "out"
+
+        with dry_run(), pytest.raises(FileNotFoundError):
+            move_file(src, dst)
+
+        assert not dst.exists()
 
 
 class TestCopyFile:
@@ -398,6 +524,67 @@ class TestCopyFile:
 
         assert result == src
         assert src.read_text(encoding="utf-8") == "data"
+
+    def test_raises_when_source_is_missing(self, tmp_path):
+        """コピー元が無いときは、コピー先のフォルダを作らずに FileNotFoundError。"""
+        src = tmp_path / "missing.xlsx"
+        target = tmp_path / "out" / "report.xlsx"
+
+        with pytest.raises(FileNotFoundError):
+            copy_file(src, target)
+
+        assert not (tmp_path / "out").exists()
+
+    def test_copy_failure_keeps_the_previous_content(self, tmp_path):
+        """コピーが途中で失敗しても、コピー先の前の内容が残る。"""
+        src = tmp_path / "report.xlsx"
+        src.write_text("new", encoding="utf-8")
+        target = tmp_path / "out" / "report.xlsx"
+        target.parent.mkdir()
+        target.write_text("old", encoding="utf-8")
+
+        def fake_copy2(_src_path, dst_path, **_kwargs):
+            Path(dst_path).write_text("途中まで", encoding="utf-8")
+            raise OSError("copy failed")
+
+        with (
+            patch("comken.core.files.ops.shutil.copy2", fake_copy2),
+            pytest.raises(OSError, match="copy failed"),
+        ):
+            copy_file(src, target)
+
+        assert target.read_text(encoding="utf-8") == "old"
+        assert list(target.parent.glob("~report*.xlsx")) == []
+
+    def test_target_without_extension_is_rejected(self, tmp_path):
+        """コピー先に拡張子が無く元にはあるとき、フォルダのつもりと見て止める。"""
+        src = tmp_path / "report.xlsx"
+        src.write_text("data", encoding="utf-8")
+        dst = tmp_path / "backup"
+
+        with pytest.raises(FileNotFoundError) as excinfo:
+            copy_file(src, dst)
+
+        message = str(excinfo.value)
+        assert str(dst) in message
+        assert "フォルダ" in message
+        assert "拡張子" in message
+        assert not dst.exists()
+
+
+class TestCopyAndMoveInDryRun:
+    def test_following_steps_run_to_the_end(self, tmp_path):
+        """前の手順が作るはずのファイルが無くても、dry-run は最後まで流れる。"""
+        src = tmp_path / "report.xlsx"
+        src.write_text("data", encoding="utf-8")
+
+        with dry_run():
+            copied = copy_file(src, tmp_path / "work" / "report.xlsx")
+            moved = move_file(copied, tmp_path / "sent" / "report.xlsx")
+            result = copy_file(moved, tmp_path / "backup" / "report.xlsx")
+
+        assert result == tmp_path / "backup" / "report.xlsx"
+        assert list(tmp_path.iterdir()) == [src]
 
 
 class TestDeleteFile:
@@ -437,6 +624,16 @@ class TestDeleteFile:
 
         assert target.exists()  # dry-run では消えない
         assert target.read_text(encoding="utf-8") == "data"
+
+    def test_missing_ok_true_logs_that_there_was_nothing_to_delete(self, tmp_path, caplog):
+        """missing_ok=True で対象が無かったときは「削除しました」と書かない。"""
+        missing = tmp_path / "ghost.xlsx"
+
+        with caplog.at_level(logging.INFO, logger="comken.core.files.ops"):
+            delete_file(missing, missing_ok=True)
+
+        assert "ファイルを削除しました" not in caplog.text
+        assert "見つかりません" in caplog.text
 
 
 class TestCopyToLocalIfLarge:
@@ -539,6 +736,149 @@ class TestCopyToLocalIfLarge:
                 copy_to_local_if_large(src, threshold_mb=1)
 
         assert not reserved.exists()
+
+    def test_clears_read_only_on_the_copy(self, tmp_path):
+        """読み取り専用の元を写したコピーは、後から消せるようにしておく。"""
+        src = tmp_path / "big.xlsx"
+        src.write_bytes(b"x" * (2 * 1024 * 1024))
+        src.chmod(stat.S_IREAD)
+        working = None
+
+        try:
+            working, tmp = copy_to_local_if_large(src, threshold_mb=1)
+            assert working.stat().st_mode & stat.S_IWRITE
+            assert tmp == working
+        finally:
+            src.chmod(stat.S_IWRITE)
+            if working is not None:
+                # 検証後に残さない（読み取り専用だと消せないため）
+                working.chmod(stat.S_IWRITE)
+                working.unlink(missing_ok=True)
+
+
+class TestAtomicWrite:
+    """atomic_write() のテスト。"""
+
+    def test_removes_a_read_only_temp_file(self, tmp_path):
+        """一時ファイルが読み取り専用でも、後片付けで消せる。
+
+        Windows では読み取り専用のファイルは消せないため、消す前に
+        読み取り専用の属性を外す。属性を外さないと、残骸が残る。
+        """
+        target = tmp_path / "data.csv"
+
+        with pytest.raises(RuntimeError), atomic_write(target) as tmp:
+            tmp.write_text("途中", encoding="utf-8")
+            tmp.chmod(stat.S_IREAD)
+            raise RuntimeError("書き込み中に失敗")
+
+        assert list(tmp_path.glob("~data*.csv")) == []
+
+
+class TestLocalCopy:
+    """local_copy() のテスト。"""
+
+    def test_temp_file_name_starts_with_comken_copy(self, tmp_path):
+        """一時コピーの名前は comken_copy_ で始まる（残骸を見分けるため）。"""
+        src = tmp_path / "data.csv"
+        src.write_text("data", encoding="utf-8")
+
+        with local_copy(src) as tmp:
+            assert tmp.name.startswith("comken_copy_")
+            assert tmp.read_text(encoding="utf-8") == "data"
+
+    def test_clears_read_only_on_the_copy(self, tmp_path):
+        """読み取り専用の元を写したコピーは、後から消せるようにしておく。"""
+        src = tmp_path / "data.csv"
+        src.write_text("data", encoding="utf-8")
+        src.chmod(stat.S_IREAD)
+        copied = None
+
+        try:
+            with local_copy(src) as tmp:
+                copied = tmp
+                assert tmp.stat().st_mode & stat.S_IWRITE
+        finally:
+            src.chmod(stat.S_IWRITE)
+            if copied is not None and copied.exists():
+                copied.chmod(stat.S_IWRITE)
+                copied.unlink(missing_ok=True)
+
+    def test_cleanup_failure_does_not_hide_the_original_error(self, tmp_path, monkeypatch):
+        """後片付けで消せなくても、with の中で起きたエラーはそのまま出す。"""
+        src = tmp_path / "data.csv"
+        src.write_text("data", encoding="utf-8")
+        monkeypatch.setattr("comken.core.files.ops.LOCAL_COPY_RELEASE_TIMEOUT_SECONDS", 0.2)
+        monkeypatch.setattr("comken.core.files.ops.LOCAL_COPY_RELEASE_INTERVAL_SECONDS", 0.05)
+
+        temp_dir = Path(tempfile.gettempdir()).resolve()
+        real_unlink = Path.unlink
+
+        def fake_unlink(self, *args, **kwargs):
+            if self.parent.resolve() == temp_dir:
+                raise PermissionError("別のプロセスが使用中です")
+            return real_unlink(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", fake_unlink)
+
+        with pytest.raises(RuntimeError, match="元のエラー"), local_copy(src):
+            raise RuntimeError("元のエラー")
+
+
+class TestCleanupStaleTmp:
+    """cleanup_stale_tmp() のテスト。"""
+
+    def test_keeps_files_that_are_not_temporary(self, tmp_path):
+        """一時ファイルの形じゃないファイル（~売上.控え.csv）は消さない。"""
+        target = tmp_path / "売上.csv"
+        keep = tmp_path / "~売上.控え.csv"
+        keep.write_text("人のファイル", encoding="utf-8")
+        os.utime(keep, (0, 0))
+
+        cleanup_stale_tmp(target)
+
+        assert keep.exists()
+
+    def test_keeps_a_file_with_a_date_in_the_name(self, tmp_path):
+        """日付8桁は16進としても読めるが、人のファイルなので消さない。"""
+        keep = tmp_path / "~売上.20261216.csv"
+        keep.write_text("人のファイル", encoding="utf-8")
+        os.utime(keep, (0, 0))
+
+        cleanup_stale_tmp(tmp_path / "売上.csv")
+
+        assert keep.exists()
+
+    def test_removes_the_orphan_of_the_current_naming(self, tmp_path):
+        """atomic_write の命名（~{stem}.{32桁の16進}{suffix}）の残骸は消える。"""
+        target = tmp_path / "売上.csv"
+        orphan = tmp_path / f"~売上.{'a' * 32}.csv"
+        orphan.write_text("残骸", encoding="utf-8")
+        os.utime(orphan, (0, 0))
+
+        cleanup_stale_tmp(target)
+
+        assert not orphan.exists()
+
+    def test_brackets_in_the_name_are_treated_as_characters(self, tmp_path):
+        """ファイル名に [] があっても、残骸を拾い、人のファイルは消さない。
+
+        glob の ``[]`` は「文字の集合」の意味になるため、そのままでは
+        ``~data[2024].<乱数>.csv`` のような残骸を拾えない。
+        """
+        target = tmp_path / "data[2024].csv"
+        orphan = tmp_path / f"~data[2024].{'b' * 32}.csv"
+        orphan.write_text("残骸", encoding="utf-8")
+        os.utime(orphan, (0, 0))
+        # glob の [2024] にマッチしてしまう人のファイル
+        other = tmp_path / "~data2.cccc.csv"
+        other.write_text("人のファイル", encoding="utf-8")
+        os.utime(other, (0, 0))
+
+        cleanup_stale_tmp(target)
+
+        assert not orphan.exists()
+        assert other.exists()
 
 
 class TestDownloadDir:
@@ -1337,3 +1677,56 @@ class TestProjectDir:
 
         assert result.is_absolute()
         assert result == tmp_path.resolve()
+
+    def test_relative_path_in_a_subfolder_returns_that_folder(self, tmp_path, monkeypatch):
+        """相対パスで起動されたら、カレントを基準に解決したフォルダを返す。"""
+        script = tmp_path / "src" / "run.py"
+        script.parent.mkdir()
+        script.touch()
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "argv", ["src/run.py"])
+
+        assert project_dir() == (tmp_path / "src").resolve()
+
+    def test_relative_path_without_the_file_returns_the_current_directory(
+        self, tmp_path, monkeypatch
+    ):
+        """相対パスのファイルが見つからないときは、カレントを返す。"""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "argv", ["run.py"])
+
+        assert project_dir() == tmp_path.resolve()
+
+    def test_python_dash_m_module_returns_the_current_directory(self, tmp_path):
+        """``python -m src.run`` で動かしたら、パッケージの中ではなくカレントを返す。
+
+        ``__main__.py`` という名前でなかったため、``-m`` であることに
+        気づけないと、パッケージのフォルダを返してしまう。
+        """
+        package = tmp_path / "pkgroot" / "src"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "run.py").write_text(
+            "from comken.core.files.ops import project_dir\nprint(project_dir())\n",
+            encoding="utf-8",
+        )
+        work = tmp_path / "work"
+        work.mkdir()
+        env = {
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join([str(tmp_path / "pkgroot"), str(_ROOT)]),
+            "PYTHONIOENCODING": "utf-8",
+        }
+
+        result = subprocess.run(
+            [sys.executable, "-m", "src.run"],
+            cwd=work,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            check=False,
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert Path(result.stdout.strip()).resolve() == work.resolve()

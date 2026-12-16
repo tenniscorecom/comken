@@ -3,6 +3,7 @@
 import inspect
 import logging
 import os
+import stat
 import threading
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -662,6 +663,31 @@ class TestAccessDatabase:
 
 
 class TestAccessLocalCopyCleanup:
+    def test_local_copy_of_read_only_source_is_writable(self, tmp_path):
+        """読み取り専用の元を写したローカルコピーは、後から消せるようにする。"""
+        path = tmp_path / "顧客.accdb"
+        path.write_bytes(b"database")
+        path.chmod(stat.S_IREAD)
+        access = MagicMock()
+        opened_path = None
+
+        try:
+            with (
+                patch(
+                    "comken.toolbox.access.handler.win32com.client.DispatchEx",
+                    return_value=access,
+                ),
+                AccessDatabase(path),
+            ):
+                opened_path = Path(access.OpenCurrentDatabase.call_args.args[0])
+                assert opened_path.stat().st_mode & stat.S_IWRITE
+        finally:
+            path.chmod(stat.S_IWRITE)
+            if opened_path is not None and opened_path.exists():
+                # 検証後に残さない（読み取り専用だと消せないため）
+                opened_path.chmod(stat.S_IWRITE)
+                opened_path.unlink(missing_ok=True)
+
     def test_waits_until_access_releases_local_copy(self, tmp_path):
         path = tmp_path / "顧客.accdb"
         path.write_bytes(b"database")

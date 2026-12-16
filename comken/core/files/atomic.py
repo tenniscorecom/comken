@@ -8,6 +8,7 @@
 """
 
 import logging
+import stat
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -60,10 +61,37 @@ def atomic_write(path: str | Path) -> Iterator[Path]:
             raise FileNotWritableError(target) from e
     except BaseException:
         try:
-            tmp_path.unlink(missing_ok=True)
+            _remove_temp_file(tmp_path)
         except OSError as e:
             logger.warning("一時ファイルを削除できませんでした: %s（%s）", tmp_path, e)
         raise
+
+
+def _remove_temp_file(tmp_path: Path) -> None:
+    """一時ファイルを消す。読み取り専用でも消せるようにしてから消す。
+
+    ``shutil.copy2`` は元の読み取り専用をそのまま写す。Windows では
+    読み取り専用のファイルは **消せない**（PermissionError）ため、
+    消す前に読み取り専用の属性を外す。
+    """
+    if tmp_path.exists():
+        clear_read_only(tmp_path)
+    tmp_path.unlink(missing_ok=True)
+
+
+def clear_read_only(path: Path) -> None:
+    """読み取り専用の属性を外す（内部用）。
+
+    Windows では、読み取り専用のファイルは **名前を変える（rename）ことはできる**が、
+    **消す（unlink）ことはできない**。コピーしたファイルが読み取り専用のまま
+    残ると、後始末（削除）でエラーになるため、削除する前にこの関数を使う。
+
+    利用者が呼ぶものではないので ``__all__`` には入れない。
+
+    Args:
+        path: 読み取り専用の属性を外すファイルのパス。
+    """
+    path.chmod(stat.S_IWRITE)
 
 
 def _new_temp_name(target: Path) -> Path:

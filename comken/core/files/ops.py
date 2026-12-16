@@ -1,7 +1,9 @@
 """comken/core/files/ops.py — ファイルのコピー・移動、置き場所の取得、一時ファイル管理。"""
 
+import glob
 import logging
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -10,6 +12,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from comken.core.files.atomic import atomic_write, clear_read_only
 from comken.core.text import strip_wrapping_quotes
 from comken.core.timer import measure
 from comken.core.wait import wait_until
@@ -24,9 +27,19 @@ LOCAL_COPY_RELEASE_TIMEOUT_SECONDS = 10.0
 LOCAL_COPY_RELEASE_INTERVAL_SECONDS = 0.5
 # Excel の作業コピーの名前の頭。消せずに残ったものを、comken のものと見分けて片付けるため
 EXCEL_WORKING_COPY_PREFIX = "comken_excel_"
+# local_copy() の一時コピーの名前の頭。Excel の作業コピーと同じ扱い（古い残りを片付ける）
+LOCAL_COPY_PREFIX = "comken_copy_"
 # これより古いローカルコピーは、終わった実行の残骸とみなして消す。
 # 同時に動いている別の実行のコピーを消さないよう、1日空ける
 STALE_LOCAL_COPY_SECONDS = 24 * 60 * 60
+# Windows: 別のドライブへ移動しようとしたときのエラーコード（winerror）。
+# os.replace は同一ドライブでしか使えないため、このときだけコピーへ切り替える
+CROSS_DEVICE_WINERROR = 17
+# atomic_write が一時ファイル名に入れる乱数（uuid4().hex = 32桁の16進）に合う glob。
+# 桁数まで決めるのは、日付8桁なども16進として読めるため（~売上.20261216.csv は人のファイル）
+TEMP_NAME_HEX_GLOB = "[0-9a-f]" * 32
+# 旧命名（{name}.{pid}.tmp / {name}.{hex}.tmp）の間の部分。桁数は決まっていない
+OLD_TEMP_NAME_PATTERN = re.compile(r"[0-9a-f]+")
 
 
 def project_dir() -> Path:
@@ -48,11 +61,12 @@ def project_dir() -> Path:
 
     ``sys.argv[0]`` が想定外の値になるケースのフォールバック:
     - ``sys.argv[0] == ""`` : 対話実行（REPL）。``Path.cwd()`` を返す
+    - 相対パスで起動した: カレントを基準に絶対パスへ直し、そのファイルがあれば
+      その親フォルダを返す。無ければ ``Path.cwd()`` を返す
     - ``python -m パッケージ名`` で起動した: ``Path.cwd()`` を返す。このとき
-      ``sys.argv[0]`` には、そのパッケージの ``__main__.py`` の絶対パスが入る
-      （``-m`` のときの ``__main__.__spec__`` が ``None`` でないことで見分ける）。
-      見分けないと、パッケージ自身のフォルダ（comken なら共有サーバー上）を返し、
-      ``config.ini`` や ``logs/`` をそこに探しに行ってしまう
+      ``sys.argv[0]`` には、実行されたファイル（``__main__.py`` とは限らない）の
+      絶対パスが入る。見分けないと、パッケージ自身のフォルダ（comken なら共有
+      サーバー上）を返し、``config.ini`` や ``logs/`` をそこに探しに行ってしまう
     - ``sys.argv[0]`` が解決できない: ``Path.cwd()`` を返す
 
     Returns:
@@ -66,10 +80,13 @@ def project_dir() -> Path:
         return Path.cwd()
     script_path = Path(argv0)
     if not script_path.is_absolute():
-        # 相対パスのまま渡されたときは、どこを基準にするか決められないのでカレントにする
-        return Path.cwd()
-    if script_path.name == "__main__.py" and getattr(sys.modules.get("__main__"), "__spec__", None):
-        # `python -m パッケージ名` で起動した。argv[0] はそのパッケージの __main__.py の
+        # 相対パスのまま渡されたときは、カレントを基準に直す。
+        # ファイルが見つからないときは基準が決められないのでカレントを返す
+        script_path = Path.cwd() / script_path
+        if not script_path.is_file():
+            return Path.cwd()
+    if _is_started_with_module(script_path):
+        # `python -m パッケージ名` で起動した。argv[0] は実行されたファイルの
         # 絶対パスなので、そのまま親を返すとパッケージの中を指してしまう
         return Path.cwd()
     try:
@@ -77,6 +94,31 @@ def project_dir() -> Path:
     except OSError:
         # ファイルが存在しないなどで resolve できないときもフォールバック
         return Path.cwd()
+
+
+def _is_started_with_module(script_path: Path) -> bool:
+    """``python -m パッケージ名`` で起動したかどうかを返す。
+
+    ``__main__`` モジュールの ``__spec__.origin``（実際に実行されたファイル）が
+    ``sys.argv[0]`` と同じファイルなら、``-m`` で起動したことになる。
+    ファイル名 ``__main__.py`` だけで判定すると、``python -m src.run`` のように
+    ``__main__.py`` を含まない実行を見分けられない。
+    """
+    spec = getattr(sys.modules.get("__main__"), "__spec__", None)
+    origin = getattr(spec, "origin", None)
+    if not origin:
+        # スクリプトをそのまま実行したときは __spec__ が None になる
+        return False
+    return _is_same_path(Path(origin), script_path)
+
+
+def _is_same_path(left: Path, right: Path) -> bool:
+    """2つのパスが同じファイルを指すかどうかを返す（大文字小文字は区別しない）。"""
+    try:
+        return os.path.normcase(str(left.resolve())) == os.path.normcase(str(right.resolve()))
+    except OSError:
+        # 解決できないパスは同じファイルとは見なさない
+        return False
 
 
 @measure
@@ -90,7 +132,7 @@ def copy_to_local_if_large(path: str | Path, threshold_mb: float) -> tuple[Path,
 
     返り値は ``(working_path, tmp_path_or_None)``。第2要素が ``None`` 以外の
     ときは呼び出し側がローカルコピーの所有者となり、不要になったら
-    ``tmp_path.unlink(missing_ok=True)`` で削除する。
+    ``remove_local_copy(tmp_path)`` で削除する。
     ``local_copy`` のような ``with`` ブロックでの自動削除はしない
     （openpyxl / win32com は ``close()`` までパスを保持する必要があるため、
     スコープがクラス側に寄る）。
@@ -121,8 +163,12 @@ def copy_to_local_if_large(path: str | Path, threshold_mb: float) -> tuple[Path,
     tmp_path = new_excel_working_copy_path(src.suffix)
     try:
         shutil.copy2(src, tmp_path)
+        # 読み取り専用の元を写したままだと、後から消せない（Windows は unlink できない）
+        clear_read_only(tmp_path)
     except Exception:
         try:
+            if tmp_path.exists():
+                clear_read_only(tmp_path)
             tmp_path.unlink(missing_ok=True)
         except OSError:
             logger.debug(
@@ -148,15 +194,35 @@ def local_copy(path: str | Path) -> Iterator[Path]:
         ローカルのテンポラリファイルパス（Path）。
     """
     src = Path(path)
-    # NOTE: 呼び出し側がパスから開くため、名前を確保して即座に閉じる。
-    tmp = tempfile.NamedTemporaryFile(suffix=src.suffix, delete=False)  # noqa: SIM115 — withで包むと閉じた瞬間に削除されるため使わない
-    tmp_path = Path(tmp.name)
-    tmp.close()
+    tmp_path = _new_local_copy_path(src.suffix, LOCAL_COPY_PREFIX)
     try:
         shutil.copy2(src, tmp_path)
+        # 読み取り専用の元を写したままだと、後から消せない（Windows は unlink できない）
+        clear_read_only(tmp_path)
         yield tmp_path
     finally:
-        tmp_path.unlink(missing_ok=True)
+        # 消せなかったときは remove_local_copy が警告に留める。
+        # ここで例外を投げると、with の中で起きた本来のエラーを覆い隠してしまう
+        remove_local_copy(tmp_path)
+
+
+def _new_local_copy_path(suffix: str, prefix: str) -> Path:
+    """ローカルコピー用の空ファイルを一時フォルダに作り、そのパスを返す（内部用）。
+
+    名前は ``prefix`` で始める。消せずに残ったものを見分けて片付けられるようにするため。
+    作る前に、前回までの実行で残った古いコピーを片付ける。
+
+    利用者が呼ぶものではないので ``__all__`` には入れない。
+
+    Args:
+        suffix: コピーの拡張子（例: ``.xlsx``）。
+        prefix: コピーの名前の頭（例: ``comken_excel_``）。
+    """
+    remove_stale_local_copies(prefix)
+    # クラス側に open できる名前（パス）が必要なので、名前だけ確保してすぐ閉じる
+    fd, name = tempfile.mkstemp(prefix=prefix, suffix=suffix)
+    os.close(fd)
+    return Path(name)
 
 
 def new_excel_working_copy_path(suffix: str) -> Path:
@@ -170,11 +236,7 @@ def new_excel_working_copy_path(suffix: str) -> Path:
     Args:
         suffix: 作業コピーの拡張子（例: ``.xlsx``）。
     """
-    remove_stale_local_copies(EXCEL_WORKING_COPY_PREFIX)
-    # クラス側に open できる名前（パス）が必要なので、名前だけ確保してすぐ閉じる
-    fd, name = tempfile.mkstemp(prefix=EXCEL_WORKING_COPY_PREFIX, suffix=suffix)
-    os.close(fd)
-    return Path(name)
+    return _new_local_copy_path(suffix, EXCEL_WORKING_COPY_PREFIX)
 
 
 def remove_stale_local_copies(prefix: str) -> None:
@@ -259,10 +321,57 @@ def _resolve_target(src: Path, dst: Path) -> Path:
     return dst / src.name if dst.is_dir() else dst
 
 
-def _is_same_existing_file(src: Path, target: Path) -> bool:
-    """target の親フォルダを作成した上で、src と target が同一ファイルかを返す。"""
-    target.parent.mkdir(parents=True, exist_ok=True)
+def _is_same_file(src: Path, target: Path) -> bool:
+    """src と target が同じファイルかを返す（フォルダは作らない）。"""
     return target.exists() and src.samefile(target)
+
+
+def _create_target_folder(target: Path) -> None:
+    """移動先・コピー先の親フォルダを作る（既にあれば何もしない）。"""
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+
+def _check_target_name(src: Path, target: Path, operation: str) -> None:
+    """移動先・コピー先が「フォルダのつもり」の指定なら止まる。
+
+    移動先がまだ無く、移動先に拡張子が無く、元の名前には拡張子があるとき、
+    フォルダ名をそのまま渡したものと考えられる
+    （``move_file("report.xlsx", "出力")`` のような指定）。
+    黙って進めると「出力」という名前のファイルができ、
+    2つ目からは前のファイルを上書きしてしまう。
+
+    Raises:
+        FileNotFoundError: フォルダのつもりで指定されたとき。
+    """
+    if target.exists():
+        return
+    if target.suffix:
+        return
+    if not src.suffix:
+        return
+    raise FileNotFoundError(
+        f"{operation}先のフォルダが見つかりません: {target}\n"
+        f"{operation}元の「{src.name}」には拡張子が、{operation}先の「{target.name}」にはありません。\n"
+        f"フォルダのつもりなら、先にフォルダを作ってください。"
+        f"ファイルとして扱うなら、拡張子まで含めたファイル名を指定してください。"
+    )
+
+
+def _is_case_only_name_change(src: Path, target: Path) -> bool:
+    """同じフォルダの中で、大文字小文字だけが違う名前への変更かを返す。
+
+    Windows は大文字小文字を区別しないので、「売上.csv」→「売上.CSV」は
+    同じファイルとして扱われる。そのままでは名前が変わらないため、
+    この場合は実際に名前を変える。
+    """
+    if src.name == target.name:
+        return False
+    if src.name.lower() != target.name.lower():
+        return False
+    try:
+        return src.parent.samefile(target.parent)
+    except OSError:
+        return False
 
 
 @measure
@@ -271,40 +380,64 @@ def move_file(src: str | Path, dst: str | Path) -> Path:
 
     shutil.move の分かりにくい点をなくしたラッパー:
         - dst が既存フォルダなら、その中に同名で移動する
-        - それ以外はファイルパスとして扱う（親フォルダがなければ自動作成する）
+        - それ以外はファイルパスとして扱う（親フォルダがなければ自動作成する）。
+          元に拡張子があるのに dst に無ければ、フォルダの作り忘れとみて止める
         - 移動先に同名ファイルがあれば上書きする
+
+    別ドライブ（例: C:\\ → D:\\）へ移動するときは、Windows の制約で
+    ``os.replace`` が使えない（winerror 17）。このときだけ、コピーしてから
+    元を消す手順に切り替える。コピー元のファイルを開いている場合は、
+    コピーも始まらずに止まる（開いているファイルは消せないため）。
+
     Args:
         src: 移動するファイルのパス。
         dst: 移動先（フォルダ、またはファイルパス）。
 
     Returns:
         移動後のファイルパス。
+
+    Raises:
+        FileNotFoundError: 移動元が無い、または移動先がフォルダのつもりで
+            指定された場合。
     """
     src = Path(src)
     dst = Path(dst)
     target = _resolve_target(src, dst)
+    _check_target_name(src, target, "移動")
     if is_dry_run():
         dry_run_log("ファイルを移動: %s → %s", src, target)
         return target
-    if _is_same_existing_file(src, target):
+    # 前の処理が作るはずのファイルは dry-run では存在しないので、確かめるのは本番だけにする
+    if not src.exists():
+        raise FileNotFoundError(f"移動するファイルが見つかりません: {src}")
+    _create_target_folder(target)
+    if _is_same_file(src, target):
+        if _is_case_only_name_change(src, target):
+            # Windows は大文字小文字を区別しないので、名前を変えておく
+            src.replace(target)
         return target
     try:
         src.replace(target)
-    except OSError:
-        # os.replace は同一ドライブ内で使うため、移動先と同じフォルダに一時ファイルを作る。
-        # NOTE: shutil.copy2 で書くため、一時ファイル名を確保して即座に閉じる。
-        tmp = tempfile.NamedTemporaryFile(  # noqa: SIM115 — withで包むと閉じた瞬間に削除されるため使わない
-            dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False
-        )
-        tmp_path = Path(tmp.name)
-        tmp.close()
-        try:
-            shutil.copy2(src, tmp_path)
-            tmp_path.replace(target)
-            src.unlink()
-        finally:
-            tmp_path.unlink(missing_ok=True)
+    except OSError as e:
+        if getattr(e, "winerror", None) != CROSS_DEVICE_WINERROR:
+            # 別ドライブ以外の失敗（開いている・権限が無いなど）はそのまま出す
+            raise
+        _move_by_copy(src, target)
     return target
+
+
+def _move_by_copy(src: Path, target: Path) -> None:
+    """別ドライブへの移動（コピーしてから元を消す）。
+
+    元が使用中のときは、Windows がその前の ``replace`` を「使用中」（winerror 32）で
+    止めるので、ここへは来ない。
+    """
+    # 一時ファイルへ書いてから置き換える。途中で切れても前の内容が残る
+    with atomic_write(target) as tmp_path:
+        shutil.copy2(src, tmp_path)
+    # 読み取り専用の元は消せない（Windows）ので、属性を外してから消す
+    clear_read_only(src)
+    src.unlink()
 
 
 @measure
@@ -313,8 +446,12 @@ def copy_file(src: str | Path, dst: str | Path) -> Path:
 
     ルールは move_file と同じ:
         - dst が既存フォルダなら、その中に同名でコピーする
-        - それ以外はファイルパスとして扱う（親フォルダがなければ自動作成する）
+        - それ以外はファイルパスとして扱う（親フォルダがなければ自動作成する）。
+          元に拡張子があるのに dst に無ければ、フォルダの作り忘れとみて止める
         - コピー先に同名ファイルがあれば上書きする
+
+    コピー先には一時ファイルへ書いてから置き換える。途中で切れても、
+    前の中身が残る。
 
     Args:
         src: コピーするファイルのパス。
@@ -322,16 +459,26 @@ def copy_file(src: str | Path, dst: str | Path) -> Path:
 
     Returns:
         コピー後のファイルパス。
+
+    Raises:
+        FileNotFoundError: コピー元が無い、またはコピー先がフォルダのつもりで
+            指定された場合。
     """
     src = Path(src)
     dst = Path(dst)
     target = _resolve_target(src, dst)
+    _check_target_name(src, target, "コピー")
     if is_dry_run():
         dry_run_log("ファイルをコピー: %s → %s", src, target)
         return target
-    if _is_same_existing_file(src, target):
+    if not src.exists():
+        raise FileNotFoundError(f"コピーするファイルが見つかりません: {src}")
+    _create_target_folder(target)
+    if _is_same_file(src, target):
         return target
-    shutil.copy2(src, target)
+    # 一時ファイルへ書いてから置き換える。途中で切れても前の内容が残る
+    with atomic_write(target) as tmp_path:
+        shutil.copy2(src, tmp_path)
     return target
 
 
@@ -341,6 +488,8 @@ def delete_file(path: str | Path, missing_ok: bool = False) -> None:
 
     削除は不可逆なので、削除したファイルのパスを INFO ログに残す。
     dry-run のときもログだけ出して、実際には消さない。
+    ``missing_ok=True`` で対象が無かったときは、「削除しました」とは書かず、
+    削除するファイルが無かったことを INFO ログに残す。
 
     Args:
         path: 削除するファイルのパス。
@@ -354,8 +503,12 @@ def delete_file(path: str | Path, missing_ok: bool = False) -> None:
         dry_run_log("ファイルを削除: %s", path)
         return
     # NOTE: ファイル削除は不可逆なので、何を消したかは INFO で残す
+    existed = path.exists()
     path.unlink(missing_ok=missing_ok)
-    logger.info("ファイルを削除しました: %s", path)
+    if existed:
+        logger.info("ファイルを削除しました: %s", path)
+    else:
+        logger.info("削除するファイルは見つかりませんでした（既に消えていました）: %s", path)
 
 
 def delete_files(paths: Iterable[str | Path], missing_ok: bool = True) -> None:
@@ -368,23 +521,40 @@ def delete_files(paths: Iterable[str | Path], missing_ok: bool = True) -> None:
     まとめて乗せて返す。呼び出し側が「消せたものは消したい」場面で使われる想定。
     1件目で例外を投げて止まると、消せたはずの別ファイルまで消さずに終わってしまう。
 
+    ``missing_ok=False`` でファイルが無い場合も、1件目で止めずに残りを全部試す。
+    全部試したうえで、消せなかったもの（権限が無いなど）があれば ``FileDeletionError``、
+    なければ最初の ``FileNotFoundError`` を上げる。
+
     Args:
         paths: 削除対象ファイルのパス（Iterable。str / Path 混在可）。
+            **1つだけ渡すときはリストにする**（文字列を1つ渡すと、
+            1文字ずつのパスとして扱ってしまうため）。
         missing_ok: True（既定）なら対象が存在しない場合は失敗扱いにしない。
 
     Raises:
+        TypeError: パスが1つだけ渡された場合。
         FileDeletionError: 1件以上のファイルを削除できなかった場合。
             残ったパスは ``.remaining`` で読める。
+        FileNotFoundError: missing_ok が False で、対象ファイルが無い場合
+            （消せなかったものがあれば、その方を先に報告する）。
     """
+    if isinstance(paths, (str, Path)):
+        raise TypeError(
+            "delete_files() にはパスのリストを渡してください。"
+            f"1つだけ消すなら delete_file() を使ってください（渡された値: {paths}）"
+        )
     remaining: list[Path] = []
+    first_not_found: FileNotFoundError | None = None
     for path in paths:
         try:
             delete_file(path, missing_ok=missing_ok)
-        except FileNotFoundError:
+        except FileNotFoundError as e:
             # missing_ok=False & 対象無し は想定外（呼び出し側が「確実に存在する」と
-            # 表明したのに無いケース）。権限・排他と区別するためそのまま伝播する。
-            # remaining に混ぜて返すのは利用者から見ると原因が分からなくなる
-            raise
+            # 表明したのに無いケース）。権限・排他と区別するため最後にまとめて出す。
+            # 先に止めてしまうと、残りのファイルを消さずに終わってしまう
+            logger.error("ファイルを削除できませんでした（ファイルが見つかりません）: %s", path)
+            if first_not_found is None:
+                first_not_found = e
         except OSError as e:
             # ERROR ログは1件ずつ残し、最後にまとめて例外で報告する。
             # 1件目で例外を上げて残りを失うと、利用者がファイル単位の追跡をできなくなる
@@ -392,6 +562,8 @@ def delete_files(paths: Iterable[str | Path], missing_ok: bool = True) -> None:
             remaining.append(Path(path))
     if remaining:
         raise FileDeletionError(remaining)
+    if first_not_found is not None:
+        raise first_not_found
 
 
 def cleanup_stale_tmp(target: str | Path, max_age_seconds: float = 3600) -> None:
@@ -416,9 +588,10 @@ def cleanup_stale_tmp(target: str | Path, max_age_seconds: float = 3600) -> None
     target = Path(target)
     # NOTE: ファイルの st_mtime と同じ基準で比較するため time.time() を使う。
     now = time.time()
-    # ``atomic_write`` は ``~{stem}.{hex}{suffix}`` で一時ファイルを作るので、
-    # 残骸も同じ名前になる。 先頭の ``~`` と拡張子で挟む形に揃える。
-    for tmp in target.parent.glob(f"~{target.stem}.*{target.suffix}"):
+    # ``atomic_write`` は ``~{stem}.{32桁の16進}{suffix}`` で一時ファイルを作る。
+    # 名前に ``[`` ``]`` があっても文字として探すため、glob.escape を通す。
+    pattern = f"~{glob.escape(target.stem)}.{TEMP_NAME_HEX_GLOB}{glob.escape(target.suffix)}"
+    for tmp in target.parent.glob(pattern):
         try:
             if now - tmp.stat().st_mtime > max_age_seconds:
                 tmp.unlink()
@@ -430,7 +603,11 @@ def cleanup_stale_tmp(target: str | Path, max_age_seconds: float = 3600) -> None
     # どちらも ``target.name + .*.tmp`` で拾える。 既に配布済みの環境に残っている
     # 可能性があり、 新規コードは ``atomic_write`` を使うので残骸が無くなり次第
     # この glob は実質的に何も拾わなくなる（= 安全に削除できる目安になる）。
-    for tmp in target.parent.glob(f"{target.name}.*.tmp"):
+    for tmp in target.parent.glob(f"{glob.escape(target.name)}.*.tmp"):
+        middle = tmp.name[len(target.name) + 1 : -len(".tmp")]
+        if not OLD_TEMP_NAME_PATTERN.fullmatch(middle):
+            # プロセスIDでもハッシュでもない（人のファイル）
+            continue
         try:
             if now - tmp.stat().st_mtime > max_age_seconds:
                 tmp.unlink()
