@@ -17,6 +17,7 @@ from openpyxl.utils.cell import (
     get_column_letter,
     range_boundaries,
 )
+from openpyxl.worksheet.formula import ArrayFormula
 from openpyxl.worksheet.worksheet import Worksheet
 
 from comken.core.columns import column_number
@@ -27,7 +28,7 @@ from comken.exceptions import (
     InvalidTableInputError,
     TableError,
 )
-from comken.toolbox.excel.computed import ComputedValueReader
+from comken.toolbox.excel.computed import ComputedValueReader, is_formula
 from comken.toolbox.excel.table import ExcelTable, add_table_definition, table_not_unique_error
 
 if TYPE_CHECKING:
@@ -206,8 +207,7 @@ class Sheet:
         """
         self._excel._ensure_open()
         raw = self._worksheet[cell].value
-        is_formula = isinstance(raw, str) and raw.startswith("=")
-        if not is_formula and not force_com:
+        if not is_formula(raw) and not force_com:
             logger.debug(
                 "read_value: キャッシュ済み値を返します: sheet=%s cell=%s",
                 self._worksheet.title,
@@ -254,7 +254,9 @@ class Sheet:
         """
         self._excel._ensure_open()
         value = self._worksheet[cell].value
-        return value if isinstance(value, str) and value.startswith("=") else ""
+        if isinstance(value, ArrayFormula):
+            value = value.text
+        return value if isinstance(value, str) and is_formula(value) else ""
 
     def write_range(self, cell_range: str, values: list[list[Any]]) -> None:
         """指定範囲へ二次元の値を書き込む。"""
@@ -300,11 +302,7 @@ class Sheet:
                 min_row=min_row, max_row=max_row, min_col=min_col, max_col=max_col
             )
         )
-        has_formula = any(
-            isinstance(cell.value, str) and cell.value.startswith("=")
-            for row in cells
-            for cell in row
-        )
+        has_formula = any(is_formula(cell.value) for row in cells for cell in row)
         logger.debug(
             "read_range: sheet=%s range=%s has_formula=%s force_com=%s",
             self._worksheet.title,
@@ -594,7 +592,7 @@ class Sheet:
                     if formula_row is not None and column_index - 1 < len(formula_row)
                     else None
                 )
-                if isinstance(formula_value, str) and formula_value.startswith("="):
+                if is_formula(formula_value):
                     cell_coord = f"{get_column_letter(column_index)}{row_index}"
                     raise _iter_rows_uncalculated_formula_error(cell_coord)
 

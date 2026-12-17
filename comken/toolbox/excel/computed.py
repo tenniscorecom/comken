@@ -15,6 +15,7 @@ from zipfile import BadZipFile
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
+from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 from openpyxl.worksheet.worksheet import Worksheet
 
 from comken.core.timer import measure
@@ -48,6 +49,16 @@ def load_workbook_or_explain(
             "対処: Excel で開けるか確かめてください。中身が CSV なのに拡張子だけ .xlsx の"
             "ファイルや、0 バイトのファイル、保存の途中で壊れたファイルはこうなります。"
         ) from error
+
+
+def is_formula(value: object) -> bool:
+    """openpyxl で読んだセルの値が数式か。
+
+    配列数式とデータテーブルは、文字列ではなく専用の型で返る。
+    """
+    if isinstance(value, ArrayFormula | DataTableFormula):
+        return True
+    return isinstance(value, str) and value.startswith("=")
 
 
 class ComputedValueReader:
@@ -186,7 +197,7 @@ class ComputedValueReader:
             rows.append(row_tuple)
             for value in row_tuple:
                 # メモリ上の数式は計算結果を持たないので、Excel で再計算する
-                if isinstance(value, str) and value.startswith("="):
+                if is_formula(value):
                     needs_com = True
         logger.debug(
             "_cached_rows_from_memory: sheet=%s min_row=%d rows=%d needs_com=%s",
@@ -306,11 +317,7 @@ class ComputedValueReader:
                 formula_tuple = formula_tuple + (None,) * (len(cached_row) - len(formula_tuple))
             new_row: list[Any] = []
             for cached_value, formula_value in zip(cached_row, formula_tuple, strict=False):
-                if (
-                    cached_value is None
-                    and isinstance(formula_value, str)
-                    and formula_value.startswith("=")
-                ):
+                if cached_value is None and is_formula(formula_value):
                     # 未計算の数式セル: COM で再計算する
                     needs_com = True
                 new_row.append(cached_value)
@@ -348,9 +355,7 @@ class ComputedValueReader:
                 )
                 for row_number in range(min_row, max_row + 1)
             ]
-            needs_com = any(
-                isinstance(value, str) and value.startswith("=") for row in rows for value in row
-            )
+            needs_com = any(is_formula(value) for row in rows for value in row)
             logger.debug(
                 "_cached_range: メモリから読みました: sheet=%s rows=%d needs_com=%s",
                 sheet_name,
@@ -373,7 +378,7 @@ class ComputedValueReader:
                     formula_value = (
                         formula_workbook[sheet_name].cell(row=row_number, column=column).value
                     )
-                    if isinstance(formula_value, str) and formula_value.startswith("="):
+                    if is_formula(formula_value):
                         needs_com = True
                 row_values.append(cached_value)
             rows.append(tuple(row_values))

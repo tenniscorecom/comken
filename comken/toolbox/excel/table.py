@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from openpyxl.formula.translate import Translator
 from openpyxl.utils.cell import range_boundaries
+from openpyxl.worksheet.formula import ArrayFormula
 from openpyxl.worksheet.table import Table as OpenPyXLTable
 from openpyxl.worksheet.table import TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
@@ -16,6 +17,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from comken.core.table.model import Table
 from comken.core.types import TypeMap, Value
 from comken.exceptions import ExcelError, InvalidTableInputError, TableError
+from comken.toolbox.excel.computed import is_formula
 
 if TYPE_CHECKING:
     from comken.toolbox.excel.workbook import Excel
@@ -139,10 +141,6 @@ def add_table_definition(worksheet: Worksheet, name: str, ref: str) -> None:
     worksheet.add_table(excel_table)
 
 
-def _is_formula(value: object) -> bool:
-    return isinstance(value, str) and value.startswith("=")
-
-
 def table_from_rows(rows: Sequence[tuple[Any, ...]], types: TypeMap, label: str) -> Table:
     """テーブル範囲の行（1行目が見出し）から ``Table`` を作る。
 
@@ -223,7 +221,7 @@ class ExcelTable:
             force_com,
         )
         has_formula = any(
-            _is_formula(cell.value)
+            is_formula(cell.value)
             for row in self._worksheet.iter_rows(
                 min_row=min_row + 1, max_row=max_row, min_col=min_col, max_col=max_col
             )
@@ -487,7 +485,7 @@ class ExcelTable:
             min_row=min_row + 1, max_row=max_row, min_col=min_col, max_col=max_col
         ):
             for cell, header in zip(row, headers, strict=True):
-                if _is_formula(cell.value):
+                if is_formula(cell.value):
                     formula_columns.setdefault(header, cell.coordinate)
         return formula_columns
 
@@ -550,7 +548,7 @@ class ExcelTable:
             source_cell = None
             for r in range(old_max_row, min_row, -1):
                 cell = self._worksheet.cell(row=r, column=col_num)
-                if _is_formula(cell.value):
+                if is_formula(cell.value):
                     source_cell = cell
                     break
             if source_cell is None:
@@ -558,13 +556,18 @@ class ExcelTable:
                 continue
             if new_max_row > old_max_row:
                 # 行が増えた: Translator で下方向へコピー
-                translator = Translator(source_cell.value, origin=source_cell.coordinate)
+                source = source_cell.value
+                is_array = isinstance(source, ArrayFormula)
+                translator = Translator(
+                    source.text if is_array else source, origin=source_cell.coordinate
+                )
                 for new_row in range(old_max_row + 1, new_max_row + 1):
                     target_ref = self._worksheet.cell(row=new_row, column=col_num).coordinate
+                    formula = translator.translate_formula(target_ref)
                     self._worksheet.cell(
                         row=new_row,
                         column=col_num,
-                        value=translator.translate_formula(target_ref),
+                        value=ArrayFormula(target_ref, formula) if is_array else formula,
                     )
 
     def _clear_removed_cells(

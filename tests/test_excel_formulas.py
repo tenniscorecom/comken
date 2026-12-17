@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.worksheet.formula import ArrayFormula
+from openpyxl.worksheet.table import Table as OpenPyXLTable
 from openpyxl.worksheet.worksheet import Worksheet
 
 from comken.core.table import Table
@@ -20,7 +22,7 @@ def _book_with_cached_formulas(
     path: Path,
     *,
     sheet_name: str,
-    formulas_with_values: dict[str, tuple[str, str]],
+    formulas_with_values: dict[str, tuple[Any, str]],
     plain_values: dict[str, Any] | None = None,
 ) -> None:
     """数式セルにキャッシュ値（計算結果）を埋めた xlsx を作る。
@@ -473,3 +475,87 @@ class TestMarkUncalculatedFormulasRowAlignment:
         # 実際の数式セル("=SUM(1,1)", index=2)を見落として needs_com=False になっていた。
         assert needs_com is True
         assert new_rows == [(1, "a"), (None, "b")]
+
+
+class TestArrayFormula:
+    """配列数式は openpyxl が文字列でなく ArrayFormula で返すため、通常の数式と分けて確かめる。"""
+
+    @staticmethod
+    def _cached_book(path: Path) -> None:
+        _book_with_cached_formulas(
+            path,
+            sheet_name="PY_X",
+            formulas_with_values={"B2": (ArrayFormula("B2", "=SUM(A2:A2*2)"), "20")},
+            plain_values={"A1": "a", "B1": "b", "A2": 10},
+        )
+
+    @staticmethod
+    def _table_book(path: Path) -> None:
+        workbook = Workbook()
+        sheet = cast(Worksheet, workbook.active)
+        sheet.title = "PY_X"
+        sheet.append(["a", "b"])
+        sheet["A2"] = 10
+        sheet["B2"] = ArrayFormula("B2", "=SUM(A2:A2*2)")
+        sheet.add_table(OpenPyXLTable(displayName="PY_T_X", ref="A1:B2"))
+        workbook.save(path)
+
+    def test_reads_cached_result(self, tmp_path: Path) -> None:
+        path = tmp_path / "book.xlsx"
+        self._cached_book(path)
+        with Excel(path) as excel:
+            sheet = excel.sheet("PY_X")
+            assert sheet.read_value("B2") == 20
+            assert sheet.read_range("A1:B2").to_rows() == [{"a": 10, "b": 20}]
+            assert sheet.read_formula("B2") == "=SUM(A2:A2*2)"
+
+    def test_iter_rows_stops_at_uncalculated(self, tmp_path: Path) -> None:
+        path = tmp_path / "book.xlsx"
+        self._table_book(path)
+        with (
+            Excel(path, read_only=True) as excel,
+            pytest.raises(ExcelError, match="未計算の数式セル"),
+        ):
+            list(excel.iter_rows("PY_X"))
+
+    @pytest.mark.parametrize("read", ["read", "read_table", "read_value"])
+    def test_uncalculated_goes_to_com(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: str
+    ) -> None:
+        path = tmp_path / "book.xlsx"
+        self._table_book(path)
+
+        class _ComUsedError(Exception):
+            pass
+
+        def _raise(*_args: object, **_kwargs: object) -> None:
+            raise _ComUsedError
+
+        monkeypatch.setattr("comken.toolbox.windows.excel_com.ExcelCOMHandler", _raise)
+        with Excel(path) as excel, pytest.raises(_ComUsedError):
+            if read == "read":
+                excel.read("PY_X")
+            elif read == "read_table":
+                excel.read_table("PY_T_X")
+            else:
+                excel.sheet("PY_X").read_value("B2")
+
+    def test_write_does_not_overwrite(self, tmp_path: Path) -> None:
+        path = tmp_path / "book.xlsx"
+        self._table_book(path)
+        with Excel(path) as excel, pytest.raises(ExcelError, match="数式セルがあります"):
+            excel.write("PY_X", "PY_T_X", Table(["a", "b"], [{"a": 1, "b": 9}]))
+
+    def test_added_rows_get_shifted_array_formula(self, tmp_path: Path) -> None:
+        path = tmp_path / "book.xlsx"
+        self._table_book(path)
+        with Excel(path) as excel:
+            excel.write("PY_X", "PY_T_X", Table(["a"], [{"a": 1}, {"a": 2}]))
+
+        sheet = load_workbook(path)["PY_X"]
+        formulas = [sheet[cell].value for cell in ("B2", "B3")]
+        assert all(isinstance(formula, ArrayFormula) for formula in formulas)
+        assert [(formula.ref, formula.text) for formula in formulas] == [
+            ("B2", "=SUM(A2:A2*2)"),
+            ("B3", "=SUM(A3:A3*2)"),
+        ]
