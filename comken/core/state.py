@@ -12,7 +12,6 @@ from pathlib import Path
 
 from comken.core.files.atomic import atomic_write
 from comken.core.files.ops import cleanup_stale_tmp, project_dir
-from comken.core.ini import CaseSensitiveConfigParser
 from comken.core.timer import measure
 from comken.exceptions import StateError
 from comken.runtime import dry_run_log, is_dry_run
@@ -167,7 +166,10 @@ def _value_type_error(value: object) -> StateError:
 
 
 def _new_parser() -> configparser.ConfigParser:
-    return CaseSensitiveConfigParser(interpolation=None)
+    parser = configparser.ConfigParser(interpolation=None)
+    # 既定ではキー名が小文字になるので、書いたとおりに残す
+    parser.optionxform = str  # pyright: ignore[reportAttributeAccessIssue]
+    return parser
 
 
 def _is_state_value(value: object) -> bool:

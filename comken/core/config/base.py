@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Any
 
 from comken.core.files.ops import project_dir
-from comken.core.ini import CaseSensitiveConfigParser
 from comken.core.text import is_true_word, strip_wrapping_quotes
 from comken.exceptions import (
     ComkenFileNotFoundError,
@@ -201,7 +200,9 @@ class Config:
         # 社内 RPA 基盤は C:\ など別の場所をカレントにして
         # `python <絶対パス>\main.py` と呼ぶ。カレント基準だと C:\config.ini を探してしまう
         path = resolved_path
-        cfg = CaseSensitiveConfigParser(interpolation=None)
+        cfg = configparser.ConfigParser(interpolation=None)
+        # 既定ではキー名が小文字になり、大文字で書かれていたかを確かめられない
+        cfg.optionxform = str  # pyright: ignore[reportAttributeAccessIssue]
         # utf-8-sig: メモ帳等で保存すると BOM 付き UTF-8 になるため（BOM なしも読める）
         loaded = cfg.read(path, encoding="utf-8-sig")
         if not loaded:
