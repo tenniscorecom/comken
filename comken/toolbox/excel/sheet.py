@@ -11,15 +11,19 @@ from typing import TYPE_CHECKING, Any
 
 from openpyxl import Workbook
 from openpyxl.styles import PatternFill
-from openpyxl.utils.cell import coordinate_from_string, range_boundaries
+from openpyxl.utils.cell import (
+    column_index_from_string,
+    coordinate_from_string,
+    get_column_letter,
+    range_boundaries,
+)
 from openpyxl.worksheet.worksheet import Worksheet
 
-from comken.core.columns import col_to_num, num_to_col
+from comken.core.columns import column_number
 from comken.core.table.model import Table
 from comken.core.types import Row
 from comken.exceptions import (
     ExcelError,
-    InvalidColumnError,
     InvalidTableInputError,
     TableError,
 )
@@ -122,13 +126,13 @@ class Sheet:
             raise InvalidTableInputError("列がないTableはExcelテーブルにできません。")
         try:
             start_column, start_row = coordinate_from_string(start_cell)
-            start_column_number = col_to_num(start_column)
-        except (TypeError, ValueError, InvalidColumnError):
+            start_column_number = column_index_from_string(start_column)
+        except (TypeError, ValueError):
             raise InvalidTableInputError(f"start_cell が不正です: {start_cell!r}") from None
         end_row = start_row + max(len(table), 1)
         end_column = start_column_number + len(table.columns) - 1
         # Excel の実テーブル範囲は、無関係なセルではなく見出し・データから計算します。
-        ref = f"{start_cell.upper()}:{num_to_col(end_column)}{end_row}"
+        ref = f"{start_cell.upper()}:{get_column_letter(end_column)}{end_row}"
         add_table_definition(self._worksheet, name, ref)
         for column, header in enumerate(table.columns, start_column_number):
             self._worksheet.cell(start_row, column, header)
@@ -211,7 +215,7 @@ class Sheet:
             )
             return "" if raw is None else raw
         column, row = coordinate_from_string(cell)
-        column_index = col_to_num(column)
+        column_index = column_index_from_string(column)
         if force_com:
             logger.debug(
                 "read_value: force_com=True で COM へ昇格します: sheet=%s cell=%s",
@@ -373,7 +377,7 @@ class Sheet:
         """
         self._excel._ensure_open()
         self._validate_header_row(header_row)
-        col_to_num(col)  # "A1" のような指定で、別の範囲を読まないよう止める
+        column_number(col)  # "A1" のような指定で、別の範囲を読まないよう止める
         return self.read_range(
             f"{col}{header_row}:{col}{self._worksheet.max_row}", force_com=force_com
         )
@@ -382,7 +386,7 @@ class Sheet:
         """使用範囲の左上と右下のセル参照を返す。"""
         self._excel._ensure_open()
         top_left = "A1"
-        bottom_right = f"{num_to_col(self._worksheet.max_column)}{self._worksheet.max_row}"
+        bottom_right = f"{get_column_letter(self._worksheet.max_column)}{self._worksheet.max_row}"
         logger.debug(
             "read_used_range: sheet=%s range=%s:%s",
             self._worksheet.title,
@@ -545,7 +549,7 @@ class Sheet:
         """見出し行のセルが ``None`` のときに ``ExcelError`` を発火する。"""
         for column_index, value in enumerate(cached_row, start=1):
             if value is None:
-                cell_coord = f"{num_to_col(column_index)}{row_index}"
+                cell_coord = f"{get_column_letter(column_index)}{row_index}"
                 raise _iter_rows_empty_header_error(cell_coord)
 
     @staticmethod
@@ -591,7 +595,7 @@ class Sheet:
                     else None
                 )
                 if isinstance(formula_value, str) and formula_value.startswith("="):
-                    cell_coord = f"{num_to_col(column_index)}{row_index}"
+                    cell_coord = f"{get_column_letter(column_index)}{row_index}"
                     raise _iter_rows_uncalculated_formula_error(cell_coord)
 
     @staticmethod

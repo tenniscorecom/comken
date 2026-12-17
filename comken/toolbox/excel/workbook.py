@@ -15,9 +15,9 @@ from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.drawing import image as openpyxl_image
+from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
-from comken.core.columns import num_to_col
 from comken.core.files import atomic_write
 from comken.core.files.atomic import clear_read_only
 from comken.core.files.ops import (
@@ -786,7 +786,9 @@ class Excel:
                 f"テーブル「{table_name}」は既に存在します。\n別のテーブル名を指定してください。"
             )
         # 既存値はそのままで ``Table`` 定義だけを書き加える。
-        ref = f"{num_to_col(_min_col)}{header_row}:{num_to_col(range_max_col)}{range_max_row}"
+        first_cell = f"{get_column_letter(_min_col)}{header_row}"
+        last_cell = f"{get_column_letter(range_max_col)}{range_max_row}"
+        ref = f"{first_cell}:{last_cell}"
         add_table_definition(worksheet, table_name, ref)
         self._mark_dirty()
         logger.debug(
