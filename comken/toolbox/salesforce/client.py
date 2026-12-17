@@ -677,7 +677,9 @@ class SalesforceBase:
 
         Raises:
             SalesforceInsertError: 作れなかった行があった場合（作れた行は残る）。
-            SalesforceRequestError: 要求そのものが断られた場合（その回の行は作られていない）。
+            SalesforceRequestError: 要求そのものが断られた場合。4xx ならその回の行は作られていない。
+                5xx は作れたか分からない（送り直すと二重になるので、送り直さない）。
+            SalesforceError: 通信が切れた場合など。その回の行は作れたか分からない。
         """
         if not records:
             return []
@@ -848,7 +850,8 @@ class SalesforceBase:
 
         呼び出し側で初回送信を行い、その ``response`` を渡すとリトライ判定から
         続ける。リトライ対象外のステータスならそのまま返す。5xx と 429 は
-        Salesforce 側の一時的な事情なので、待って試し直す。
+        Salesforce 側の一時的な事情なので、待って試し直す。ただし POST の 5xx は
+        処理が済んでいることがあるので試し直さない（429 は処理前に断られている）。
 
         ``path`` は再認証で ``instance_url`` が変わる可能性があるため、デバッグ
         ログ用に渡し、URL が必要になるたびに ``_request_url(path)`` で組み立て直す。
@@ -857,6 +860,10 @@ class SalesforceBase:
             reason = _retry_reason(response.status_code)
             if not reason:
                 # 成功、または 4xx のようにリトライしても直らない永続的な失敗
+                return response
+            if method == "POST" and reason == RetryReason.SERVER_ERROR:
+                # POST（レコードの作成など）は、5xx でも Salesforce 側で処理が済んでいることがある。
+                # 送り直すと同じレコードが 2 つできるので、作れたか分からないまま呼び出し側へ返す
                 return response
             logger.debug(
                 "%s のため %d 秒待って再試行します（%d/%d）: %s",

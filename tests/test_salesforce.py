@@ -757,6 +757,33 @@ class TestSalesforceCrud:
         assert caught.value.record_ids[:3] == ["A0", "", "A2"]
         assert caught.value.record_ids[-1] == "A200"
 
+    def test_insert_many_does_not_resend_on_server_error(self):
+        """POST の 5xx は作れていることがあるので、送り直さずにエラーにする（二重に作らない）。"""
+        responses = [
+            _response(503, text="Service Unavailable"),
+            _response(json_body=[{"id": "A0", "success": True}]),
+        ]
+        with (
+            _salesforce(responses) as (client, session, _),
+            patch("comken.toolbox.salesforce.client.time.sleep"),
+            pytest.raises(SalesforceRequestError, match="HTTP 503"),
+        ):
+            client.insert_many("Account", [{"Name": "取引先"}])
+        assert session.request.call_count == 1
+
+    def test_insert_many_resends_on_rate_limit(self):
+        """429 は処理の前に断られているので、待って送り直してよい。"""
+        responses = [
+            _response(429, text="REQUEST_LIMIT_EXCEEDED"),
+            _response(json_body=[{"id": "A0", "success": True}]),
+        ]
+        with (
+            _salesforce(responses) as (client, session, _),
+            patch("comken.toolbox.salesforce.client.time.sleep"),
+        ):
+            assert client.insert_many("Account", [{"Name": "取引先"}]) == ["A0"]
+        assert session.request.call_count == 2
+
     def test_insert_many_stops_when_result_count_differs(self):
         """結果の数が合わないと Id を行に当てられないので止める。"""
         with (
