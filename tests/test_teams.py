@@ -12,7 +12,7 @@ from comken.exceptions import TeamsError
 from comken.toolbox.teams import CardColor, TeamsNotifier
 
 # 鍵の代わり。エラー文やログに出ていないことを確かめる
-SECRET = "sig=ひみつの鍵"
+SECRET = "sig=himitsu0123456789"
 
 
 class _Handler(BaseHTTPRequestHandler):
