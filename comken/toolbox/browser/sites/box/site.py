@@ -95,7 +95,8 @@ class Box(SiteBase):
         from comken.toolbox.browser.sites.box.pages.login_page import LoginPage
 
         logger.info("Boxのログイン画面を開きます: url=%s", self.BASE_URL)
-        return self.to(LoginPage).go("/login")
+        # URL は LoginPage.PATH の1か所だけに書く（直書きすると片方だけ古くなる）
+        return self.to(LoginPage).go(LoginPage.PATH)
 
     def go_folder(self, folder_id: str = "0") -> FolderPage:
         """フォルダ画面を開く。

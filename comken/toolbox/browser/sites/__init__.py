@@ -7,7 +7,7 @@
 書き方の見本は `cms/` を参照。
 
     from comken.toolbox.browser.sites import SITES    # 公認サイトの一覧
-    from comken.toolbox.browser.sites import Kintai  # 個別 import も可
+    from comken.toolbox.browser.sites import NTTWest  # 個別 import も可
 
 > [!warning] サイト名と URL は仮の値
 > **このリポジトリは公開しているので、実際の社内システム名・URL を書かない。**

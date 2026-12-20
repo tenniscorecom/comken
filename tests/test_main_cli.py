@@ -368,3 +368,29 @@ class TestInit:
         assert code == 1
         assert "すでに同じ名前のフォルダがあります" in err
         assert "使えない文字" not in err
+
+    def test_missing_template_points_to_comken_location(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """ひな形が無いときは、フォルダ名の文字のせいだと案内しない。
+
+        ひな形が見つからないのは comken の置き場所が壊れているときで、
+        プロジェクト名のせいではない。案内を間違えると、辿り着けない。
+        """
+
+        def raise_not_found(*_args: object, **_kwargs: object) -> Path:
+            raise FileNotFoundError(
+                "ひな形が見つかりません: C:\\comken\\templates\\新規プロジェクト"
+            )
+
+        monkeypatch.setattr("comken.__main__.create_project", raise_not_found)
+
+        code = main_cli(["init", "案件", "--into", str(tmp_path)])
+
+        err = capsys.readouterr().err
+        assert code == 1
+        assert "ひな形が見つかりません" in err
+        assert "使えない文字" not in err

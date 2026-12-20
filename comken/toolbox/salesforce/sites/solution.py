@@ -29,7 +29,8 @@ class Solution(SalesforceBase):
     # TODO: 配置するときに実際の URL へ置き換える
     DOMAIN_URL = "https://example.my.salesforce.com"
 
-    # 認証情報のキー名の頭。DPAPI には solution_client_id / solution_client_secret で入る。
+    # 認証情報のサイト名。DPAPI には solution（サイト名）→ api_client_id /
+    # api_client_secret（項目名）の形で入る（入れ子の {サイト名: {項目名: 値}}）。
     # 別の登録に切り替えるときだけ Solution(prefix=...) で渡す
     CREDENTIAL_PREFIX = "solution"
 
@@ -40,7 +41,8 @@ class Solution(SalesforceBase):
     # URL はサンドボックスにログインしたときの My Domain をそのまま書く。
     # TODO: 配置するときに実際の URL へ置き換える
     SANDBOX_DOMAIN_URL = "https://example--sandbox.sandbox.my.salesforce.com"
-    # DPAPI には solution_sandbox_client_id などで入る
+    # DPAPI には solution_sandbox（サイト名）→ api_client_id / api_client_secret
+    # （項目名）の形で入る
     SANDBOX_CREDENTIAL_PREFIX = "solution_sandbox"
 
     # 組織が対応している API バージョン。既定と違うときだけ上書きする

@@ -9,6 +9,7 @@ from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select
 
+from comken.exceptions import ElementNotFoundError
 from comken.toolbox.browser.locator import Locator
 from comken.toolbox.browser.page.base import PageBase
 
@@ -35,6 +36,14 @@ class OperationsMixin(PageBase):
             elements = self._until(
                 EC.presence_of_all_elements_located(locator), locator, "見つかり"
             )
+            if index >= len(elements):
+                # 素の IndexError だと、どのセレクターが何件で指定した index が
+                # 幾つだったかが分からず、原因を辿れない。
+                raise ElementNotFoundError(
+                    f"{locator}（一致したのは {len(elements)} 件、指定した index は {index}）",
+                    self._wait_seconds,
+                    "見つかり",
+                )
             elements[index].click()
             logger.debug(
                 "クリックしました: locator=%s index=%d 候補=%d件",

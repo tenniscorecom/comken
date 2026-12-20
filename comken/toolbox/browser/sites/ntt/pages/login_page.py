@@ -19,6 +19,9 @@ if TYPE_CHECKING:
 class LoginPage(AppPage):
     """ログイン画面（/login）。NTT西・NTT東で共通のセレクター・操作を仮定している。"""
 
+    # ログイン画面の URL。サイトクラス（NTTWest / NTTEast）はここだけを見て開く
+    PATH = "/login"
+
     # ── セレクター（配置時に F12 で確認した実際の値へ書き換える） ──
     USERNAME = Locator.id("username")
     PASSWORD = Locator.id("password")

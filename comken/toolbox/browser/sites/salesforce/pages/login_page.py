@@ -32,7 +32,9 @@ class LoginPage(SitePage):
             username: Salesforceのユーザー名（メールアドレス形式のことが多い）。
             password: パスワード。ログには絶対に出さない。
         """
-        logger.info("Salesforceへログインを試みます: username=%s", username)
+        # ユーザー名はアカウントを特定する値なのでログに出さない（PW と同じ扱いで、
+        # ログに残ると共有サーバー上のログから誰がログインしたかが読まれる）
+        logger.info("Salesforceへログインを試みます")
         self.input(self.USERNAME, username)
         self.input(self.PASSWORD, password)
         self.click(self.LOGIN_BTN)

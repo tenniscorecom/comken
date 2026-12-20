@@ -30,9 +30,10 @@ def _make_login_page(tmp_path, current_url_after_login: str) -> LoginPage:
     )
     session._driver = MagicMock()
     session._driver.current_url = current_url_after_login
-    # has_element() の既定は「要素なし」。ログインエラー表示ありのテストだけ
-    # 個別に find_element.side_effect を外して上書きする
+    # 要素探しの既定は「要素なし」。ログインエラー表示ありのテストだけ
+    # 個別に find_elements を上書きする（エラー表示を読むのは find_elements）
     session._driver.find_element.side_effect = NoSuchElementException()
+    session._driver.find_elements.return_value = []
     session._site = AMS()
     page = LoginPage(session)
     page._wait = MagicMock()  # click/input の要素待機を素通りさせる
@@ -66,15 +67,15 @@ class TestLoginFailure:
     def test_raises_login_failed_when_error_shown(self, tmp_path):
         """URL は変わらずエラー表示が出ていれば LoginFailedError（サイト側の文言つき）。"""
         page = _make_login_page(tmp_path, current_url_after_login=f"{AMS.BASE_URL}/login")
-        page.session._driver.find_element.side_effect = None
-        page.session._driver.find_element.return_value = MagicMock()  # エラー要素あり
-        page._wait.until.return_value.text = "ユーザー名またはパスワードが違います"
+        error_element = MagicMock()
+        error_element.text = "ユーザー名またはパスワードが違います"
+        page.session._driver.find_elements.return_value = [error_element]
 
         with pytest.raises(LoginFailedError, match="ユーザー名またはパスワードが違います"):
             page.login("user01", "wrong-password")
 
     def test_returns_secure_page_when_no_error_shown(self, tmp_path):
-        """エラー表示が無ければ従来どおり SecurePage（回帰確認、has_element の既定値）。"""
+        """エラー表示が無ければ従来どおり SecurePage（回帰確認、要素探しの既定値）。"""
         page = _make_login_page(tmp_path, current_url_after_login=f"{AMS.BASE_URL}/home")
 
         result = page.login("user01", "password")
@@ -138,6 +139,7 @@ class TestChangePasswordPageSubmission:
         """エラー表示が無ければ、通常どおり SecurePage を返す。"""
         page = self._make_change_password_page(tmp_path)
         page.session._driver.find_element.side_effect = NoSuchElementException()
+        page.session._driver.find_elements.return_value = []
 
         result = page.submit_new_password("New-Pass1!")
 
@@ -146,8 +148,9 @@ class TestChangePasswordPageSubmission:
     def test_raises_password_rejected_when_site_shows_error(self, tmp_path):
         """エラー表示があれば PasswordRejectedError（サイト側の文言つき）を送出する。"""
         page = self._make_change_password_page(tmp_path)
-        page.session._driver.find_element.return_value = MagicMock()  # エラー要素あり
-        page._wait.until.return_value.text = "パスワードには記号を含めてください"
+        error_element = MagicMock()
+        error_element.text = "パスワードには記号を含めてください"
+        page.session._driver.find_elements.return_value = [error_element]
 
         with pytest.raises(PasswordRejectedError, match="記号"):
             page.submit_new_password("weak")

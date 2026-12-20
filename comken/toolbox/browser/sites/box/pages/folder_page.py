@@ -455,7 +455,7 @@ class FolderPage(AppPage):
 
         if self.has_element(self.UPLOAD_ROWS):
             # 前のアップロードの「完了」を、今回のものと読み違えないように消す
-            self.session.raw.refresh()
+            self.session.refresh()
         self._open_file_input()
         self.find_element(self.FILE_INPUT).send_keys(str(path.resolve()))
         self._wait_for_upload(path.name)

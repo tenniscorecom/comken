@@ -331,6 +331,23 @@ class HomePage(KintaiPage):
 
 絶対 XPath（`/html/body/div[3]/...`）は使わない。画面に1つ要素が増えただけで壊れる。
 
+### 値を読む
+
+`read_text()` は**表示されるまで待って**表示文字を返す。表示されない要素を
+渡すと、待ち時間のあいだ止まったままになる。
+
+`read_text_if_shown()` は**待たない**。その場で表示文字を見て、表示されていれば
+その文字を、表示されていない・要素が無い・文字が空なら空文字を返す。
+
+| 場面 | 使うメソッド |
+|---|---|
+| 画面に出る文字を確実に読む（表示されるまで待ってよい） | `read_text()` |
+| エラー表示が「HTML にあるが非表示」で置いてある画面 | `read_text_if_shown()` |
+
+`raise_if_shown()`（エラー表示があれば例外を送出する）は内部で
+`read_text_if_shown()` を使う。エラーの枠が常に非表示で置いてある画面でも、
+表示待ちで止まらなくなる。
+
 ### 一覧表を扱う
 
 全行の値を読むのは `page.read_texts(page.ROW_NAMES)`、件数は
@@ -338,7 +355,7 @@ class HomePage(KintaiPage):
 何番目かをクリックするのは `page.click(page.EDIT_BUTTONS, index=2)`、
 行ごとに中身を見て操作するのは `page.find_elements(page.ROWS)`。
 
-行の中をさらに探すときだけ `elements()` を使う。行の WebElement から絞り込む:
+行の中をさらに探すときだけ `find_elements()` を使う。行の WebElement から絞り込む:
 
 ```python
 def submit_unfilled_rows(self) -> int:
@@ -351,7 +368,7 @@ def submit_unfilled_rows(self) -> int:
     return submitted
 ```
 
-`elements()` は1件も無いと `ElementNotFoundError` になる。
+`find_elements()` は1件も無いと `ElementNotFoundError` になる。
 0件がありうる場面では、**表そのものが出るのを待ってから件数を数える**
 （`wait_visible(self.TABLE)` を先に置き、`count_elements(self.ROWS) == 0` を見たら
 「0件」とみなして空のリストを返す）。

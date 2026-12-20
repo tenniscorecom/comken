@@ -68,10 +68,11 @@ class AMS(SiteBase):
         """ログイン画面を開く。"""
         from comken.toolbox.browser.sites.ams.pages.login_page import LoginPage
 
-        return self.to(LoginPage).go("/login")
+        # URL は LoginPage.PATH の1か所だけに書く（直書きすると片方だけ古くなる）
+        return self.to(LoginPage).go(LoginPage.PATH)
 
     def go_customer_list(self) -> CustomerListPage:
         """お客様一覧画面を開く（ログイン後、URL 直飛びで行ける）。"""
         from comken.toolbox.browser.sites.ams.pages.customer_list_page import CustomerListPage
 
-        return self.to(CustomerListPage).go("/customers")
+        return self.to(CustomerListPage).go(CustomerListPage.PATH)

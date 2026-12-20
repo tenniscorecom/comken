@@ -25,6 +25,33 @@ class ReadingMixin(PageBase):
             logger.debug("テキストを読みました: locator=%s length=%d", locator, len(text))
             return text
 
+    def read_text_if_shown(self, locator: Locator) -> str:
+        """表示されていれば表示文字を返す。表示されていない・要素が無ければ空文字。
+
+        **待たない**（その場で確認する）。``read_text`` は「表示されるまで待つ」ので、
+        エラー枠が**常に HTML にあるが非表示**の画面では、待つ間ずっと出ない枠なので
+        タイムアウトして止まる。このメソッドはそういう画面向けの「見ているだけ」の
+        読み取り。
+
+        Args:
+            locator: 対象のセレクター。
+
+        Returns:
+            表示文字。表示されていない・要素が無い・文字が空なら ``""``。
+        """
+        with self.session._operating(f"read_text_if_shown({locator})"):
+            for element in self.session.raw.find_elements(*locator):
+                # Selenium の .text は非表示の要素だと空文字を返す。
+                # そのため「表示文字が空でない要素」がそのまま表示されている要素の
+                # 代わりになる（is_displayed() を個別に聞く必要が無い）。
+                text = element.text
+                if text:
+                    # 表示文字は業務データになり得るので値そのものは出さない
+                    logger.debug("テキストを読みました: locator=%s length=%d", locator, len(text))
+                    return text
+            logger.debug("表示されているテキストはありませんでした: locator=%s", locator)
+            return ""
+
     def read_texts(self, locator: Locator) -> list[str]:
         """一致する全要素の表示文字をリストで返す（一覧表の全行を読むときなど）。"""
         with self.session._operating(f"read_texts({locator})"):
@@ -89,9 +116,9 @@ class ReadingMixin(PageBase):
         ``__init__(self, reason: str)`` なので、クラスをそのまま渡せる）。
         """
         with self.session._operating(f"raise_if_shown({locator})"):
-            if not self.has_element(locator):
-                return
-            text = self.read_text(locator)
+            # 待つ読み取り（read_text）にすると、「HTML にあるが非表示」のエラー枠で
+            # 表示待ちのタイムアウトが起きて止まるため、待たない読み取りを使う。
+            text = self.read_text_if_shown(locator)
             if text:
                 raise make_error(text)
 

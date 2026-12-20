@@ -64,7 +64,11 @@ class LoginPage(AppPage):
         self.click(self.CONTINUE_BTN)
 
     def error_message(self) -> str:
-        """ログイン画面のエラー表示を返す。エラーが出ていなければ空文字。"""
-        if not self.has_element(self.ERROR_MSG):
-            return ""
-        return self.read_text(self.ERROR_MSG)
+        """ログイン画面のエラー表示を返す。エラーが出ていなければ空文字。
+
+        待つ読み取り（``read_text``）だと、エラー枠が HTML に在るが非表示のとき
+        に表示待ちのタイムアウトで止まる。``wait_for_manual_login()`` は
+        2段階認証の承認を待つループの中でこの値を毎周期に見るため、
+        待たない読み取りにして「出ていない」をそのまま「空文字」で表す。
+        """
+        return self.read_text_if_shown(self.ERROR_MSG)

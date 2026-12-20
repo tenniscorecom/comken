@@ -59,7 +59,8 @@ class CMS(SiteBase):
         """ログイン画面を開く。"""
         from comken.toolbox.browser.sites.cms.pages.login_page import LoginPage
 
-        return self.to(LoginPage).go("/login")
+        # URL は LoginPage.PATH の1か所だけに書く（直書きすると片方だけ古くなる）
+        return self.to(LoginPage).go(LoginPage.PATH)
 
     def go_top(self) -> TopPage:
         """ログイン後の最初の画面（トップ画面）を開く。
@@ -69,4 +70,4 @@ class CMS(SiteBase):
         """
         from comken.toolbox.browser.sites.cms.pages.top_page import TopPage
 
-        return self.to(TopPage).go("/top")
+        return self.to(TopPage).go(TopPage.PATH)

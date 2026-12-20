@@ -60,6 +60,17 @@ def _make_session(tmp_path, name: str = "test") -> BrowserSession:
     return session
 
 
+def _element_with_text(text: str) -> MagicMock:
+    """表示文字を持つ要素の代用。
+
+    Selenium は非表示の要素の ``.text`` を空文字で返すので、
+    「非表示」を再現するには空文字の要素を渡す。
+    """
+    element = MagicMock()
+    element.text = text
+    return element
+
+
 class TestSessionRequiresWith:
     """with を使わない・使い終わったセッションを弾くことのテスト。"""
 
@@ -457,6 +468,18 @@ class TestPage:
 
         page._wait.until.return_value.click.assert_called_once_with()
 
+    def test_click_with_index_beyond_count_raises_element_not_found(self, tmp_path):
+        """index が一致件数を超えたときは、どのセレクターで何件だったかが分かるエラーになる。"""
+        page = self._page(tmp_path)
+        page._wait.until.return_value = [MagicMock(), MagicMock()]
+
+        with pytest.raises(ElementNotFoundError) as exc_info:
+            page.click(Locator.css(".row"), index=5)
+
+        message = str(exc_info.value)
+        assert "2 件" in message
+        assert "5" in message
+
     def test_input_clears_before_typing(self, tmp_path):
         """input は既存の値を消してから入力する。"""
         page = self._page(tmp_path)
@@ -532,9 +555,10 @@ class TestPage:
         page._wait.until.assert_not_called()
 
     def test_raise_if_shown_raises_with_displayed_text(self, tmp_path):
-        """要素があれば、表示文字を渡して作った例外を送出する。"""
+        """要素が表示されていれば、表示文字を渡して作った例外を送出する。"""
         page = self._page(tmp_path)
-        page._wait.until.return_value.text = "エラーが発生しました"
+        element = _element_with_text("エラーが発生しました")
+        page.session._driver.find_elements.return_value = [element]
 
         with pytest.raises(ValueError, match="エラーが発生しました"):
             page.raise_if_shown(Locator.css(".error"), ValueError)
@@ -542,16 +566,54 @@ class TestPage:
     def test_raise_if_shown_does_nothing_when_not_shown(self, tmp_path):
         """要素が無ければ何もしない。"""
         page = self._page(tmp_path)
-        page.session._driver.find_element.side_effect = NoSuchElementException()
+        page.session._driver.find_elements.return_value = []
 
         page.raise_if_shown(Locator.css(".error"), ValueError)  # 例外が出なければ OK
 
     def test_raise_if_shown_does_nothing_when_text_is_empty(self, tmp_path):
         """要素はあっても表示文字が空なら、まだ出ていない扱いで何もしない。"""
         page = self._page(tmp_path)
-        page._wait.until.return_value.text = ""
+        page.session._driver.find_elements.return_value = [_element_with_text("")]
 
         page.raise_if_shown(Locator.css(".error"), ValueError)  # 例外が出なければ OK
+
+    def test_raise_if_shown_does_not_wait_when_element_is_hidden(self, tmp_path):
+        """HTML に在るが非表示の要素は、表示待ちをせずに何もしない。
+
+        エラー枠は「常に HTML にあるが非表示」で置かれることがある。
+        そこで表示を待つと、待つ間ずっと出ない枠なのでタイムアウトして止まる。
+        """
+        page = self._page(tmp_path)
+        # Selenium は非表示の要素の .text を空文字で返す
+        page.session._driver.find_elements.return_value = [_element_with_text("")]
+        # 表示待ちがタイムアウトした状態を再現する（待つ実装だとここで止まる）
+        page._wait.until.side_effect = TimeoutException()
+
+        page.raise_if_shown(Locator.css(".error"), ValueError)  # 例外が出なければ OK
+        page._wait.until.assert_not_called()
+
+    def test_read_text_if_shown_returns_displayed_text(self, tmp_path):
+        """表示されている要素の文字を、待たずに返す。"""
+        page = self._page(tmp_path)
+        element = _element_with_text("エラーが発生しました")
+        page.session._driver.find_elements.return_value = [element]
+
+        assert page.read_text_if_shown(Locator.css(".error")) == "エラーが発生しました"
+
+    def test_read_text_if_shown_returns_empty_when_element_is_hidden(self, tmp_path):
+        """非表示の要素は空文字を返す（表示待ちもしない）。"""
+        page = self._page(tmp_path)
+        page.session._driver.find_elements.return_value = [_element_with_text("")]
+
+        assert page.read_text_if_shown(Locator.css(".error")) == ""
+        page._wait.until.assert_not_called()
+
+    def test_read_text_if_shown_returns_empty_when_element_is_missing(self, tmp_path):
+        """要素が無くても空文字を返す。"""
+        page = self._page(tmp_path)
+        page.session._driver.find_elements.return_value = []
+
+        assert page.read_text_if_shown(Locator.css(".error")) == ""
 
     def test_wait_for_result_waits_on_url_change_or_error(self, tmp_path):
         """URL の変化かエラー表示のどちらかを待つ条件を組み立てて待機する。"""

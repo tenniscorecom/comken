@@ -36,4 +36,5 @@ class NTTSiteBase(SiteBase):
 
     def go_login(self) -> LoginPage:
         """ログイン画面を開く。"""
-        return self.to(LoginPage).go("/login")
+        # URL は LoginPage.PATH の1か所だけに書く（直書きすると片方だけ古くなる）
+        return self.to(LoginPage).go(LoginPage.PATH)

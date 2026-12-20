@@ -182,10 +182,20 @@ def _run_init(args: argparse.Namespace, remaining: list[str]) -> int:
     except FileExistsError as e:
         print(f"[!] {e}", file=sys.stderr)
         return 1
+    except FileNotFoundError as e:
+        # ひな形が見つからないのはプロジェクト名のせいではなく、comken の置き場所が
+        # 壊れているとき。フォルダ名の文字が原因だと案内すると辿り着けないので分けて出す。
+        print(f"[!] {e}", file=sys.stderr)
+        print(
+            "[!] comken の置き場所（ひな形のフォルダ）が壊れていないか確かめてください。",
+            file=sys.stderr,
+        )
+        return 1
     except OSError as e:
         print(f"[!] {e}", file=sys.stderr)
         print(
-            '[!] フォルダ名に使えない文字 (\\ / : * ? " < > |) が無いか確認してください。',
+            '[!] フォルダ名に使えない文字 (\\ / : * ? " < > |) が無いか、'
+            "同じ名前のファイルが開いているか、書き込み権限があるか確認してください。",
             file=sys.stderr,
         )
         return 1
