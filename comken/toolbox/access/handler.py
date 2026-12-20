@@ -50,9 +50,16 @@ class AccessDatabase(FileBase):
 
     既定ではネットワーク越しの遅延・排他・破損を避けるため、一時フォルダへコピーして開く。
     コピー上の変更は元ファイルへ反映されない。元データベースを更新するマクロを実行する場合は
-    ``local_copy=False`` を指定する。この場合は開く前に日時付きバックアップを作り、
+    ``local_copy=False`` を指定する。
+
+    **控え（バックアップ）は作らない。** 控えが要るときだけ ``backup=True`` を指定する。
+    控えを作らない場合、途中で落ちると元データベースが壊れたままになりうる。
+    壊れて困るなら ``backup=True`` を指定するか、サーバー側のバックアップに頼る。
+
+    ``backup=True`` を指定したときは、開く前に日時付きバックアップを作る。
     既定では今回作った1個だけを残す。``backup_days=7`` のように日数を指定すると
-    その日数分の控えを残し、``backup=False`` なら作らない。
+    その日数分の控えを残し、``backup_dir`` に置き場所を指定できる。
+    日数と置き場所は ``backup=True`` のときだけ指定できる（指定だけだと ``ValueError``）。
     古い控えは新しい控えを作り終えてから消す。前回の控えから元データベースが
     変わっていなければ（サイズと更新日時が同じなら）新しい控えは作らない。
     バックアップは成功後も削除せず、自動では書き戻さない。
@@ -76,7 +83,7 @@ class AccessDatabase(FileBase):
         self,
         path: str | Path,
         local_copy: bool = True,
-        backup: bool | None = None,
+        backup: bool = False,
         backup_days: int = DEFAULT_BACKUP_DAYS,
         backup_dir: str | Path | None = None,
     ) -> None:
@@ -89,6 +96,12 @@ class AccessDatabase(FileBase):
             )
         if backup_days < 0:
             raise ValueError("backup_days は0以上で指定してください。")
+        if not backup and (backup_days != DEFAULT_BACKUP_DAYS or backup_dir is not None):
+            # 日数や置き場所だけ書くと控えが無いことに気づけないので、その場で知らせる
+            raise ValueError(
+                "backup_days と backup_dir は backup=True のときだけ指定できます。"
+                "控えを取るなら backup=True を足してください。"
+            )
 
         self._working_path = self._path
         self._backup_dir = (
@@ -98,12 +111,11 @@ class AccessDatabase(FileBase):
         # COM オブジェクトは型を持たず、閉じたあとは None になる。
         # 注釈が無いと型チェッカーが None 側だけを見て「DoCmd は無い」と言う
         self._access: Any = None
-        should_backup = not local_copy if backup is None else backup
 
-        if should_backup:
+        # 控えを作らないときは、控えのフォルダに一切触らない。
+        # 触ると、以前取った控えが保持日数の設定で消える（既定の0日なら毎回全部消える）
+        if backup:
             self._backup(backup_days)
-        elif not is_dry_run() and self._backup_dir.is_dir():
-            _remove_expired_backups(self._backup_dir, self._path, backup_days)
 
         if local_copy:
             remove_stale_local_copies(LOCAL_COPY_FOLDER_PREFIX)

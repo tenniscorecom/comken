@@ -138,19 +138,32 @@ class TestAccessDatabase:
         access.OpenCurrentDatabase.side_effect = assert_backup_exists
         with (
             patch("comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=access),
-            AccessDatabase(path, local_copy=False, backup_dir=backup_folder),
+            AccessDatabase(path, local_copy=False, backup=True, backup_dir=backup_folder),
         ):
             pass
 
-    def test_default_local_copy_does_not_back_up(self, tmp_path):
+    def test_default_does_not_create_backup_folder(self, tmp_path):
+        """backup を書かずに元 DB を直接開いても、控えのフォルダを作らない。"""
         path = tmp_path / "顧客.accdb"
         path.touch()
-        backup_folder = tmp_path / "backups"
         with (
             patch(
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
-            AccessDatabase(path, backup_dir=backup_folder),
+            AccessDatabase(path, local_copy=False),
+        ):
+            pass
+        assert not (tmp_path / "backup").exists()
+
+    def test_default_local_copy_does_not_back_up(self, tmp_path):
+        path = tmp_path / "顧客.accdb"
+        path.touch()
+        backup_folder = tmp_path / "backup"
+        with (
+            patch(
+                "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
+            ),
+            AccessDatabase(path),
         ):
             pass
         assert not backup_folder.exists()
@@ -158,15 +171,52 @@ class TestAccessDatabase:
     def test_backup_false_does_not_back_up(self, tmp_path):
         path = tmp_path / "顧客.accdb"
         path.touch()
-        backup_folder = tmp_path / "backups"
+        backup_folder = tmp_path / "backup"
         with (
             patch(
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
-            AccessDatabase(path, local_copy=False, backup=False, backup_dir=backup_folder),
+            AccessDatabase(path, local_copy=False, backup=False),
         ):
             pass
         assert not backup_folder.exists()
+
+    def test_backup_false_keeps_existing_backups(self, tmp_path):
+        """控えを作らないときは控えのフォルダを触らない（以前の控えを消さない）。"""
+        path = tmp_path / "顧客.accdb"
+        path.touch()
+        backup_folder = tmp_path / "backup"
+        backup_folder.mkdir()
+        old_backup = backup_folder / "20260701_120000_顧客.accdb"
+        old_backup.touch()
+        fixed_now = datetime(2026, 7, 29, 15, 30, 45).astimezone()
+
+        with (
+            patch("comken.toolbox.access.handler.now", return_value=fixed_now),
+            patch(
+                "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
+            ),
+            AccessDatabase(path, local_copy=False, backup=False),
+        ):
+            pass
+
+        assert old_backup.exists()
+
+    def test_backup_false_with_backup_days_raises(self, tmp_path):
+        """日数を書いただけだと控えが無いことに気づけないので、その場で知らせる。"""
+        path = tmp_path / "顧客.accdb"
+        path.touch()
+
+        with pytest.raises(ValueError, match="backup=True"):
+            AccessDatabase(path, local_copy=False, backup=False, backup_days=7)
+
+    def test_backup_false_with_backup_dir_raises(self, tmp_path):
+        """置き場所を書いただけだと控えが無いことに気づけないので、その場で知らせる。"""
+        path = tmp_path / "顧客.accdb"
+        path.touch()
+
+        with pytest.raises(ValueError, match="backup=True"):
+            AccessDatabase(path, local_copy=False, backup=False, backup_dir=tmp_path / "backups")
 
     def test_backups_in_same_second_are_not_overwritten(self, tmp_path):
         path = tmp_path / "顧客.accdb"
@@ -181,7 +231,13 @@ class TestAccessDatabase:
                     "comken.toolbox.access.handler.win32com.client.DispatchEx",
                     return_value=MagicMock(),
                 ),
-                AccessDatabase(path, local_copy=False, backup_days=7, backup_dir=backup_folder),
+                AccessDatabase(
+                    path,
+                    local_copy=False,
+                    backup=True,
+                    backup_days=7,
+                    backup_dir=backup_folder,
+                ),
             ):
                 pass
         assert sorted(item.name for item in backup_folder.iterdir()) == [
@@ -211,7 +267,9 @@ class TestAccessDatabase:
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
             caplog.at_level(logging.INFO, logger="comken.toolbox.access.handler"),
-            AccessDatabase(path, local_copy=False, backup_days=7, backup_dir=backup_folder),
+            AccessDatabase(
+                path, local_copy=False, backup=True, backup_days=7, backup_dir=backup_folder
+            ),
         ):
             pass
 
@@ -233,7 +291,7 @@ class TestAccessDatabase:
             patch(
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
-            AccessDatabase(path, local_copy=False, backup_dir=backup_folder),
+            AccessDatabase(path, local_copy=False, backup=True, backup_dir=backup_folder),
         ):
             pass
 
@@ -255,7 +313,9 @@ class TestAccessDatabase:
             ),
             pytest.raises(AccessError, match="更新を中止"),
         ):
-            AccessDatabase(path, local_copy=False, backup_days=0, backup_dir=backup_folder)
+            AccessDatabase(
+                path, local_copy=False, backup=True, backup_days=0, backup_dir=backup_folder
+            )
         assert old_backup.exists()
 
     def test_backup_of_stale_database_survives_next_run(self, tmp_path):
@@ -270,7 +330,13 @@ class TestAccessDatabase:
                     "comken.toolbox.access.handler.win32com.client.DispatchEx",
                     return_value=MagicMock(),
                 ),
-                AccessDatabase(path, local_copy=False, backup_days=7, backup_dir=backup_folder),
+                AccessDatabase(
+                    path,
+                    local_copy=False,
+                    backup=True,
+                    backup_days=7,
+                    backup_dir=backup_folder,
+                ),
             ):
                 pass
         assert len(list(backup_folder.iterdir())) == 2
@@ -291,7 +357,7 @@ class TestAccessDatabase:
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
             caplog.at_level(logging.INFO, logger="comken.toolbox.access.handler"),
-            AccessDatabase(path, local_copy=False, backup_dir=backup_folder),
+            AccessDatabase(path, local_copy=False, backup=True, backup_dir=backup_folder),
         ):
             pass
 
@@ -313,7 +379,7 @@ class TestAccessDatabase:
             patch(
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
-            AccessDatabase(path, local_copy=False, backup_dir=backup_folder),
+            AccessDatabase(path, local_copy=False, backup=True, backup_dir=backup_folder),
         ):
             pass
 
@@ -333,7 +399,7 @@ class TestAccessDatabase:
             patch("comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=access),
             pytest.raises(AccessError, match="更新を中止"),
         ):
-            AccessDatabase(path, local_copy=False, backup_dir=tmp_path / "backup")
+            AccessDatabase(path, local_copy=False, backup=True, backup_dir=tmp_path / "backup")
         access.OpenCurrentDatabase.assert_not_called()
 
     def test_backup_folder_creation_failure_does_not_open_database(self, tmp_path):
@@ -345,7 +411,7 @@ class TestAccessDatabase:
             patch("comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=access),
             pytest.raises(AccessError, match=r"backup_dir.*ローカルフォルダ"),
         ):
-            AccessDatabase(path, local_copy=False)
+            AccessDatabase(path, local_copy=False, backup=True)
         access.OpenCurrentDatabase.assert_not_called()
 
     def test_lock_file_warns_during_backup(self, tmp_path, caplog):
@@ -357,7 +423,7 @@ class TestAccessDatabase:
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
             caplog.at_level(logging.WARNING, logger="comken.toolbox.access.handler"),
-            AccessDatabase(path, local_copy=False, backup_dir=tmp_path / "backup"),
+            AccessDatabase(path, local_copy=False, backup=True, backup_dir=tmp_path / "backup"),
         ):
             pass
         assert "他の利用者が Access を開いている状態" in caplog.text
@@ -371,7 +437,7 @@ class TestAccessDatabase:
             patch(
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
-            AccessDatabase(path, local_copy=False, backup_dir=backup_folder),
+            AccessDatabase(path, local_copy=False, backup=True, backup_dir=backup_folder),
         ):
             pass
         assert not backup_folder.exists()
@@ -389,7 +455,7 @@ class TestAccessDatabase:
             patch(
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
-            AccessDatabase(path, local_copy=False),
+            AccessDatabase(path, local_copy=False, backup=True),
         ):
             pass
 
