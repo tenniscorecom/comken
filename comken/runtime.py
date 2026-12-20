@@ -79,4 +79,6 @@ def debug(enabled: bool = True) -> Iterator[None]:
 
 def dry_run_log(action: str, *args: object) -> None:
     """dry-run でスキップした操作をログに出す（ライブラリ内部用）。"""
-    logger.info("[DRY-RUN] %s", action % args if args else action)
+    # 書式化は logging に任せる（ログを出さないときは文字列を組み立てない）。
+    # action が書式なので、"[DRY-RUN] " を前に付けた文字列をそのまま書式にする。
+    logger.info(f"[DRY-RUN] {action}", *args)  # noqa: G004

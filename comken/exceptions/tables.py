@@ -1,6 +1,6 @@
 """comken/exceptions/tables.py — 表データ・列・型変換に関する例外。
 
-coerce_to_str ヘルパーとテーブル／列の例外をまとめる。"""
+coerce_to_str ヘルパー・with の外で使ったときのエラー・テーブル／列の例外をまとめる。"""
 
 import warnings
 
@@ -130,6 +130,18 @@ class InvalidColumnError(ComkenError):
             f"列の指定が正しくありません: {column!r}\n"
             '列番号（1始まり）または列記号で指定してください（例: 1, "A", "AA"）。'
         )
+
+
+def table_not_open_error(table_type: str) -> TableError:
+    """``TableError`` の「with 文の外で表を操作した」文言。CSV と Excel で同じ文言を使う。
+
+    CSV・Excel は ``__enter__`` でファイルを開き、``__exit__`` で書き出すため、
+    ``with`` の外ではファイルが閉じている。
+    """
+    return TableError(
+        f"{table_type} は with 文の中で使ってください。"
+        "\n対処: with 文の中で使う（CSV / Excel などは __enter__ で表を開く）。"
+    )
 
 
 class _Warnings:

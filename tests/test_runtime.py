@@ -276,6 +276,16 @@ class TestDryRun:
             assert is_dry_run()
         assert path.exists()
 
+    def test_dry_run_log_formats_with_and_without_args(self, caplog):
+        """引数ありは %s を埋め、引数なしは % を含む文言もそのまま出す。"""
+        from comken.runtime import dry_run_log
+
+        with caplog.at_level(logging.INFO):
+            dry_run_log("保存: %s（%d 行）", "out.csv", 3)
+            dry_run_log("進み具合 100%")
+        assert "[DRY-RUN] 保存: out.csv（3 行）" in caplog.text
+        assert "[DRY-RUN] 進み具合 100%" in caplog.text
+
 
 class TestRuntimeState:
     """context manager でのみ切り替わる内部状態のテスト。

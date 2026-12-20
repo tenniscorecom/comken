@@ -22,7 +22,7 @@ from comken.exceptions.files import (
     FileNotWritableError,
     UnsupportedFileSuffixError,
 )
-from comken.exceptions.tables import InvalidTableInputError, TableError
+from comken.exceptions.tables import InvalidTableInputError, TableError, table_not_open_error
 from comken.runtime import dry_run_log, is_dry_run
 
 logger = logging.getLogger(__name__)
@@ -31,19 +31,6 @@ logger = logging.getLogger(__name__)
 _APPEND_HEAD_BYTES = 64 * 1024
 # 文字コードを調べるとき、1 回に読む文字数。全件をメモリに載せないため
 _DETECTION_CHUNK = 1024 * 1024
-
-
-def _table_not_open_error(table_type: str) -> TableError:
-    """``TableError`` の「with 文の外で表を操作した」文言。
-
-    ``with`` の中で使うべきテーブルを、外で操作したときに使う。CSV は
-    ``__enter__`` でファイルを開き、``__exit__`` で書き出すため、
-    外で開くとファイルが閉じている。
-    """
-    return TableError(
-        f"{table_type} は with 文の中で使ってください。"
-        "\n対処: with 文の中で使う（CSV / Excel などは __enter__ で表を開く）。"
-    )
 
 
 def _read_only_write_error() -> TableError:
@@ -403,7 +390,7 @@ class CSV:
     def _ensure_open(self) -> None:
         """``with`` の中で操作中か確かめる。外で操作していたら ``TableError``。"""
         if not self._is_open:
-            raise _table_not_open_error("CSV")
+            raise table_not_open_error("CSV")
 
     @measure
     def read(self) -> Table:

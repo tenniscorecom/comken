@@ -31,7 +31,8 @@ def test_read_raises_when_range_read_returns_no_rows(tmp_path) -> None:
         ):
             table.read(force_com=True)
 
-        assert "PY_Users" in str(exc_info.value)
+        # シート名ではなくテーブル名を出す（1 シートに表が複数あると、シート名では区別できない）
+        assert "「PY_T_Users」" in str(exc_info.value)
         assert "テーブル範囲を読み取れませんでした" in str(exc_info.value)
 
 

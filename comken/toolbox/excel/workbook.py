@@ -36,6 +36,7 @@ from comken.exceptions import (
     TableError,
     UnsupportedFileSuffixError,
 )
+from comken.exceptions.tables import table_not_open_error
 from comken.runtime import dry_run_log, is_dry_run
 from comken.toolbox.excel.computed import ComputedValueReader, load_workbook_or_explain
 from comken.toolbox.excel.sheet import Sheet, iter_rows_requires_read_only_error
@@ -69,14 +70,6 @@ def _engine_openpyxl_only_error(operation: str) -> TableError:
         f"engine='com' で開いた Excel インスタンス、または "
         f"excel.com_handler.{operation}() を使ってください。"
         "\n対処: Excel(path, engine='com') で開いてください。"
-    )
-
-
-def _table_not_open_error(table_type: str) -> TableError:
-    """``TableError`` の「with 文の外で表を操作した」文言。"""
-    return TableError(
-        f"{table_type} は with 文の中で使ってください。"
-        "\n対処: with 文の中で使う（CSV / Excel などは __enter__ で表を開く）。"
     )
 
 
@@ -1241,7 +1234,7 @@ class Excel:
 
     def _ensure_open(self) -> None:
         if not self._is_open or self._is_closed:
-            raise _table_not_open_error("Excel")
+            raise table_not_open_error("Excel")
 
     def _ensure_normal_workbook(self) -> None:
         """通常モード Workbook がまだなら遅延オープンする。

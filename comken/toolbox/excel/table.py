@@ -254,7 +254,7 @@ class ExcelTable:
                     min_row=min_row, max_row=max_row, min_col=min_col, max_col=max_col
                 )
             ]
-        table = table_from_rows(rows, self._excel._types, self._worksheet.title)
+        table = table_from_rows(rows, self._excel._types, name)
         logger.debug(
             "ExcelTable.read: 読み込み完了: sheet=%s table=%s columns=%d rows=%d",
             self._worksheet.title,

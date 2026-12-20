@@ -21,7 +21,7 @@ r"""comken/toolbox/browser/sitebase.py — サイトを表す SiteBase 基底ク
 
     # 1サイトだけ
     with Kintai() as kintai:
-        print(kintai.login("user01", "password").unfilled_days())
+        logger.info("未入力の日: %s", kintai.login("user01", "password").unfilled_days())
 
     # 複数サイトは with を並べるだけ
     with Kintai() as kintai, Keiri() as keiri:
