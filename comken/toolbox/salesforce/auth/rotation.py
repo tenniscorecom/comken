@@ -60,6 +60,16 @@ class SalesforceCredentialRotator:
         interval_days: int = DEFAULT_ROTATION_INTERVAL_DAYS,
         credential_path: Path | None = None,
     ) -> None:
+        """ローテーションに使う Salesforce クライアントと保存先の設定を持つ。
+
+        Args:
+            client: Salesforce API を呼ぶためのクライアント。
+            app_id: ローテーション対象の ECA の ID。
+            credential_prefix: DPAPI に保存する認証情報の prefix（サイト名）。
+            is_enabled: ローテーションを行うかどうか。config.ini の明示設定。
+            interval_days: 何日ごとにローテーションするか。
+            credential_path: 認証情報の保存先。省略時は既定の位置。
+        """
         self._client = client
         self._app_id = app_id
         self._credential_prefix = credential_prefix
@@ -69,12 +79,17 @@ class SalesforceCredentialRotator:
 
     def rotate_if_due(self, today: datetime.date | None = None) -> bool:
         """有効かつ指定日数を過ぎていれば実行し、実行したかを返す。"""
+        # 実行の可否は config.ini の明示設定だけで決める（既定で無効な理由はクラスの docstring）。
         if not self._is_enabled:
             logger.debug(
                 "ローテーションは無効なのでスキップします: prefix=%s", self._credential_prefix
             )
             return False
+        # 判定基準日は、引数で指定がなければ実行日のローカル日付を使う。
         rotation_date = today or local_today()
+        # 期限前なら何もしない。期限判定は DPAPI に保存された
+        # 最終ローテーション日だけを見るので、期限前は Salesforce に
+        # 一切問い合わせない。
         if not self._is_due(rotation_date):
             logger.debug(
                 "ローテーション期限内なのでスキップします: prefix=%s 判定日=%s 間隔=%d日",
@@ -98,6 +113,7 @@ class SalesforceCredentialRotator:
         return True
 
     def _is_due(self, today: datetime.date) -> bool:
+        """最終ローテーション日から指定日数が経っているか判定する。"""
         logger.debug(
             "最終ローテーション日を DPAPI から読みます: prefix=%s path=%s",
             self._credential_prefix,
@@ -108,6 +124,8 @@ class SalesforceCredentialRotator:
                 self._credential_prefix, "last_rotation_date", self._credential_path
             )
         except CredentialNotFoundError:
+            # 最終ローテーション日が無いのは、まだ一度もローテーションして
+            # いないとき。初回は必ず実行対象にする。
             logger.debug(
                 "最終ローテーション日が未保存なので初回として実行対象にします: prefix=%s",
                 self._credential_prefix,
@@ -116,9 +134,12 @@ class SalesforceCredentialRotator:
         try:
             last_rotation_date = datetime.date.fromisoformat(raw_date)
         except ValueError as error:
+            # 保存された日付が壊れている。日付だけ読み直しても直らないので、
+            # 利用者へ直す方法を提示して止める（黙って既定値にしない）。
             raise _credential_rotation_error(
                 f"最終ローテーション日が YYYY-MM-DD 形式ではありません: {raw_date}"
             ) from error
+        # 経過日数を日数で比べ、間隔以上の日数が経過していれば期限切れ。
         elapsed_days = (today - last_rotation_date).days
         logger.debug(
             "最終ローテーションからの経過日数: %d日（間隔=%d日 最終=%s）",
@@ -129,7 +150,10 @@ class SalesforceCredentialRotator:
         return elapsed_days >= self._interval_days
 
     def _rotate(self, rotation_date: datetime.date) -> None:
+        """資格情報をローテーションする（保存してから Salesforce 側を切り替える）。"""
         logger.debug("既存の資格情報を取得します: app_id=%s", self._app_id)
+        # まず現在の資格情報を取り、consumer ID を求める。
+        # 以降の staged 作成・切り替えは、consumer ID を含むパスで行う。
         credentials_response, _ = self._client.request(
             "GET",
             self._client.data_path(f"/apps/oauth/credentials/{self._app_id}"),
@@ -138,6 +162,8 @@ class SalesforceCredentialRotator:
         consumer_id = consumer_id_of(credentials_response)
         base_path = self._client.data_path(f"/apps/oauth/credentials/{self._app_id}/{consumer_id}")
         logger.debug("staged な新資格情報を作成します: consumer_id=%s", consumer_id)
+        # staged を作ると、新しい consumer key / secret が発行されるが、
+        # この時点では本番の認証情報は切り替わっていない。
         response, _ = self._client.request(
             "POST", f"{base_path}/staged", component=ROTATION_COMPONENT
         )
