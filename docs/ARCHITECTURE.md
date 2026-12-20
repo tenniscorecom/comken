@@ -180,6 +180,12 @@ Excel / Excel 内の表データ連携は ``Table.transfer_from(read, mapping, r
 
 詳細は [`outlook.md`](機能/outlook.md) を参照。
 
+### Teams
+
+Teams のワークフローの Webhook へ投稿するだけ（`toolbox.teams`）。ワークフローは「すべてのユーザー」が
+起動できる設定にし、URL を認証情報に入れて秘密として扱う。組織内に絞る（Entra ID のトークン）設定には
+対応しない。理由は [`HISTORY.md`](HISTORY.md) §76。詳細は [`teams.md`](機能/teams.md) を参照。
+
 ### Access
 
 - ネットワーク越しに直接開くと遅く、排他に阻まれ、接続断で破損しうるため、**既定で `local_copy=True`** でローカルコピーして開く
@@ -306,6 +312,7 @@ browser/
 | OS | Windows（`toolbox.windows` / `toolbox.browser` は Windows 専用） |
 | 必須依存 | openpyxl, selenium, pywin32, requests |
 | Outlook 操作 | 従来版（Classic）Outlook が必要。New Outlook は非対応 |
+| Teams 通知 | 投稿先のチャンネルに、ワークフローを「すべてのユーザー」が起動できる設定で作る |
 | 参照方法 | 共有サーバーに置き、各プロジェクトの bat が `PYTHONPATH` を設定して直接参照（[`HISTORY.md`](HISTORY.md) §11 を参照） |
 
 ## 10. パッケージ構成と配置・運用

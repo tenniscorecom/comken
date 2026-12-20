@@ -46,6 +46,7 @@ ERROR_CATEGORIES = (
     ErrorCategory("Excel のエラー", (exceptions.ExcelError,)),
     ErrorCategory("Access のエラー", (exceptions.AccessError,)),
     ErrorCategory("Outlook のエラー", (exceptions.OutlookError,)),
+    ErrorCategory("Teams のエラー", (exceptions.TeamsError,)),
     ErrorCategory(
         "ファイル・設定などのエラー",
         (

@@ -261,3 +261,13 @@ class SalesforceReportAccessDeniedError(SalesforceError):
         self.report_id = report_id
         self.status_code = status_code
         self.detail = detail
+
+
+class TeamsError(ComkenError):
+    """Teams へ送れなかった。具体的な状況はメッセージに出る
+
+    発生箇所: ``TeamsNotifier.send``
+
+    対処:
+        メッセージに書かれた対処に従う。直らなければメッセージをそのまま管理者へ
+    """

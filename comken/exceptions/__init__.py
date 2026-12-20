@@ -12,6 +12,7 @@ ComkenError
 ├── FileSuffixMissingError
 ├── AccessError
 ├── OutlookError
+├── TeamsError
 ├── ExcelError
 │   ├── ExcelApplicationNotAvailableError
 │   └── SheetNotFoundError
@@ -114,6 +115,7 @@ from comken.exceptions.web import (
     SalesforceReportIDNotFoundError,
     SalesforceReportTruncatedError,
     SalesforceRequestError,
+    TeamsError,
 )
 
 __all__ = [
@@ -137,6 +139,7 @@ __all__ = [
     "FileDeletionError",
     "FileSuffixMissingError",
     "OutlookError",
+    "TeamsError",
     "CredentialError",
     "CredentialNotFoundError",
     "PasswordRejectedError",
