@@ -28,7 +28,7 @@ URL が漏れると、そのチャンネルに誰でも書き込めてしまう�
 3. 作ったワークフローを編集し、最初の手順「Webhook 要求を受信したとき」の
    **「フローをトリガーできるユーザー」を「すべてのユーザー」にして保存する**
 4. 同じ手順に出ている URL をコピーする
-5. `python -m comken cred gui` で、サイト名 `teams_日次通知` のような名前（半角英数字と `_`）、
+5. `python -m comken cred gui` で、サイト名 `teams_daily` のような名前（半角英数字と `_` だけ。日本語は使えない）、
    項目名 `webhook_url` で URL を登録する
 
 手順 3 を「組織内のユーザー」のままにすると、URL だけでは送れない（`TeamsError` の HTTP 401 / 403）。
@@ -42,7 +42,7 @@ URL が漏れると、そのチャンネルに誰でも書き込めてしまう�
 from comken.toolbox.credentials import Credentials
 from comken.toolbox.teams import CardColor, TeamsNotifier
 
-notifier = TeamsNotifier(Credentials("teams_日次通知").webhook_url)
+notifier = TeamsNotifier(Credentials("teams_daily").webhook_url)
 
 notifier.send("売上集計 完了", "3,421 件を処理しました")
 ```

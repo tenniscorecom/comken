@@ -46,7 +46,7 @@ class TeamsNotifier:
         from comken.toolbox.credentials import Credentials
         from comken.toolbox.teams import CardColor, TeamsNotifier
 
-        notifier = TeamsNotifier(Credentials("teams_通知").webhook_url)
+        notifier = TeamsNotifier(Credentials("teams_daily").webhook_url)
         notifier.send("売上集計 完了", "3,421 件を処理しました")
         notifier.send("売上集計 失敗", str(error), color=CardColor.RED)
     """
