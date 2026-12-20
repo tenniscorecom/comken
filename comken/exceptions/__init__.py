@@ -51,7 +51,8 @@ ComkenError
 │   ├── HistoryLockTimeoutError
 │   └── ReportNotDownloadedError
 
-カテゴリ基底クラスはまとめて捕捉するために使い、直接送出しない。
+カテゴリ基底クラスはまとめて捕捉するためにも使うが、対処が同じ失敗には
+メッセージを添えて直接送出する（個別の例外を足すのは、対処が違うときだけ）。
 """
 
 from comken.exceptions.base import (

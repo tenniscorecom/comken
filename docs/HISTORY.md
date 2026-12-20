@@ -1920,3 +1920,17 @@ README に置き、テストで「印のある行」と「一覧」が食い違�
 
 **雛形だけ import の並び替え（ruff の I001）を外した。** 雛形は `comken` と `src.sites.*` の両方を import する。comken の中では
 `src` が外のパッケージ扱い、コピー先では自分のパッケージ扱いになり、正しい並びが逆になる。コピー先で ruff が通る並びにそろえてある。
+## 78. Excel.read の force_com と types、Salesforce の dry-run ログ、ダウンロードの一時フォルダ（2026-12-20・v3.4.0）
+
+**`Excel.read(force_com=True)` で Excel 本体の計算をするようにした。** これまでは引数を受け取るだけで使っておらず、
+保存済みの計算値をそのまま返していた。`Sheet.read_range` や `read_table` と同じく COM で読む。
+
+**`Excel.read()` でも `Excel(types=...)` を効かせる。** `read_table()` は効くのに `read()` だけ効かず、同じブックで
+読み方によって型が変わっていた。`types` に書いた列だけ変換するのは `read_table()` と同じ。
+
+**Salesforce の dry-run のログに、レコードの値を出さない。** 項目名だけを出す。値は顧客情報のことがあるので、
+CSV・Access と同じく出さない（68 章）。
+
+**ブラウザのダウンロード用の一時フォルダも、残ったものを片付ける。** 強制終了すると `%TEMP%` に残り続けていた。
+Excel・Access の作業コピーと同じ `remove_stale_local_copies` を使い、作ってから 1 日たったものだけ消す
+（同時に動いている別の実行のフォルダは消さない）。

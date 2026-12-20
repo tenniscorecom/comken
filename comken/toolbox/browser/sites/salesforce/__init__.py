@@ -10,13 +10,17 @@ comken.toolbox.salesforce（API版）の Reports and Dashboards REST API は2000
 （サンドボックスは ``SANDBOX_*``）をそのまま使う（同じ URL を二重に書かない）。
 サンドボックスは ``Solution(sandbox=True)`` で開く。
 
+    import logging
+
     from comken.toolbox.browser.sites.salesforce import site_for
+
+    logger = logging.getLogger(__name__)
 
     site_class = site_for(report_url)
     with site_class() as sf:
         sf.login_with_credentials()  # prefix省略 → CREDENTIAL_PREFIX / MFA承認は人が行う
         for report_id, path in sf.export_reports(reports):
-            print(report_id, path)
+            logger.info("レポート: %s（%s）", report_id, path)
 
 組織を増やすときは、このフォルダに ``SalesforceReportBrowser`` を継承したファイルを
 1つ足す。**`BASE_URL` または `NAME` を空のままにしない**（空だと土台クラス扱いで

@@ -207,7 +207,7 @@ End Function
 
 ## 日付の計算
 
-「今の時刻」と「今日」は `comken.core` ファサードから取る（[規約 §4「日時」](../CONVENTIONS.md#4-日時)）。
+「今の時刻」と「今日」は `comken.core.dates` から取る（[規約 §4「日時」](../CONVENTIONS.md#4-日時)）。
 `datetime.datetime.now()` / `datetime.date.today()` を直接呼ばない。
 
 ```python

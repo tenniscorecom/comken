@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -849,6 +850,34 @@ class TestSalesforceCrud:
         with _salesforce([]) as (client, session, _), dry_run():
             operation(client)
         session.request.assert_not_called()
+
+    def test_dry_run_log_has_no_record_values(self, caplog):
+        """dry-run のログにレコードの値が出ない（項目名・件数・レコード ID だけ）。"""
+        caplog.set_level(logging.INFO)
+        data = {"Name": "山田太郎", "Phone": "03-1234-5678"}
+        with _salesforce([]) as (client, _session, _), dry_run():
+            client.insert("Account", data)
+            client.insert_many("Account", [data, data])
+            client.update("Account", "001xx", data)
+            client.upsert("Account", "ExternalId__c", {"ExternalId__c": "A1", **data})
+
+        lines = [
+            record.getMessage() for record in caplog.records if "[DRY-RUN]" in record.getMessage()
+        ]
+        assert len(lines) == 4
+        for line in lines:
+            # 値は顧客情報のことがあるので出さない
+            assert "山田太郎" not in line
+            assert "03-1234-5678" not in line
+            assert "A1" not in line
+            # 項目名は出ている
+            assert "Name" in line
+            assert "Phone" in line
+        # オブジェクト名・件数・レコード ID・外部 ID 項目名も出ている
+        assert all("Account" in line for line in lines)
+        assert "2 件 insert" in lines[1]
+        assert "001xx" in lines[2]
+        assert "ExternalId__c" in lines[3]
 
     def test_dry_run_still_allows_reads(self):
         """dry-run でも読み取りは通常どおり実行する。"""

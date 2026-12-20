@@ -5,6 +5,7 @@ import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 from openpyxl import Workbook
@@ -439,6 +440,118 @@ class TestReadComputedRowsDropsBlankRows:
 
         assert rows == [("1", "A")]
         assert table.to_rows() == [{"ID": "1", "名前": "A"}]
+
+
+class TestExcelReadForceCom:
+    """``Excel.read(force_com=True)`` の契約テスト。
+
+    保存済みの計算値（キャッシュ）を無視して、Excel 実機で計算し直した値を
+    読む。``Sheet.read_range(force_com=True)`` / ``ExcelTable.read(force_com=True)``
+    と同じく COM へ昇格する。
+    """
+
+    @staticmethod
+    def _book(path: Path) -> None:
+        """見出し + データ 1 行のブックを作る。"""
+        with Excel(path) as excel:
+            sheet = excel.create_sheet("データ")
+            sheet.write_range("A1:B1", [["ID", "金額"]])
+            sheet.write_value("A2", "1")
+            sheet.write_value("B2", 10)
+
+    def test_force_com_goes_through_com(self, tmp_path, monkeypatch) -> None:
+        """``force_com=True`` は COM を通る（キャッシュを読んだだけでは終わらない）。"""
+
+        class _ComUsedError(Exception):
+            pass
+
+        def _raise(*_args: object, **_kwargs: object) -> None:
+            raise _ComUsedError
+
+        path = tmp_path / "forced.xlsx"
+        self._book(path)
+        monkeypatch.setattr("comken.toolbox.windows.excel_com.ExcelCOMHandler", _raise)
+
+        with Excel(path, read_only=True) as excel, pytest.raises(_ComUsedError):
+            excel.read("データ", force_com=True)
+
+    def test_force_com_reads_recalculated_values(self, tmp_path) -> None:
+        """``force_com=True`` の値は COM が返した値になる。"""
+        path = tmp_path / "forced_values.xlsx"
+        self._book(path)
+        com = MagicMock()
+        com.__enter__.return_value.read_row_values.return_value = [("ID", "金額"), ("1", 20)]
+
+        with (
+            patch("comken.toolbox.windows.excel_com.ExcelCOMHandler", return_value=com) as handler,
+            Excel(path, read_only=True) as excel,
+        ):
+            table = excel.read("データ", force_com=True)
+
+        assert table.to_rows() == [{"ID": "1", "金額": 20}]
+        handler.assert_called_once_with(path, local_copy_threshold_mb=0)
+        com.__enter__.return_value.read_row_values.assert_called_once_with("データ", 1)
+
+    def test_without_force_com_stays_on_openpyxl(self, tmp_path, monkeypatch) -> None:
+        """``force_com`` を付けないときは COM を使わない（保存済みの値を返す）。"""
+
+        class _ComUsedError(Exception):
+            pass
+
+        def _raise(*_args: object, **_kwargs: object) -> None:
+            raise _ComUsedError
+
+        path = tmp_path / "no_force.xlsx"
+        self._book(path)
+        monkeypatch.setattr("comken.toolbox.windows.excel_com.ExcelCOMHandler", _raise)
+
+        with Excel(path, read_only=True) as excel:
+            table = excel.read("データ")
+
+        assert table.to_rows() == [{"ID": "1", "金額": 10}]
+
+
+class TestExcelReadTypes:
+    """``Excel.read()`` が ``Excel(types=...)`` を効かせる契約テスト。
+
+    ``read_table`` は ``types`` に書いた列だけを変換する。シートを読む
+    ``read()`` も同じ規則になるようにする（書いていない列は元の型のまま）。
+    """
+
+    @staticmethod
+    def _book(path: Path) -> None:
+        """文字列で値を入れたブックを作る。"""
+        with Excel(path) as excel:
+            sheet = excel.create_sheet("データ")
+            sheet.write_range("A1:B1", [["ID", "金額"]])
+            sheet.write_value("A2", "1")
+            sheet.write_value("B2", "10")
+
+    def test_only_types_columns_are_converted(self, tmp_path) -> None:
+        """``types`` に書いた列だけ変換し、書いていない列は元のまま。"""
+        path = tmp_path / "types.xlsx"
+        self._book(path)
+
+        with Excel(path, read_only=True, types={"ID": int}) as excel:
+            table = excel.read("データ")
+
+        assert table.to_rows() == [{"ID": 1, "金額": "10"}]
+
+    def test_com_engine_applies_types(self, tmp_path) -> None:
+        """``engine='com'`` の ``read()`` でも ``types`` が効く。"""
+        path = tmp_path / "types_com.xlsx"
+        path.write_bytes(b"")
+        com = MagicMock()
+        com.read.return_value = Table(["ID", "金額"], [{"ID": "1", "金額": "10"}])
+
+        excel = Excel(path, engine="com", local_copy=False, types={"ID": int})
+        excel._com_handler = com  # __enter__ を経由せず直接差し込む
+        excel._is_open = True
+        excel._is_closed = False
+
+        table = excel.read("データ")
+
+        assert table.to_rows() == [{"ID": 1, "金額": "10"}]
 
 
 class TestFindSheet:

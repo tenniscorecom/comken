@@ -52,7 +52,7 @@ class LoginPage(AppPage):
                 secure = change_password(cred, result.submit_new_password)
             else:
                 secure = result
-            print(secure.get_heading())
+            logger.info("見出し: %s", secure.get_heading())
 
         検知方法（サイトによって挙動が違うので、実際に確かめて選ぶ）:
           1. **URL が変わる**（例: /login → /change-password）。最も多いパターンで、

@@ -621,6 +621,27 @@ class Excel:
         # openpyxl で読んだときと同じ値にそろえる（COM は整数も 1001.0 で返すため）
         return [tuple(to_plain_value(value) for value in row) for row in rows]
 
+    def _read_sheet_with_com(self, sheet_name: str, min_row: int) -> list[tuple[Any, ...]]:
+        """Excel 実機で再計算した値を、見出し行を含む行タプルのリストで読む。
+
+        ``_read_range_with_com`` と同じ値にそろえる（COM は整数も ``1001.0`` で返すため
+        ``to_plain_value`` を通す）。読む範囲は COM 側の ``UsedRange`` で決める
+        （openpyxl でブック全体を開かずに済むため）。全セルが空の行は捨てる
+        （見出しの判定を openpyxl の経路とそろえるため）。
+        """
+        if self._is_dirty:
+            self._prepare_com_working_copy()
+        self._sync_working_file()
+        from comken.toolbox.windows.excel_com import ExcelCOMHandler, to_plain_value
+
+        with ExcelCOMHandler(self._working_path, local_copy_threshold_mb=0) as excel_com:
+            rows = excel_com.read_row_values(sheet_name, min_row)
+        return [
+            tuple(to_plain_value(value) for value in row)
+            for row in rows
+            if not all(value is None for value in row)
+        ]
+
     @property
     def com_handler(self) -> ExcelCOMHandler:
         """engine='com' で開いている内部の ``ExcelCOMHandler`` を返す。
@@ -973,9 +994,10 @@ class Excel:
         """見出し行をキーに計算結果を読み ``Table`` で返す。未計算時だけCOMへ昇格する。
 
         ``header_row`` で見出し行の番号を指定する。既定は 1（先頭行）。
-        ``force_com=True`` でキャッシュを無視して Excel 実機で強制再計算させる。
-        数式の列は ``Table`` 化されない（文字列のまま入るので、必要なら ``Table`` の
-        ``types`` で ``int`` / ``float`` などに変換すること）。
+        ``force_com=True`` でキャッシュを無視して Excel 実機で強制再計算させる
+        （数式の計算結果が保存されていないブックでも、Excel で計算し直した値を返す）。
+        ``Excel(types=...)`` に書いた列だけ変換関数を通す（書いていない列はセルの値を
+        そのまま返す。``read_table`` と同じ規則）。
 
         engine='com' で開いたブックは、内部で保持している ``ExcelCOMHandler`` に
         そのまま委譲する（COM で再計算済みの値を読む）。
@@ -1004,6 +1026,7 @@ class Excel:
                     {column: to_plain_value(value) for column, value in row.items()}
                     for row in com_table
                 ],
+                types=self._types,
             )
             logger.debug(
                 "read を実行しました (COM): sheet=%s header_row=%d rows=%d",
@@ -1013,7 +1036,11 @@ class Excel:
             )
             return table
         self._ensure_sheet_exists(sheet_name)
-        rows = self._computed._read_computed_rows(sheet_name, header_row)
+        if force_com:
+            # キャッシュを無視して Excel 実機で再計算した値を読む
+            rows = self._read_sheet_with_com(sheet_name, header_row)
+        else:
+            rows = self._computed._read_computed_rows(sheet_name, header_row)
         if not rows:
             logger.debug(
                 "read: シートにデータ行がありませんでした: sheet=%s header_row=%d",
@@ -1021,7 +1048,7 @@ class Excel:
                 header_row,
             )
             return Table([], [])
-        table = table_from_rows(rows, {}, sheet_name)
+        table = table_from_rows(rows, self._types, sheet_name)
         logger.debug(
             "read を実行しました (openpyxl): sheet=%s header_row=%d data_rows=%d",
             sheet_name,

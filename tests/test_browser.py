@@ -16,6 +16,7 @@ from selenium.common.exceptions import NoSuchElementException, TimeoutException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
+from comken.core.files import ops
 from comken.exceptions import BrowserError, ElementNotFoundError
 from comken.toolbox import browser
 from comken.toolbox.browser import (
@@ -31,6 +32,7 @@ from comken.toolbox.browser.management import sessions as sessions_module
 from comken.toolbox.browser.management.sessions import BrowserSession as InternalBrowserSession
 from comken.toolbox.browser.management.startup import _build_driver, create_service
 from comken.toolbox.browser.sitebase import _resolve_profile_dir
+from tests.file_times import set_created_seconds_ago
 
 
 class TestPublicApi:
@@ -1100,6 +1102,39 @@ class TestSiteBaseDownloadDir:
             assert kintai.downloads.path != keiri.downloads.path
             assert kintai.downloads.path.name == "kintai"
             assert keiri.downloads.path.name == "keiri"
+
+
+class TestDownloadDirStaleCleanup:
+    """一時ダウンロードフォルダは、強制終了で残った古いものだけを片付ける。
+
+    ブラウザの一時フォルダは、プロセスが強制終了されると残ったままになる
+    （with を抜けないと消せないため）。Excel・Access の作業コピーと同じく、
+    「1 日以上前に作られたもの」だけ消す。
+    """
+
+    def test_removes_stale_folder_and_keeps_running_one(self, temp_folder):
+        """古い一時フォルダは消え、同時に動いている新しいフォルダは残る。"""
+        stale = temp_folder / "comken_dl_old"
+        stale.mkdir()
+        (stale / "download.txt").write_text("old", encoding="utf-8")
+        set_created_seconds_ago(stale, ops.STALE_LOCAL_COPY_SECONDS + 60)
+        # 同時に動いている別の実行のフォルダは新しいので残す
+        running = temp_folder / "comken_dl_running"
+        running.mkdir()
+
+        download_dir = DownloadDir()
+
+        assert not stale.exists()
+        assert running.exists()
+        assert download_dir.path.exists()
+
+    def test_keeps_folder_created_just_now(self):
+        """作ったばかりのフォルダは、次の実行でも消されない。"""
+        first = DownloadDir()
+        second = DownloadDir()
+
+        assert first.path.exists()
+        assert second.path.exists()
 
 
 class TestResolveProfileDir:

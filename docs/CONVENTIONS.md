@@ -543,7 +543,7 @@ raise ExcelError(f"シート「{name}」が見つかりません。存在する�
    `core/logger/environment.py` / `core/logger/local.py` の
    `setup_logging()` / `setup_local_logging()` は、 ログの出力先を root に
    用意し終えた直後に、障害調査用の comken バージョンを INFO ログへ1回だけ
-   記録する（27 章）。config 経由ではなくロガー側で出すため、 config を使わない
+   記録する（[HISTORY.md](HISTORY.md) 27 章）。config 経由ではなくロガー側で出すため、 config を使わない
    利用側（Salesforce レポートダウンローダー等）でも出る
 5. **`toolbox/csv/file.py` →
    `toolbox/excel/workbook.py` → `toolbox/excel/sheet.py` →

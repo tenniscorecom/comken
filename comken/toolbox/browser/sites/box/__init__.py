@@ -7,13 +7,17 @@
 ``Box`` の本体は ``site.py`` に置く (``〇〇Site`` と ``〇〇SiteOptions``
 は必ず同じファイル)。
 
+    import logging
+
     from comken.toolbox.browser.sites.box import Box
+
+    logger = logging.getLogger(__name__)
 
     with Box() as box:
         box.login()
         folder = box.go_folder("0")
         for item in folder.items():
-            print(item.name)
+            logger.info("アイテム: %s", item.name)
 """
 
 from comken.toolbox.browser.sites.box.site import (

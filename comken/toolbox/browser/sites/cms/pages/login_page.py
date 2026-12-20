@@ -36,7 +36,7 @@ class LoginPage(AppPage):
         画面遷移メソッドは遷移先のページクラスを返す。
         呼び出し側は返ってきたオブジェクトをそのまま使える:
             top = login_page.login("user", "pass")
-            print(top.get_heading())
+            logger.info("見出し: %s", top.get_heading())
 
         ユーザー名・パスワードが間違っている場合はログイン画面にエラー表示が
         残るため、``LoginFailedError``（サイト側のエラー文言つき）を送出する。

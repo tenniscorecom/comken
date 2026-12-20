@@ -16,6 +16,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
+from comken.core.files.ops import remove_stale_local_copies
 from comken.core.timer import measure
 from comken.exceptions import BrowserError
 
@@ -80,6 +81,10 @@ class DownloadDir:
             self.path.mkdir(parents=True, exist_ok=True)
             self._is_temp = False
         else:
+            # 強制終了などで残った一時フォルダは、次に一時フォルダを作るときに片付ける。
+            # ``remove_stale_local_copies`` は「作った日時が 1 日以上前」のものだけ消すので、
+            # 同時に動いている別の実行のフォルダは消さない（Access の作業コピーと同じ扱い）。
+            remove_stale_local_copies(prefix)
             self.path = Path(tempfile.mkdtemp(prefix=prefix))
             self._is_temp = True
         # 既存フォルダを指定した場合、前回のファイルを wait() の完了対象にしないための記録

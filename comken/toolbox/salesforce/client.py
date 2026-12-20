@@ -65,6 +65,16 @@ def _insert_error_text(errors: object) -> str:
     return " / ".join(texts)
 
 
+def _dry_run_field_names(data: dict[str, Any]) -> str:
+    """dry-run のログに出す項目名（キー）の一覧を組み立てる。
+
+    **値は顧客情報のことがあるので出さない。** ログに出すのは項目名だけ。
+    """
+    if not data:
+        return "項目なし"
+    return "、".join(str(key) for key in data)
+
+
 def _no_sandbox_error(display_name: str) -> SalesforceError:
     """``SalesforceError`` の「この組織にサンドボックスが登録されていない」文言。"""
     return SalesforceError(
@@ -653,7 +663,9 @@ class SalesforceBase:
             data: 作成するレコードの項目と値。
         """
         if is_dry_run():
-            dry_run_log("Salesforce %s に insert: %s", object_name, data)
+            dry_run_log(
+                "Salesforce %s に insert（項目: %s）", object_name, _dry_run_field_names(data)
+            )
             return DRY_RUN_RECORD_ID
         result, _ = self.request(
             "POST", self.data_path(f"/sobjects/{object_name}"), body=data, component="crud"
@@ -685,7 +697,10 @@ class SalesforceBase:
             return []
         if is_dry_run():
             dry_run_log(
-                "Salesforce %s に %d 件 insert（1 件目: %s）", object_name, len(records), records[0]
+                "Salesforce %s に %d 件 insert（1 件目の項目: %s）",
+                object_name,
+                len(records),
+                _dry_run_field_names(records[0]),
             )
             return [DRY_RUN_RECORD_ID] * len(records)
         record_ids: list[str] = []
@@ -728,7 +743,12 @@ class SalesforceBase:
             data: 更新する項目と値。
         """
         if is_dry_run():
-            dry_run_log("Salesforce %s (%s) を update: %s", object_name, record_id, data)
+            dry_run_log(
+                "Salesforce %s (%s) を update（項目: %s）",
+                object_name,
+                record_id,
+                _dry_run_field_names(data),
+            )
             return
         self.request(
             "PATCH",
@@ -750,7 +770,12 @@ class SalesforceBase:
             SalesforceError: data に external_id_field が無い場合。
         """
         if is_dry_run():
-            dry_run_log("Salesforce %s を upsert（%s）: %s", object_name, external_id_field, data)
+            dry_run_log(
+                "Salesforce %s を upsert（外部 ID 項目: %s、項目: %s）",
+                object_name,
+                external_id_field,
+                _dry_run_field_names(data),
+            )
             return
         if external_id_field not in data:
             raise _external_id_missing_error(object_name, external_id_field)
