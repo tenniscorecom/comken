@@ -58,6 +58,10 @@ class Sheet:
     PY_TABLE_PREFIX = "PY_T_"
 
     def __init__(self, excel: Excel, worksheet: Worksheet) -> None:
+        """Excel ブックと、対象とするワークシートを紐づけた状態を作る。
+
+        通常は ``Excel`` 側の ``sheet()`` などで受け取る。直接作らない。
+        """
         self._excel = excel
         self._worksheet = worksheet
 
@@ -102,6 +106,8 @@ class Sheet:
         ``start_cell`` は見出しの左上セルです。作成直後の Table はメモリ上の
         現在値で、Excel ファイルへの保存は Excel の save/with 契約で後から行います。
         """
+        # Python が作る表は PY_ シートの PY_T_ テーブルに限る。他の仕組み
+        # （ODBC・人・VBA）が作った表へ Python が書き込まないように、先に確かめる。
         self._excel._ensure_python_sheet_name(
             self._worksheet.title,
             f'create_sheet("{self._excel.PY_PREFIX}{self._worksheet.title}")',
@@ -130,11 +136,16 @@ class Sheet:
             start_column_number = column_index_from_string(start_column)
         except (TypeError, ValueError):
             raise InvalidTableInputError(f"start_cell が不正です: {start_cell!r}") from None
+        # 実テーブル範囲は見出し 1 行 + データ行で決める。0 行でも Excel の
+        # テーブルは「見出し + 1 行」を残すので、最低 1 行は必ず範囲に含める
+        # （excel/table.py の replace と同じ考え方）。
         end_row = start_row + max(len(table), 1)
         end_column = start_column_number + len(table.columns) - 1
         # Excel の実テーブル範囲は、無関係なセルではなく見出し・データから計算します。
         ref = f"{start_cell.upper()}:{get_column_letter(end_column)}{end_row}"
         add_table_definition(self._worksheet, name, ref)
+        # 見出し行とデータ行をセルへ書き込む。列は start_cell を起点に
+        # 1 つずつ右へずらしながら埋める。
         for column, header in enumerate(table.columns, start_column_number):
             self._worksheet.cell(start_row, column, header)
         for row_number, row in enumerate(table.to_rows(), start_row + 1):
@@ -207,6 +218,8 @@ class Sheet:
         """
         self._excel._ensure_open()
         raw = self._worksheet[cell].value
+        # 数式でないセルは、保存済みの値をそのまま返す。数式セルは保存済みの
+        # 計算値を使い、それが無いときと force_com=True のときだけ Excel 本体（COM）で計算する。
         if not is_formula(raw) and not force_com:
             logger.debug(
                 "read_value: キャッシュ済み値を返します: sheet=%s cell=%s",
@@ -424,6 +437,8 @@ class Sheet:
         """
         self._excel._ensure_open()
         target = self._worksheet[cell]
+        # 既存のフォントをコピーして、渡された項目だけ書き換える。
+        # 書き換えなかった項目（太字・色など）はコピーの値が残る。
         font = copy(target.font)
         if bold is not None:
             font.bold = bold

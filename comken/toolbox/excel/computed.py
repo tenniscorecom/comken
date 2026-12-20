@@ -69,6 +69,7 @@ class ComputedValueReader:
     """
 
     def __init__(self, excel: Excel) -> None:
+        """Excel インスタンスへの参照だけを持つ。状態は ``_excel`` 側（作業ファイル等）が持つ。"""
         self._excel = excel
 
     @measure
@@ -115,6 +116,7 @@ class ComputedValueReader:
         cache = (
             self._excel._stream_workbook_data_only if data_only else self._excel._stream_workbook
         )
+        # 既に開いているものを使い回す。zip を読む回数を増やさないため。
         if cache is not None:
             logger.debug("_open_stream_workbook: キャッシュを返します: data_only=%s", data_only)
             return cache
@@ -345,6 +347,8 @@ class ComputedValueReader:
         同一セッション内で使い回すため）で、閉じるのは ``Excel.close()`` に任せる。
         """
         if self._excel._reads_from_memory():
+            # 書き込み直後・新規ブックはメモリ上の Workbook を読む。メモリ上の
+            # 数式には計算結果が入っていないので、数式があれば COM へ昇格する。
             self._excel._ensure_normal_workbook()
             assert self._excel._workbook is not None
             formula_sheet = self._excel._workbook[sheet_name]
@@ -366,6 +370,10 @@ class ComputedValueReader:
         cached_workbook = self._open_stream_workbook(data_only=True)
         formula_workbook: Workbook | None = None
         cached_sheet = cached_workbook[sheet_name]
+        # 保存済みの計算値を 1 セルずつ読む。空のセル（None）だけ、数式側の
+        # ブックを開いて「計算済みの値が無いのか、数式なのか」を確かめる。
+        # 数式側のブックは 1 セルでも空が出たら初めて開くので、数式が無い
+        # ブックは zip を 1 度しか読まない。
         rows = []
         needs_com = False
         for row_number in range(min_row, max_row + 1):

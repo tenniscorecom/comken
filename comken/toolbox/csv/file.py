@@ -109,6 +109,8 @@ def _inspect_csv_head(head: bytes) -> tuple[list[str], str, str] | None:
     """
     has_bom = head.startswith(b"\xef\xbb\xbf")
     body = head[3:] if has_bom else head
+    # 先頭から 1 行分（改行まで）を取り出す。CRLF なら末尾の \r だけ外し、
+    # 書き足すときの改行（terminator）も覚えておく。
     newline_at = body.find(b"\n")
     if newline_at == -1:
         return None
@@ -117,6 +119,8 @@ def _inspect_csv_head(head: bytes) -> tuple[list[str], str, str] | None:
     if line.endswith(b"\r"):
         line = line[:-1]
         terminator = "\r\n"
+    # 文字コードを決める。BOM 付きなら utf-8-sig。見出しが ASCII だけなら
+    # 先頭だけでは決められないので None（呼び出し側は全件を書き直す経路に任せる）。
     if has_bom:
         encoding, text = UTF8_SIG, line.decode(UTF8, errors="replace")
     elif line.isascii():
@@ -289,6 +293,8 @@ def encode_rows_as_bytes(
     """
     if not rows:
         return b""
+    # 列名と列の順番は 1 行目の dict のキーで決める。2 行目以降でキーの並びが
+    # 違っても DictWriter がこの順番にそろえ、1 行目に無いキーがあれば止まる。
     text_buf = io.StringIO(newline="")
     columns = list(rows[0].keys())
     writer = csv.DictWriter(text_buf, fieldnames=columns, extrasaction="raise")
@@ -344,6 +350,11 @@ class CSV:
         read_only: bool = False,
         dry_run: bool = False,
     ) -> None:
+        """CSV ファイルのパスと、書き方の設定を持つ。
+
+        ファイルを開くのは ``__enter__``。``with`` の外で操作すると ``TableError``。
+        ``encoding=`` に使えない文字コードを渡すと ``CSVError``。
+        """
         self.path = to_path(source)
         if self.path.suffix.lower() != ".csv":
             raise UnsupportedFileSuffixError(self.path, (".csv",))
@@ -360,6 +371,7 @@ class CSV:
         self._types = dict(types or {})
         self._read_only = read_only
         self._dry_run = dry_run
+        # 書き換え（replace）の保留内容。ファイルへの書き込みは ``_commit()`` まで行わない。
         self._pending: Table | None = None
         # 既存ファイルへ「行を足すだけ」のときの保留。ファイルの中身は読まず、足す行だけを
         # 持つ（確定時にファイルの末尾へ書き足す）。``_plan_in_place_append`` が参照
@@ -373,6 +385,7 @@ class CSV:
         self._is_open = False
 
     def __enter__(self) -> Self:
+        """``with`` に入ったら表を操作できる状態にする。"""
         self._is_open = True
         return self
 
@@ -382,11 +395,13 @@ class CSV:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
+        """``with`` を抜けるときに保留中の内容を書き出す。例外が出ていたら書かない。"""
         if exc_type is None:
             self._commit()
         self._is_open = False
 
     def _ensure_open(self) -> None:
+        """``with`` の中で操作中か確かめる。外で操作していたら ``TableError``。"""
         if not self._is_open:
             raise _table_not_open_error("CSV")
 
@@ -405,6 +420,8 @@ class CSV:
             # replace/write の結果は保存前でも、同じ処理中の「現在の Table」として読める。
             logger.debug("CSV read は保留中 Table を返します: %s", self.path)
             return self._pending
+        # 保留中の Table が無いのでファイルを読む。空ファイルは列の指定が
+        # 無ければ列を決められないため、その場で ``CSVError`` になる。
         logger.debug("CSV 読み込み開始: %s", self.path)
         if not self.path.exists():
             logger.debug("CSV ファイルが存在しません: %s", self.path)
@@ -430,6 +447,9 @@ class CSV:
         ``read()`` と ``iter_rows()`` が同じ規則で読むよう、ここに 1 か所にまとめる。
         """
         records = self._records(source)
+        # 列名が明示されていればそれを使う。無ければ 1 行目（見出し）を読む。
+        # 1 行目も無い（見出しの無い CSV）ときは空の列名になるので、
+        # ``_validate_columns()`` が「見出しが無い」で止まる。
         columns = self._columns or next(records, (0, []))[1]
         self._validate_columns(columns)
         return columns, self._data_rows(columns, records)
@@ -510,6 +530,7 @@ class CSV:
             raise CSVError(_invalid_encoding_message(self.path, codec, error)) from error
 
     def _validate_columns(self, columns: list[str]) -> None:
+        """見出しの列名を確かめる（空欄・重複があれば ``CSVError``）。"""
         if not columns:
             raise CSVError(_missing_header_message(self.path))
         empty = [index for index, column in enumerate(columns, 1) if column == ""]
@@ -531,6 +552,8 @@ class CSV:
         if not isinstance(rows, (list, Table)):
             raise InvalidTableInputError("CSV の置換には Table または行リストを指定してください。")
         self._materialize_appended()
+        # 書く内容を Table に揃える。行が 0 件のときは列をどこから取るか
+        # 決まらないため、columns= / 保留中の Table / 既存ファイル の順で探す。
         if isinstance(rows, Table):
             table = rows
         elif rows:
@@ -639,6 +662,8 @@ class CSV:
         """
         if self._read_only:
             return
+        # dry-run のときはファイルを書き換えず、「書くはずだった内容」だけを
+        # ログに出す。Excel・State と同じ扱い。
         if self._dry_run or is_dry_run():
             if not self._dry_run_reported:
                 if self._appended is not None:
@@ -697,6 +722,8 @@ class CSV:
         table, plan = self._appended, self._append_plan
         if table is None or plan is None or len(table) == 0:
             return
+        # 足す行だけを変換してバイト列にしておく。既存ファイルを開くのは
+        # 後の工程で、この段階では既存ファイルには触らない。
         encoding, terminator = plan
         buffer = io.StringIO(newline="")
         writer = csv.DictWriter(
@@ -738,6 +765,7 @@ class CSV:
         self._pending = current
 
     def _write(self, table: Table) -> None:
+        """保留中の表を CSV ファイルへ書き出す（一時ファイル経由で入れ替える）。"""
         encoding = self._write_encoding
         logger.debug(
             "CSV 書き込み: %s, %d 行, %d 列, encoding=%s",
@@ -747,6 +775,8 @@ class CSV:
             encoding,
         )
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # 一時ファイルへ書いてから元のファイルと入れ替える（atomic_write）。
+        # 途中で失敗しても元のファイルは無傷で残る。
         try:
             with (
                 atomic_write(self.path) as temporary_path,

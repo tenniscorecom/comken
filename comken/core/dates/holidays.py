@@ -97,6 +97,7 @@ def is_workday(
     target = to_date(target)
     cal = _resolve_singleton()
     cal._maybe_warn_expiring(target)
+    # 土日を休業扱いにしてから、祝日・会社休日の判定へ進む。
     if skip_weekends and target.weekday() >= 5:  # 5 = Saturday, 6 = Sunday
         return False
     return not cal.is_holiday(target)
@@ -122,6 +123,7 @@ def workday(
     target = to_date(target)
     if n == 0:
         return target
+    # 1 営業日ずつ n 回ずらす。n が負なら後ろ方向へ進む。
     cursor = target
     steps = abs(n)
     step_days = 1 if n > 0 else -1
@@ -148,6 +150,8 @@ def count_workdays(
     祝日データが壊れていても上限に当たって例外にはならない）。
     """
     start, end = to_date(start), to_date(end)
+    # 開始日と終了日を入れ替えても数え方は同じなので、小さいほうを先に
+    # 走査し、向きは符号で表す。
     if start <= end:
         lo, hi = start, end
         sign = 1
@@ -304,6 +308,7 @@ def nth_workday(
         raise WorkdayNotFoundError(f"第 n 営業日の n は 1 以上で指定してください（指定値: {n}）")
     start = month_start(target)
     end = month_end(target)
+    # 月の初日から 1 つずつ営業日を拾う。n 個目が月の外に出たらエラー。
     cursor = start
     for _ in range(n):
         try:
@@ -335,6 +340,10 @@ class _Holidays:
     """
 
     def __init__(self, holidays: dict[_dt.date, str]) -> None:
+        """``{日付: 祝日・会社休日名}`` の辞書を保持するカレンダーを作る。
+
+        収録最終日と「警告を 1 度だけ出す」ための印もここで決める。
+        """
         self._holidays = holidays
         # 収録最終日。``is_workday`` が呼ばれるたびに期限切れの確認（``_maybe_warn_expiring``）
         # が走るので、毎回 ``max()`` で全件をなめないよう、読み込み時に1度だけ求める
@@ -376,6 +385,9 @@ class _Holidays:
                     f"ヘッダーが date, name ではありません: {header!r}",
                 )
             holidays: dict[_dt.date, str] = {}
+            # 1 行ずつ読んで {日付: 名称} の辞書にする。空行は読み飛ばし、
+            # 列数が足りない行はエラーにする（黙って捨てると祝日が抜けた
+            # 表になり、判定が静かに狂う）。
             for line_number, row in enumerate(reader, start=2):
                 if not row or (len(row) == 1 and not row[0]):
                     continue
@@ -492,6 +504,9 @@ def _non_workday_run(
 ) -> list[_dt.date]:
     """``target`` の隣から ``step_days`` 日ずつ進み、営業日に着くまでの休みの日を集める。"""
     run: list[_dt.date] = []
+    # 隣から 1 日ずつ進み、営業日に当たるまで休みを集める。
+    # 上限に達しても例外にはしない（``workday`` と違い、見つからなくても
+    # 集まった分だけを返す）。
     cursor = target + _dt.timedelta(days=step_days)
     for _ in range(WORKDAY_SEARCH_LIMIT):
         if is_workday(cursor, skip_weekends=skip_weekends):
@@ -514,6 +529,8 @@ def _search_workday(
     """
     if step_days == 0:
         raise ValueError("step_days には 0 以外の値を渡してください")
+    # 1 日ずつ進め（または戻して）最初の営業日を探す。上限までに
+    # 見つからなければ ``WorkdayNotFoundError``。
     cursor = start
     for _ in range(WORKDAY_SEARCH_LIMIT):
         if is_workday(cursor, skip_weekends=skip_weekends):

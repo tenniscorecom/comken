@@ -217,6 +217,10 @@ class SiteBase:
         *,
         download_dir: str | Path | None = None,
     ) -> None:
+        """サイトの設定を持つだけ。ブラウザは ``__enter__`` で起動する。
+
+        ``name=`` を省略すると、サブクラスの ``NAME`` が使われる。
+        """
         # name=None のときは __enter__ で NAME を使うので、ここでは記録するだけ
         self._explicit_name = name
         self._explicit_download_dir = download_dir
@@ -225,8 +229,11 @@ class SiteBase:
         self._owned_session: BrowserSession | None = None
 
     def __enter__(self) -> Self:
+        """ブラウザを起動して、セッションを使える状態にする。"""
         from comken.toolbox.browser.management import BrowserSession
 
+        # 名前を決めてから、使うフォルダ・プロファイルを確保し、ブラウザを起動する。
+        # 検証（OWNER・NAME の重複）はすべてブラウザを起動する前に済ませる。
         session_name = self._explicit_name if self._explicit_name is not None else self.NAME
         if not session_name:
             raise _site_config_error(self.__class__, "NAME")
@@ -295,6 +302,7 @@ class SiteBase:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
+        """``with`` を抜けたらブラウザを閉じる。"""
         self._release_session(exc_type, exc_val, exc_tb)
 
     def close(self) -> None:
@@ -374,6 +382,7 @@ class SiteBase:
         return self.session
 
     def __repr__(self) -> str:
+        """サイトのクラス名とセッション名を表示する（デバッグ表示用）。"""
         return f"{self.__class__.__name__}(name={self.NAME!r})"
 
 

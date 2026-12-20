@@ -188,6 +188,10 @@ class ExcelTable:
     """
 
     def __init__(self, excel: Excel, worksheet: Worksheet, name: str | None = None) -> None:
+        """Excel ブックとワークシートと、対象のテーブル名を紐づけた状態を作る。
+
+        ``name`` を省くと、シートに 1 つだけあるテーブルに決まる（``_resolve_name``）。
+        """
         self._excel = excel
         self._worksheet = worksheet
         self._name = name
@@ -227,6 +231,8 @@ class ExcelTable:
             )
             for cell in row
         )
+        # 値の取り方を 3 通りに分ける。強制再計算・数式の再計算・メモリ上の値を
+        # そのまま読む、の 3 つ。数式が無い表は COM を開かずに済む。
         if force_com or (has_formula and self._excel._is_dirty):
             rows = self._excel._read_range_with_com(
                 self._worksheet.title, min_col, min_row, max_col, max_row
@@ -294,6 +300,8 @@ class ExcelTable:
             str(self._worksheet.cell(row=min_row, column=col).value or "")
             for col in range(min_col, max_col + 1)
         ]
+        # 既存にどの列があり、どれが数式列かを先に調べる。書ける範囲は
+        # この 2 つから決まるので、調べてから決める。
         formula_columns = self._detect_formula_columns(
             min_col=min_col,
             min_row=min_row,
@@ -315,6 +323,8 @@ class ExcelTable:
             allow_formula_overwrite,
         )
 
+        # 渡す Table の列と既存の見出しを突き合わせる。既存に無い列・足りない列・
+        # 数式を値で潰そうとしている場合は、ここで止まってから書き込む。
         if not any(passed_columns):
             raise _empty_columns_error()
         unknown = [c for c in passed_columns if c not in existing_headers]
@@ -334,6 +344,8 @@ class ExcelTable:
         new_ref = f"{first_cell}:{self._worksheet.cell(new_max_row, max_col).coordinate}"
         _ensure_no_overlap(self._worksheet, name, new_ref)
 
+        # 見出し名と列番号の対応。既存の見出しの並び順を基準にするので、
+        # 新しい Table の列の並び順が違っても、同じ列に書かれる。
         column_numbers = {header: col for col, header in enumerate(existing_headers, min_col)}
         # 見出しは文字列でないと、Excel で開くときに壊れたファイルとみなされる
         for column in passed_columns:
@@ -429,6 +441,8 @@ class ExcelTable:
         if not additions:
             return
 
+        # 足す行にどの列が含まれるかを見る。数式を値で潰す指定が無ければ、
+        # 数式列を含む行はここで止まる。
         added_columns = list(dict.fromkeys(column for row in additions for column in row))
         if not allow_formula_overwrite:
             self._ensure_no_formula_overwrite(name, added_columns, formula_columns)
@@ -436,6 +450,8 @@ class ExcelTable:
         # 数式を値で上書きするときだけ、数式列も渡す
         overwrites_formula = any(column in formula_columns for column in added_columns)
         columns = [c for c in existing_headers if overwrites_formula or c not in formula_columns]
+        # 既存の表を読み直して、追記後の表を 1 枚にまとめる。
+        # replace は表全体の行を要求するため、既存の行を読み直すことになる。
         current = Table(
             columns,
             self._read_worksheet_rows(
@@ -480,6 +496,8 @@ class ExcelTable:
         headers: list[str],
     ) -> dict[str, str]:
         """数式がある列の ``{見出し: 最初の数式セルの位置}`` を返す（見出し行は見ない）。"""
+        # 同じ列に数式が複数あっても 1 か所だけ覚える（エラー文で 1 列につき
+        # 1 か所だけ示すため）。``setdefault`` なので最初に見つかったセルが残る。
         formula_columns: dict[str, str] = {}
         for row in self._worksheet.iter_rows(
             min_row=min_row + 1, max_row=max_row, min_col=min_col, max_col=max_col
@@ -509,6 +527,8 @@ class ExcelTable:
         入っている）を、データの 1 行と数えないため。
         """
         result: list[dict[str, object]] = []
+        # 既存の行を dict にして集める。``columns`` のどれかに値がある行だけ
+        # 残す（全部空の行は見出しの下に残した 1 行なので数えない）。
         for row in self._worksheet.iter_rows(
             min_row=min_row + 1,
             max_row=max_row,

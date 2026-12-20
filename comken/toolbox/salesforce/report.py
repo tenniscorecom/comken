@@ -112,14 +112,19 @@ logger = logging.getLogger(__name__)
 __all__ = ["ReportAPI", "REPORT_ID_PATTERN", "report_id_from_url"]
 
 COMPONENT = "report"
+# レポート API が 1 回で返す行数の上限（公式ドキュメントに明記がある）。
 ROW_LIMIT = 2000
+# 明細・サマリー・マトリックスの 3 形式。対応外は明示的にエラーにする。
 TABULAR_FORMAT = "TABULAR"
 SUMMARY_FORMAT = "SUMMARY"
 MATRIX_FORMAT = "MATRIX"
 SUPPORTED_REPORT_FORMATS = frozenset({TABULAR_FORMAT, SUMMARY_FORMAT, MATRIX_FORMAT})
 DETAIL_ROWS_KEY = "T!T"  # 明細レポートの行が入っている factMap のキー
+# サマリー・マトリックスで明細行を取りに行くための指定。
+# GET では URL のクエリ、POST では body に入れて渡す。
 INCLUDE_DETAILS_QUERY = "includeDetails=true"
 INCLUDE_DETAILS_BODY = "includeDetails"
+# 非同期実行の完了を待つときの確認間隔と、待ちの上限。
 POLL_INTERVAL_SECONDS = 3
 ASYNC_TIMEOUT_SECONDS = 120
 
@@ -495,10 +500,13 @@ def _parse_tabular_report(
 
     _check_truncated(data, report_id, allow_truncated, metrics)
 
+    # 列名は内部名（detailColumns）を取り出し、表示名（detailColumnInfo の
+    # label）へ変える。表示名が取れなければ内部名のまま使う。
     columns = metadata.get("detailColumns", []) or []
     column_info = extended.get("detailColumnInfo", {}) or {}
     labels = [column_info.get(column, {}).get("label", column) for column in columns]
 
+    # 明細行は factMap の "T!T" の中にまとめて入っている。
     rows = (data.get("factMap", {}) or {}).get(DETAIL_ROWS_KEY, {}).get("rows", []) or []
     return Table(
         labels,
@@ -540,6 +548,7 @@ def _parse_report_payload(
     if not isinstance(data, dict):
         return Table([], [])
 
+    # 返り値の形と形式を確かめてから、形式ごとのパースへ渡す。
     metadata = data.get("reportMetadata", {}) or {}
     report_format = metadata.get("reportFormat") or TABULAR_FORMAT
 
@@ -698,6 +707,9 @@ class ReportAPI:
         started, _ = self._request(report_id, "POST", instances_path, body=body)
         instance_id = started["id"] if isinstance(started, dict) else ""
 
+        # 非同期実行は「実行を開始する（instances を POST）→ 完了を待つ
+        # （status を取りに行く GET を繰り返す）」の 2 段。
+        # 実行そのものは Salesforce 側で行うので、こちらは待つだけ。
         deadline = time.monotonic() + ASYNC_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
             data, _ = self._request(
@@ -715,6 +727,8 @@ class ReportAPI:
                     raise _report_execution_error(report_id, "詳細情報なし")
                 detail = str(data.get("error", data.get("message", "詳細情報なし")))
                 raise _report_execution_error(report_id, detail)
+            # Salesforce 側の実行が終わるまで待つ。確認のたびにリクエストが
+            # 飛ぶので、間隔は 3 秒に取っている。
             time.sleep(POLL_INTERVAL_SECONDS)
 
         raise TimeoutError(
@@ -767,6 +781,7 @@ class ReportAPI:
         return data if isinstance(data, dict) else {}
 
     def _base_path(self) -> str:
+        """レポート API のパス（バージョン付き）。レポート ID を足して使う。"""
         return self._client.data_path("/analytics/reports")
 
     def _fetch_report_table(
@@ -783,6 +798,9 @@ class ReportAPI:
         """
         path = _with_include_details_query(f"{self._base_path()}/{report_id}")
         logger.debug("Salesforce Report取得開始: Report ID=%s", report_id)
+        # 絞り込みが無いときは GET、あるときは POST（body に filters を入れる）。
+        # どちらでも includeDetails=true は付ける（サマリー・マトリックスの
+        # 明細行を取りに行くため）。
         if filters:
             data, _ = self._request(
                 report_id,

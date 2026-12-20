@@ -137,6 +137,8 @@ def wait_for_file(
     )
     deadline = time.monotonic() + timeout
     while True:
+        # 指定のパターンにマッチするファイルを毎回探し直す。1 つでも見つかれば
+        # 終了し、その中で mtime が最も新しいものを返す。
         matched = [p for p in folder_path.glob(name_pattern) if p.is_file()]
         if matched:
             found = max(matched, key=lambda p: p.stat().st_mtime)
@@ -216,6 +218,8 @@ def _ensure_watchable_folder(folder_path: Path) -> None:
     """
     if folder_path.is_dir():
         return
+    # どちらも待っても直らないので、すぐ止める。「フォルダの代わりにファイルを
+    # 指定した」と「何も無い」では直し方が違うので、例外を分ける。
     if folder_path.exists():
         logger.debug("wait_for_file 監視先がフォルダではありません: %s", folder_path)
         raise NotADirectoryError(

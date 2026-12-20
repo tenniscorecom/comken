@@ -133,6 +133,7 @@ class BrowserSession:
     # ------------------------------------------------------------ with 管理
 
     def __enter__(self) -> Self:
+        """ブラウザを起動して、セッションを使える状態にする。"""
         # ここで例外を投げると、この with の __exit__ は呼ばれない。
         # 後始末は _start_driver() の中で完結させること
         self._driver = start_driver(self._options, self._profile_dir, self.download_dir)
@@ -145,10 +146,13 @@ class BrowserSession:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
+        """ブラウザを閉じて、一時フォルダを片付ける。"""
         # エラーで抜けるときは、原因調査のために最後の画面を残す
         if exc_type is not None:
             self._save_error_screenshot()
 
+        # 先に「閉じ終わった」印を立ててからブラウザを閉じる。途中で失敗しても、
+        # 以後の操作は「閉じ終えたセッションを操作した」扱いになる。
         self._is_closed = True
         driver = self._driver
         self._driver = None
@@ -217,6 +221,8 @@ class BrowserSession:
             保存したファイルのパス。
         """
         with self._operating("save_screenshot"):
+            # 保存先は logs/ 配下。ファイル名を省略したら
+            # 「接頭辞_セッション名_日時.png」にする。
             target_dir = (
                 project_dir() / "logs" / directory
                 if directory is not None
@@ -300,6 +306,8 @@ class BrowserSession:
         """
         seconds = timeout if timeout is not None else self.wait_seconds
         with self._operating("load_many"):
+            # タブの開閉は TabManager に任せる。ここは「何枚まで開くか」と
+            # 「1 ページあたりの待ち時間」を渡して、結果を順に返すだけ。
             tabs = TabManager(self._require_driver(), self.name)
             yield from tabs.load_many(urls, ready, max_open, seconds)
 
@@ -360,6 +368,7 @@ class BrowserSession:
             logger.warning("エラー時の画面を保存できませんでした", exc_info=True)
 
     def __repr__(self) -> str:
+        """セッション名と状態（未起動・起動中・終了済み）を表示する。"""
         if self._is_closed:
             state = "終了済み"
         elif self._driver is None:

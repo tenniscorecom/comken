@@ -57,10 +57,18 @@ class Table:
         *,
         types: TypeMap | None = None,
     ) -> None:
+        """列名と行から表を作る。``types`` の型変換はここで 1 回だけ行う。
+
+        列名の重複・行が dict でない・列の過不足・型変換の失敗は ``TableError`` で止める。
+        """
         self.columns = list(columns)
+        # 列名は表のどの処理でもキーとして使う（select / group_by / index など）。
+        # 重複しているとどれの値か決められないので、作る時点で止める。
         if len(self.columns) != len(set(self.columns)):
             raise TableError("列名は重複させられません。")
         self.types = dict(types or {})
+        # 行は 1 つずつ ``_normalize()`` へ通してから入れる。列の過不足・空の
+        # そろえ・型変換を 1 か所に集約し、select / filter などは整形済み前提で扱う。
         self._rows: list[Row] = [
             self._normalize(row, row_number) for row_number, row in enumerate(rows, 1)
         ]
@@ -72,6 +80,10 @@ class Table:
         )
 
     def _normalize(self, row: object, row_number: int) -> Row:
+        """1 行を ``Table`` に入れる形に整える（列の過不足の検査と型変換）。
+
+        ``row_number`` は 1 始まりの行番号。例外メッセージと型変換のエラーに出す。
+        """
         if not isinstance(row, Mapping):
             # 行が dict でないまま「列名が一致しません」まで進むと、
             # 利用者には原因の分からない的外れなメッセージしか出ない。
@@ -189,9 +201,15 @@ class Table:
             yield dict(row)
 
     def __len__(self) -> int:
+        """行数を返す。"""
         return len(self._rows)
 
     def __eq__(self, other: object) -> bool:
+        """``Table`` 同士、または ``Table`` と行のリストを比較する。
+
+        ``columns`` の順番も比較対象にする。``types``（変換関数）は比較しない。
+        他の型とは比較せず ``NotImplemented`` を返す。
+        """
         if isinstance(other, Table):
             # ``columns`` の**順番**が違う ``Table`` は等しくない（``concat`` が
             # 列順を揃える設計と揃える）。 ``types`` は比較に含めない（変換関数は
@@ -219,6 +237,8 @@ class Table:
         `` | `` 区切りで並べる。全角文字は表示幅を2として数えるので、
         列の右側がそろう。10行を超えるときは最後に ``… 残り N 行`` を付ける。
         """
+        # 見出し行と先頭 10 行だけを表示用に整形する。値は取り出さず、
+        # 「見せる形」だけを作る（加工は Table の各メソッドが担当する）。
         header_cells = [_format_cell(column) for column in self.columns]
         body_cells = [
             [_format_cell(row.get(column, "")) for column in self.columns]
@@ -259,6 +279,7 @@ class Table:
                 f"（{type(rows).__name__}）: {_short_repr(rows)}"
             )
         start = len(self._rows) + 1
+        # 行番号は「追加した後の表での位置」。既存の行数の次から数える。
         normalized = [self._normalize(row, start + index) for index, row in enumerate(values)]
         self._rows.extend(normalized)
         logger.debug("Table append: +%d 行 (合計 %d 行)", len(normalized), len(self._rows))
@@ -363,6 +384,8 @@ class Table:
     def index(self, key: str) -> dict[Any, Row]:
         """指定列をキーにした行の索引を返す。"""
         self._check_columns([key])
+        # キーが重複した行は「どちらを索引の値にするか」決められないので止める。
+        # 値は行のコピーを入れる。返った辞書を書き換えても元の表へ影響させないため。
         result: dict[Any, Row] = {}
         for row in self._rows:
             value = row[key]
@@ -390,6 +413,8 @@ class Table:
                 team = team_by_route.get(normalize(row["ルート局"]), "")
         """
         self._check_columns([key, value])
+        # キーは normalize でそろえてから引く（Access の 1001 と CSV の "1001" を
+        # 同じものとして引くため）。空キーの行は引ける先が無いので入れない。
         result: dict[str, Any] = {}
         for row in self._rows:
             normalized = normalize(row[key])
@@ -404,6 +429,8 @@ class Table:
     def group_by(self, key: str) -> dict[Any, Table]:
         """指定列の値ごとにTableを分けて返す。"""
         self._check_columns([key])
+        # まず「キー → 行のリスト」を作り、あとから各グループを Table にする。
+        # グループも同じ列・同じ types を持つので、整形済みの行をそのまま使える。
         grouped: dict[Any, list[Row]] = {}
         for row in self._rows:
             grouped.setdefault(row[key], []).append(row)
@@ -534,6 +561,7 @@ class Table:
         return result
 
     def _check_columns(self, columns: Iterable[str]) -> None:
+        """指定した列がすべて存在するか確かめる。無ければ ``TableColumnNotFoundError``。"""
         missing = [column for column in columns if column not in self.columns]
         if missing:
             raise TableColumnNotFoundError(missing, list(self.columns))
@@ -569,12 +597,15 @@ class Table:
             len(other),
             key,
         )
+        # 先に両方の表でキー列の有無を確かめる。データを見る前に止める。
         for target in (self, other):
             if key not in target.columns:
                 raise ColumnNotFoundError(
                     f"キー列が見つかりません: {key}\n存在する列: {', '.join(target.columns)}"
                     "\n対処: Excel・CSV の列名を確認してください。"
                 )
+        # 両方の表を「キー → 行」の辞書にして突き合わせる。index_for_diff は
+        # 行順を保った辞書を返すので、あとから元の行順を戻せる。
         self_rows = self.to_rows()
         other_rows = other.to_rows()
         self_by_key = index_for_diff(self_rows, key)
@@ -900,6 +931,8 @@ class Table:
                 self._sort_changes_group(rows, order_by, key)
 
         exclude = {key, order_by} if order_by is not None else {key}
+        # キーと order_by の列は比べない。変更時刻の列は毎回違うため、
+        # 含めると全行が「変わった」ことになってしまう。
         changed_cells: list[tuple[str, Any, dict[str, tuple[Any, Any]]]] = []
         for normalized_key, rows in rows_by_key.items():
             if len(rows) < 2:
