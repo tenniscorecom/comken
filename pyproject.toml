@@ -83,6 +83,14 @@ max-complexity = 10
 # I001（import の並び・結合）だけ無効化して素の import のまま1行1名を保つ。
 "comken/__init__.py" = ["I001"]
 "comken/core/__init__.py" = ["I001"]
+# サイト雛形（comken/templates/サイト/）は利用プロジェクト（src/sites/ のある
+# 場所）へコピーして使う。雛形の画面クラスは「comken（ライブラリ）」と
+# 「src.sites.<サイト名>（利用プロジェクト自身）」の両方を import する。
+# どちらが first-party かは置いた場所だけで変わる（ここでは src が third-party、
+# コピー先のプロジェクトでは src が first-party）で、正しい import の並びが
+# 真逆になるため、並びをここでは固定しない（I001 だけ無効化する）。
+# 相対 import 禁止（TID）や他の規則は引き続き適用する。
+"comken/templates/サイト/**/*.py" = ["I001"]
 
 [tool.pytest.ini_options]
 # tools/ のスクリプト（export_for_chat など）をテストから import できるようにする。

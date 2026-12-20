@@ -143,6 +143,11 @@ with Kintai(name="kintai_a") as a, Kintai(name="kintai_b") as b:
 
 ## 新しい社内システムを追加する手順
 
+**まず `comken/templates/サイト/` をコピーすると早い。** 中に 1サイト分の雛形
+（サイトクラス・ログイン画面・ログイン後の画面）が入っていて、`# ★書き換える:` の
+行だけ直せば使える。下の「1〜4」は「何を書けばよいか」の説明なので、雛形と
+突き合わせて読むこと。
+
 ### 1. ファイルを作る
 
 **1サイト＝1フォルダにして、そのサイトのものを全部その中に入れる。**
@@ -167,7 +172,8 @@ src/
 
 `python -m comken init` が作る雛形には `src/sites/` は**含まれていない**。ブラウザ操作を使う
 プロジェクトでは、この節の形に合わせて `src/sites/<サイト名>/` を自分で追加する
-（書き方の見本はライブラリ側の `comken/toolbox/browser/sites/cms/` にある）。
+（雛形は `comken/templates/サイト/` にあり、書き方の見本はライブラリ側の
+`comken/toolbox/browser/sites/cms/` にある）。
 サイトを増やすには、`src/sites/<サイト名>/` を隣にもう1つ作るだけ。
 
 **ライブラリ側の `SITES` は自動登録される** — `comken/core/discovery.py` の
