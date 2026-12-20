@@ -140,11 +140,16 @@ class Box(SiteBase):
             upload_source_not_found_error,
         )
 
+        # ファイルが無いのにフォルダを作り始めると余計なフォルダが
+        # 残ったまま止まるので、最初に確かめて止める。
         if not path.is_file():
             raise upload_source_not_found_error(path)
+        # 置き場所は「すべてのファイル」から順にたどる。
+        # create_folder は同名のフォルダが既にあればそれを使う（作り直さない）。
         folder = self.go_folder()
         for name in destination:
             folder = self.go_folder(folder.create_folder(name).id)
+        # たどり着いたフォルダへ、このファイル 1 つだけをアップロードする。
         logger.info("Boxへ置きます: %s → %s", path, " / ".join(destination) or "すべてのファイル")
         return folder.upload(path)
 
@@ -170,16 +175,20 @@ class Box(SiteBase):
             BrowserError: HEADLESS で起動中、かつ2段階認証の承認が必要な場合
                 （人がブラウザを操作できないため、待たずにエラー）。
         """
+        # ログイン画面を開く。すでにログイン済みなら「サインインで続行」ボタンが
+        # 出ないので、押す前に状態を見る。
         login_page = self.go_login()
         if self._is_logged_in():
             # ログイン状態を保存したプロファイルで、すでにログイン済みのとき
             logger.info("Boxはすでにログイン済みです")
         else:
+            # ボタンを押すのはここまで。ID/パスワードや 2 段階認証は人が画面で行う。
             login_page.continue_sign_in()
             logger.info(
                 "「サインインで続行」を押しました。"
                 "2段階認証が要求される場合は表示中のEdgeで承認してください"
             )
+        # 押したあとは、人が 2 段階認証を承認し終えるまでここで待つ。
         self.wait_for_manual_login(timeout=timeout, interval=interval)
 
     def wait_for_manual_login(
@@ -216,9 +225,11 @@ class Box(SiteBase):
         """
         from comken.toolbox.browser.sites.box.pages.login_page import LoginPage
 
+        # ブラウザが 1 つも開いていない場合は、ここで理由を示して落ちる。
         session = self._require_session()
         driver = session.raw
 
+        # すでにログイン済みなら、待たずにすぐ戻る。
         if self._is_logged_in():
             logger.debug("Boxはログイン済みです: url=%s", driver.current_url)
             return
@@ -233,6 +244,8 @@ class Box(SiteBase):
                 "再度実行してください。"
             )
 
+        # 待ち時間は分単位でログに出す（秒だと長すぎて読みにくい）。
+        # 60 秒未満を渡されても「0 分」と読ませないよう、最低 1 分として出す。
         timeout_minutes = max(1, int(timeout // 60))
         logger.warning(
             "Box のログインが済んでいません。"
@@ -243,16 +256,22 @@ class Box(SiteBase):
         )
 
         login_page = self.to(LoginPage)
+        # 経過時間は time.monotonic() で測る（途中で時計を合わせても
+        # 経過時間が狂わないため）。
         started = time.monotonic()
         deadline = started + timeout
         while True:
+            # interval 秒おきに画面の状態を確かめ、ログインの完了を待つ。
             time.sleep(interval)
             if self._is_logged_in():
                 logger.info("手動ログインを確認しました（%d 秒）", int(time.monotonic() - started))
                 return
+            # ログイン画面のエラー表示があれば、認証情報の誤りなどが分かっている
+            # ので、承認を待たずに止める。
             error = login_page.error_message()
             if error:
                 raise LoginFailedError(error)
+            # 期限を過ぎても確認できないので、止めて利用者へ伝える。
             if time.monotonic() >= deadline:
                 raise LoginFailedError(
                     f"{timeout_minutes} 分待ちましたがログインを確認できませんでした: "
@@ -287,6 +306,7 @@ class Box(SiteBase):
             return False
 
         lowered_url = driver.current_url.lower()
+        # URL に account.box.com・login・sso のどれかが入っていれば、まだログイン画面にいる。
         if "account.box.com" in lowered_url or "login" in lowered_url or "sso" in lowered_url:
             return False
 
@@ -304,4 +324,5 @@ class Box(SiteBase):
         session = self._require_session()
         # find_elements は要素が無ければ空リストを返す（例外は出ない）
         elements = session.raw.find_elements(*LoginPage.CONTINUE_BTN)
+        # 見つかった要素のうち 1 つでも画面に出ていれば「ボタンが出ている」とする。
         return any(element.is_displayed() for element in elements)

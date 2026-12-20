@@ -42,6 +42,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+# 接続できないときは HTTP 応答が返っていない。認証の失敗を表す
+# ``SalesforceAuthError`` は HTTP ステータスを前提にしているため、接続エラーは
+# 別の ``SalesforceError`` として送出する。
+# 文言は client.py からも使うので、ここに 1 か所へ置いている。
 def connection_error(url: str, detail: Exception) -> SalesforceError:
     """``SalesforceError`` の「Salesforce につながらない」文言。"""
     return SalesforceError(
@@ -52,6 +56,8 @@ def connection_error(url: str, detail: Exception) -> SalesforceError:
     )
 
 
+# Salesforce の OAuth エンドポイントと、認可コード方式で送る grant_type。
+# Salesforce の仕様に沿った固定値なので、呼び出しごとに書き直さずここで定義する。
 AUTHORIZATION_PATH = "/services/oauth2/authorize"
 AUTHORIZATION_CODE_GRANT = "authorization_code"
 REFRESH_TOKEN_GRANT = "refresh_token"
@@ -76,6 +82,7 @@ def _on_refresh_token_via_credentials(credentials: Credentials) -> Callable[[str
     """
 
     def _save(refresh_token: str) -> None:
+        """新しい refresh_token を、読み込みに使った Credentials へ保存する。"""
         logger.debug("新しい refresh_token を DPAPI へ保存します")
         credentials.api_refresh_token = refresh_token
         credentials.save()
@@ -92,6 +99,7 @@ def _on_refresh_token_via_prefix(prefix: str) -> Callable[[str], None]:
     """
 
     def _save(refresh_token: str) -> None:
+        """新しい refresh_token を、DPAPI の該当サイト（prefix）へ保存する。"""
         from comken.toolbox.credentials import save_credential
 
         logger.debug("新しい refresh_token を DPAPI へ保存します: prefix=%s", prefix)
@@ -126,6 +134,16 @@ class RefreshTokenOAuth:
         client_secret: str | None = None,
         on_refresh_token: Callable[[str], None] | None = None,
     ) -> None:
+        """認証に使う情報と、refresh_token の書き戻し方法を持つ。
+
+        Args:
+            client_id: OAuth アプリの consumer key。
+            refresh_token: アクセストークンを取り直すための refresh_token。
+            domain_url: 組織のドメイン。末尾の ``/`` は取り除いて保持する。
+            client_secret: トークン更新に client_secret が要る場合の値。
+            on_refresh_token: refresh_token がローテーションされたときの
+                書き戻し方法。指定が無ければ書き戻さない。
+        """
         self._client_id = client_id
         self._refresh_token = refresh_token
         self._domain_url = domain_url.rstrip("/")
@@ -153,6 +171,8 @@ class RefreshTokenOAuth:
     @measure
     def request_token(self) -> tuple[str, str]:
         """refresh_token を使ってアクセストークンを取得する。"""
+        # トークンエンドポイントへ送るパラメータ。client_secret は必須では
+        # ない（None のこともある）ため、値があるときだけ付け足す。
         data = {
             "grant_type": REFRESH_TOKEN_GRANT,
             "client_id": self._client_id,
@@ -165,13 +185,19 @@ class RefreshTokenOAuth:
             self._domain_url,
             "あり" if self._client_secret else "なし",
         )
+        # 送った値（client_secret・refresh_token）は秘密なので、
+        # エラーメッセージに残らないよう伏せる対象に渡している。
         body = _post_token(self._domain_url, data, secrets_to_redact=tuple(data.values()))
+        # Salesforce 側で refresh_token をローテーションする設定だと、レスポンスに
+        # 新しい refresh_token が入る。古いまま使い続けると次の更新で
+        # 「refresh_token が無効」になるため、ここで差し替える。
         rotated_token = body.get("refresh_token")
         if isinstance(rotated_token, str) and rotated_token != self._refresh_token:
             logger.debug("Salesforce 側で refresh_token がローテーションされたので差し替えます")
             if self._on_refresh_token is not None:
                 self._on_refresh_token(rotated_token)
             self._refresh_token = rotated_token
+        # アクセストークンと、この組織専用の API のベース URL（instance_url）を返す。
         access_token, instance_url = _token_pair(body)
         logger.debug("アクセストークンを取得しました: instance_url=%s", instance_url)
         return access_token, instance_url
@@ -191,8 +217,13 @@ class RefreshTokenOAuth:
         code_challenge を常に付与する。``code_verifier`` は ``exchange_code()``
         を呼ぶまで、呼び出し側（``AuthorizationRequest``）が持っておく。
         """
+        # CSRF 検証用の state と、PKCE の code_verifier をここで用意する。
+        # state は指定が無ければ自動生成する（毎回違う値でないと検証が意味をなさない）。
         actual_state = state or secrets.token_urlsafe(32)
+        # code_verifier は認可の往復の間に呼び出し側が持っておき、
+        # exchange_code() で code と一緒に送る。
         code_verifier = secrets.token_urlsafe(CODE_VERIFIER_BYTES)
+        # 認可 URL には hash だけを載せ、平文の code_verifier は送らない。
         code_challenge = _code_challenge_of(code_verifier)
         # state・code_verifier は認可の秘密の一部なのでログには出さない
         logger.debug(
@@ -202,6 +233,7 @@ class RefreshTokenOAuth:
             scope,
             "指定あり" if state else "自動生成",
         )
+        # 認可 URL のクエリ部分。Salesforce が読むパラメータを並べる。
         query = urllib.parse.urlencode(
             {
                 "response_type": RESPONSE_TYPE,
@@ -213,7 +245,10 @@ class RefreshTokenOAuth:
                 "code_challenge_method": CODE_CHALLENGE_METHOD,
             }
         )
+        # ドメインの末尾の / は 1 つにそろえて、パスの前に入る / が二重にならないようにする。
         url = f"{domain_url.rstrip('/')}{AUTHORIZATION_PATH}?{query}"
+        # 3 つをまとめて返す。code_verifier を呼び出し側が失うと
+        # exchange_code() ができなくなるため、戻り値に含めて持ち回す。
         return AuthorizationRequest(url, actual_state, code_verifier)
 
     @classmethod
@@ -241,6 +276,8 @@ class RefreshTokenOAuth:
         独自の保存先を使うときだけ ``on_refresh_token`` を明示的に渡す
         （その場合は ``prefix`` より優先する）。
         """
+        # 書き戻しの方法を決める。指定されたコールバックが優先で、
+        # 無ければ prefix があれば DPAPI へ、どちらも無ければ書き戻さない。
         resolved_callback = on_refresh_token or (
             _on_refresh_token_via_prefix(prefix) if prefix else None
         )
@@ -251,6 +288,8 @@ class RefreshTokenOAuth:
             prefix or "（なし）",
             "指定のコールバック" if on_refresh_token else ("DPAPI" if prefix else "保存しない"),
         )
+        # 認可コードをトークンに交換するリクエスト。code_verifier は
+        # authorization_url() で生成した値（PKCE、RFC 7636）。
         token_request = {
             "grant_type": AUTHORIZATION_CODE_GRANT,
             "client_id": client_id,
@@ -259,15 +298,21 @@ class RefreshTokenOAuth:
             "redirect_uri": redirect_uri,
             "code_verifier": code_verifier,
         }
+        # client_secret・code・code_verifier は秘密なので、伏せる対象に渡す。
         body = _post_token(
             domain_url.rstrip("/"),
             token_request,
             secrets_to_redact=(client_secret, code, code_verifier),
         )
+        # refresh_token は以降のアクセストークン更新に必須。
+        # アクセストークンが取れていても、refresh_token が無ければ次の更新が
+        # できないため、ここで止める。
         refresh_token = body.get("refresh_token")
         if not isinstance(refresh_token, str) or not refresh_token:
             raise SalesforceAuthError(200, "認証レスポンスに refresh_token がありません")
         logger.debug("認可コードの交換に成功し refresh_token を受け取りました")
+        # 初回に受け取った refresh_token を保存する。以降もローテーションのたびに
+        # 同じ保存先へ書き戻すので、コールバックをインスタンスにも持たせる。
         if resolved_callback is not None:
             resolved_callback(refresh_token)
         return cls(
@@ -285,6 +330,17 @@ def _post_token(
     *,
     secrets_to_redact: tuple[str, ...],
 ) -> dict[str, Any]:
+    """トークンエンドポイントへ POST し、応答の JSON を dict として返す。
+
+    Args:
+        domain_url: 組織のドメイン。
+        data: 送るパラメータ。
+        secrets_to_redact: エラーメッセージに含めないよう伏せる値。
+
+    Raises:
+        SalesforceError: 接続できなかった場合。
+        SalesforceAuthError: 認証に失敗した場合、応答が JSON として読めなかった場合。
+    """
     url = f"{domain_url}{TOKEN_PATH}"
     # リクエストの中身（client_secret・code・refresh_token）は秘密なので、
     # ログに残すのは宛先 URL と grant_type、結果のステータスコードだけにする。
@@ -294,10 +350,13 @@ def _post_token(
     try:
         response = requests.post(url, data=data, timeout=TIMEOUT_SECONDS)
     except requests.exceptions.RequestException as e:
+        # 応答が届いていないので、認証の失敗ではなく接続の失敗として扱う。
         logger.debug("トークンエンドポイントへ接続できませんでした: url=%s", url)
         raise connection_error(url, e) from e
     logger.debug("トークンエンドポイントの応答: status=%d", response.status_code)
     if response.status_code >= 400:
+        # Salesforce のエラー本文をそのまま使うと秘密が混ざることがあるので、
+        # 伏せる対象を "***" に置き換えてからメッセージへ入れる。
         detail = response.text
         for secret in secrets_to_redact:
             if secret:
@@ -306,13 +365,19 @@ def _post_token(
     try:
         body = response.json()
     except ValueError as e:
+        # HTML や空の応答など、JSON として読めない場合は形式不正として扱う。
         raise SalesforceAuthError(response.status_code, "認証レスポンスの形式が不正です") from e
     if not isinstance(body, dict):
+        # JSON ではあってもオブジェクトでない（配列や文字列など）も形式不正。
         raise SalesforceAuthError(response.status_code, "認証レスポンスの形式が不正です")
     return body
 
 
 def _token_pair(body: dict[str, Any]) -> tuple[str, str]:
+    """認証レスポンスから ``(アクセストークン, instance_url)`` を取り出す。
+
+    どちらか一方が無ければ、形式不正として ``SalesforceAuthError`` を送出する。
+    """
     try:
         return body["access_token"], body["instance_url"]
     except (KeyError, TypeError) as e:

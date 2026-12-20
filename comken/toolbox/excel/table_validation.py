@@ -56,6 +56,8 @@ def validate_range_for_table(
         range_spec,
         explicit_header_row,
     )
+    # 判定は「範囲 → 見出し行 → 見出しの中身 → 結合セル → 空データ行 → 見出しの重複」
+    # の順に進める。見出し行が先でなければ、どこが表の頭かが分からないため。
     boundaries = range_boundaries(range_spec)
     # ``range_boundaries`` は型ヒント上 ``int | None`` を返すが、利用者が ``range_spec``
     # を ``range_boundaries`` を通せる形で渡しているため通常 ``None`` にはならない。
@@ -77,6 +79,7 @@ def validate_range_for_table(
         header_row,
     )
     # 引数 ``range`` が組み込み ``range`` を覆い隠すため ``builtins.range`` を直接呼ぶ
+    # 見出し行のセルの値をここで集める。空かどうかと重複かどうかは後で確かめる。
     header_cells = [
         worksheet.cell(row=header_row, column=column).value
         for column in builtins.range(range_min_col, range_max_col + 1)
@@ -154,6 +157,7 @@ def _resolve_header_row(
     range_max_col: int,
 ) -> int:
     """見出し行の番号を決定する（明示 > A2 ルール > 先頭行）。"""
+    # 利用者が明示した行があれば、規則より優先してそれを使う。
     if explicit_header_row is not None:
         return explicit_header_row
     # A2 ルール: 先頭行に結合セルがあるなら次行を見出し行とする（タイトル行の許容）。
@@ -169,11 +173,13 @@ def _resolve_header_row(
                 range_min_row,
             )
             return range_min_row + 1
+    # 結合セルも無ければ、範囲の先頭行を見出し行とする。
     return range_min_row
 
 
 def _check_header_not_empty(header_cells: list[Any]) -> None:
     """見出し行のセルが全て埋まっているか検証する。"""
+    # 列番号は 1 始まりで数える（Excel のセルの表示と合わせるため）。
     empty_columns = [
         column for column, value in enumerate(header_cells, start=1) if value is None or value == ""
     ]
@@ -216,6 +222,7 @@ def _check_no_merged_cells_in_range(
         # ``header_row`` 以下の行に完全に収まる結合は「タイトル領域」として除外する。
         if merged_range.max_row < header_row:
             continue
+        # 範囲と重なる結合を文字列で覚えておき、エラーメッセージで示す。
         merged_in_range.append(str(merged_range))
     if merged_in_range:
         logger.debug(
@@ -240,6 +247,7 @@ def _check_no_blank_data_rows(
 ) -> None:
     """データ行（見出し行より下、range 内）に「全セル空」の行が無いことを検証する。"""
     blank_data_rows: list[int] = []
+    # 見出し行のすぐ下から、範囲の末尾まで 1 行ずつ調べる。
     for row_index in builtins.range(header_row + 1, range_max_row + 1):
         row_values = [
             worksheet.cell(row=row_index, column=column).value
@@ -260,6 +268,7 @@ def _check_no_blank_data_rows(
 
 def _check_no_duplicate_headers(header_cells: list[Any]) -> None:
     """見出し行の値に重複が無いことを検証する。"""
+    # 見出しを文字列にそろえてから重複を探す（None は "" として扱う）。
     header_strings = ["" if value is None else str(value) for value in header_cells]
     duplicates: list[str] = []
     seen: set[str] = set()

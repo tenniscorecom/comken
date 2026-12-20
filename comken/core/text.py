@@ -43,6 +43,8 @@ def normalize(value: object) -> str:
     Returns:
         正規化後の文字列。
     """
+    # 手順は「数値を整数へそろえる → 文字列にする → NFKC と strip で整える」。
+    # 数値の補正は文字列化の前にやる（後でやると "1000.0" のまま残るため）。
     if value is None:
         return ""
     if isinstance(value, float) and value.is_integer():
@@ -71,11 +73,15 @@ def zero_pad(value: object, width: int) -> str:
         >>> zero_pad("", 10)
         ''
     """
+    # 手順は「数値を整数へそろえる → 文字列にする → 空の判定 → 0 埋め」。
+    # 数値の補正は文字列化の前にやる（後でやると "1001.0" のまま残るため）。
     if value is None:
         return ""
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     text = str(value).strip()
+    # 空は 0 埋めしない。空欄が "0000000000" という別の値になり、
+    # 突合を誤らせるため。
     if text == "":
         return ""
     return text.zfill(width)
@@ -92,6 +98,7 @@ def remove_spaces(text: str) -> str:
     Returns:
         スペースを除去した文字列。
     """
+    # 文字列中の 3 種類の空白（半角スペース・全角スペース・タブ）を 1 つずつ外す。
     return text.replace("　", "").replace(" ", "").replace("\t", "")
 
 
@@ -108,6 +115,8 @@ def strip_wrapping_quotes(value: str) -> str:
     Returns:
         引用符で囲まれていればその 1 組を外した文字列。囲まれていなければそのまま。
     """
+    # 両端が引用符のときだけ 1 組を外す。片側だけの引用符や、
+    # 引用符が 1 文字だけの値はそのまま返す。
     if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
         return value[1:-1].strip()
     return value
@@ -172,13 +181,17 @@ def is_enabled_mark(value: object) -> bool:
         しない設計（``is_true_word("1") is False``）を壊さないために、
         別の関数として公開している。
     """
+    # bool は int の派生クラスなので、先に判定しないと True が 1 として扱われる。
     if isinstance(value, bool):
         return value
+    # 整数は 1 だけ True。それ以外の整数は False（0 も False）。
     if isinstance(value, int):
         return value == 1
+    # 文字列は前後の空白を落として小文字にしてから比べる。
     text = str(value).strip().lower()
     if not text:
         return False
+    # "true" は is_true_word で拾う（_ENABLED_MARKS には入れていない）。
     if is_true_word(text):
         return True
     return text in _ENABLED_MARKS

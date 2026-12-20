@@ -115,11 +115,14 @@ def _matches_subtotal(
         subtotal_suffixes: ルール2で末尾一致を見る値のタプル。
     """
     stripped = _strip_value(value)
+    # ルール1: 「計」「小計」「合計」「総計」と完全一致するもの。
     if stripped in subtotal_words:
         return True
+    # ルール2: 「野菜小計」「食品 合計」のように、末尾が小計の語のもの。
     for suffix in subtotal_suffixes:
         if stripped.endswith(suffix):
             return True
+    # ルール3: 現在のグループの値 + 「計」（例: 大分類が「野菜」のときの「野菜計」）。
     for c_value in current:
         if _is_empty_value(c_value):
             continue
@@ -141,6 +144,8 @@ def _find_topmost_subtotal_level(
     の規約に従う。
     """
     for level_idx, level_name in enumerate(levels):
+        # 上の階層から順に見て、最初に小計と判定できた階層を返す。
+        # 2 つ以上の列が小計の言葉だったときは、一番上の階層を基準にする。
         if _matches_subtotal(row[level_name], current, subtotal_words, subtotal_suffixes):
             return level_idx
     return None
@@ -158,6 +163,9 @@ def _check_excel_errors(
     """
     for level_name in levels:
         value = row[level_name]
+        # Excel のエラー値（#REF! 等）は文字列として入ってくる。
+        # 階層判定に使うと「どのグループか」が分からなくなるため、
+        # ここで止めて利用者へ式を直すよう伝える。
         if isinstance(value, str) and value.strip() in _EXCEL_ERROR_VALUES:
             raise TableError(
                 f"Table の{row_number}件目、列「{level_name}」の値"
@@ -177,10 +185,13 @@ def _build_subtotal_row(
     out_row = dict(row)
     for level_idx, level_name in enumerate(levels):
         if level_idx < topmost_idx:
+            # 小計の階層より上は、その小計が属するグループの値（current）を使う。
             out_row[level_name] = current[level_idx]
         elif level_idx == topmost_idx:
+            # 小計の階層そのものには、元の値（小計の名前）を残す。
             out_row[level_name] = row[level_name]
         else:
+            # 小計の階層より下は、この小計行では決まらないので空にする。
             out_row[level_name] = ""
     return out_row
 
@@ -221,6 +232,8 @@ def _collect_unmatched_for_row(
             continue
         stripped = str(value).strip()
         if stripped.endswith("計"):
+            # 小計のルールに当たらなかった値を、黙って明細に落とすのではなく
+            # 件目と警告で残す（利用者が規則を直せるように）。
             unmatched.append(row_number)
             logger.warning(
                 "Table の%d件目、列「%s」の値「%s」が「計」で終わる"
@@ -240,6 +253,7 @@ def _build_detail_row(
     """明細行の出力を作る。全階層を current の値で埋める（階層以外は元の値）。"""
     out_row = dict(row)
     for level_idx, level_name in enumerate(levels):
+        # 明細は全階層を current の値で埋める（上の階層から引き継いだ値をそのまま使う）。
         out_row[level_name] = current[level_idx]
     return out_row
 
@@ -272,10 +286,11 @@ def split_hierarchy_rows(
     detail_rows: list[Row] = []
     subtotal_rows: list[Row] = []
     unmatched: list[int] = []
-    # 各階層の現在の値。上の階層が変わったら「それより下」を None に戻す
+    # 各階層の現在の値。上の階層が変わったら「それより下」を空（""）に戻す
     current: list[Any] = [""] * len(levels)
 
     for row_number, row in enumerate(rows, 1):
+        # 階層列が Excel のエラー値でないことを先に確かめる。
         _check_excel_errors(row, levels, row_number)
 
         # 行の列が全部空ならどちらにも出さない（共通規約の「全部の列が空」）
@@ -283,15 +298,20 @@ def split_hierarchy_rows(
             continue
 
         # 小計判定（current を更新する前に判定する）
+        # 小計行の値（例: 「野菜計」）を current に取り込むと、次の明細行の
+        # 階層が「野菜計」になってしまうため、判定を先に済ませる。
         topmost_idx = _find_topmost_subtotal_level(
             row, levels, current, subtotal_words, subtotal_suffixes
         )
 
         if topmost_idx is not None:
+            # 小計行では current を進めない。
             subtotal_rows.append(_build_subtotal_row(row, levels, current, topmost_idx))
             continue
 
         # 明細行
+        # current をこの行の値まで進めてから、「計」で終わるのに小計にならなかった
+        # 値の警告と、明細の出力を作る。
         _advance_current(row, levels, current)
         _collect_unmatched_for_row(row, levels, row_number, unmatched)
         detail_rows.append(_build_detail_row(row, levels, current))

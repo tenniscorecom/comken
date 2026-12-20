@@ -82,15 +82,19 @@ def _validate_transfer_inputs(
     if not isinstance(read, Table):
         raise InvalidTableInputError("Table.transfer_fromのreadにはTableを指定してください。")
 
+    # キーは文字列でも文字列の並びでも渡せる。文字列のときは 1 列のキーとみなす。
     mapping_dict = dict(mapping)
     read_keys = [read_key] if isinstance(read_key, str) else list(read_key)
     write_keys = [write_key] if isinstance(write_key, str) else list(write_key)
 
+    # mapping もキーも 1 つでも空なら、転記する先を決められない。
     if not mapping_dict or not read_keys or not write_keys:
         raise _transfer_mapping_error()
+    # 複合キーの要素数が違うと、read の列と write の列を 1 つずつ対にできない。
     if len(read_keys) != len(write_keys):
         raise _transfer_mapping_error()
 
+    # 転記先列が重複していると、あとから書いた値で上書きされる。
     write_targets = list(mapping_dict.values())
     duplicates = sorted({column for column in write_targets if write_targets.count(column) > 1})
     if duplicates:
@@ -123,6 +127,7 @@ def _apply_transfers(
     # write の各行の「作業中」位置（write の 1 始まり行番号）を引けるように、
     # id(row) で位置を覚えておく。
     write_position: dict[int, int] = {id(row): index for index, row in enumerate(write_rows)}
+    # 元の行は直さず、行ごとにコピーを作る（行の並びと行数は write と同じまま）。
     new_rows: list[Row] = [dict(row) for row in write_rows]
 
     matched_count = 0
@@ -131,6 +136,8 @@ def _apply_transfers(
     for read_key_tuple, read_row in read_index.items():
         write_row = write_index.get(read_key_tuple)
         if write_row is None:
+            # キーが一致する行が無ければ転記しない。
+            # 未一致の行は、後で _build_unmatched_rows が集める。
             continue
         matched_count += 1
         # write の 1 始まり行番号。 ``Table._convert_one`` のメッセージが
@@ -161,7 +168,10 @@ def _build_unmatched_rows(
     """未一致行（キーが空、または相手側索引に無い行）だけを ``rows`` の順で集める。"""
     unmatched: list[Row] = []
     for row in rows:
+        # キーは index_by_key と同じ規則で正規化する（ここでだけ数え方を変えると
+        # 突合した行と未一致の行が食い違う）。
         key = tuple(normalize(row[column]) for column in columns)
+        # キーが空の行と、相手側に同じキーが無い行を未一致として集める。
         if any(value == "" for value in key) or key not in counterpart_index:
             unmatched.append(row)
     return unmatched
@@ -214,6 +224,8 @@ def transfer_tables(
         防ぐため）。 ``write.types`` に無い列は変換しない。 変換できない値は
         ``TableError``（行番号・列名・値が出る）。
     """
+    # 入力を先に検証する。データを読む前に止めるので、
+    # 「途中まで転記したのに止まった」状態にならない。
     mapping_dict, read_keys, write_keys = _validate_transfer_inputs(
         read, write, mapping, read_key, write_key
     )
@@ -228,6 +240,7 @@ def transfer_tables(
     )
 
     # ---- 索引作成（重複があればここで TableDuplicateKeyError）----
+    # 転記は「キーが一致した行どうし」で行うため、両方をキーで引ける形にする。
     read_rows = read.to_rows()
     write_rows = write.to_rows()
     read_index = index_by_key(read_rows, read_keys)
@@ -240,6 +253,7 @@ def transfer_tables(
     result_table = Table._from_normalized_rows(write.columns, new_rows, types=write.types)
 
     # ---- 未一致行（入力のコピーを使う。 結果と辞書を共有しない）----
+    # 相手側に同じキーが無い行と、空キーの行を read 側の未一致として集める。
     only_in_read_rows = _build_unmatched_rows(read_rows, read_keys, write_index)
     only_in_read = Table._from_normalized_rows(read.columns, only_in_read_rows, types=read.types)
 

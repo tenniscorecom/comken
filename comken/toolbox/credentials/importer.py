@@ -58,8 +58,12 @@ def import_json(json_path: str | Path, path: Path | None = None) -> list[tuple[s
     """
     json_path = Path(json_path)
     logger.debug("import_json 開始: json_path=%s, 暗号化先=%s", json_path, path or "既定")
+    # 先に JSON 全体を検証してから保存する。検証の途中で止まっても
+    # 「途中まで入っていた」状態を作らないため。
     items = _read_nested(json_path)
+    # 検証済みの内容をまとめて 1 回で暗号化して保存する。
     save_credentials(items, path)
+    # 返るのは「どの（サイト名, 項目名）を取り込んだか」だけ。値は秘密なので返さない。
     pairs = sorted((site, field) for site, fields in items.items() for field in fields)
     logger.debug(
         "import_json 完了: json_path=%s, 取り込み件数=%d, pairs=%s",
@@ -88,9 +92,11 @@ def _read_nested(json_path: Path) -> dict[str, dict[str, str]]:
 
     nested: dict[str, dict[str, str]] = {}
     for site, raw_fields in parsed.items():
+        # サイトごとに検証して、入れ子 dict（{項目名: 値}）に詰め替える。
         site_dict = _validate_and_collect_site(json_path, site, raw_fields)
         nested[site] = site_dict
 
+    # サイトはあるが中身がすべて空（{}）という JSON も「何も取り込めない」ので止める。
     if not any(fields for fields in nested.values()):
         logger.debug("_read_nested: 1件も値が無い: json_path=%s", json_path)
         raise _import_error(json_path, "取り込む項目が1つもありません。")
@@ -100,6 +106,9 @@ def _read_nested(json_path: Path) -> dict[str, dict[str, str]]:
 
 def _validate_and_collect_site(json_path: Path, site: str, raw_fields: object) -> dict[str, str]:
     """サイト名と その中身を検証し、 ``{項目名: 値}`` の dict を組み立てて返す。"""
+    # サイト名・項目名に使える文字は store.py の CREDENTIAL_NAME_PATTERN が
+    # 決めている（半角英数字とアンダースコアのみ。漢字・スペース・記号は
+    # コードや config.ini に書きにくいため弾いている）。
     if not site:
         raise _import_error(json_path, "サイト名が空です。")
     if not CREDENTIAL_NAME_PATTERN.fullmatch(site):
@@ -111,6 +120,7 @@ def _validate_and_collect_site(json_path: Path, site: str, raw_fields: object) -
         raise _import_error(json_path, f"「{site}」の中が {{ }} で囲まれていません。")
     fields: dict[str, str] = {}
     for field, value in raw_fields.items():
+        # 項目名と値を検証してから入れる。1 つでも不正ならそこで止める。
         _validate_field(json_path, site, field, value)
         fields[field] = value
     return fields
@@ -130,6 +140,7 @@ def _validate_field(json_path: Path, site: str, field: str, value: object) -> No
             json_path,
             f'「{site}」の「{field}」が文字列ではありません。値は必ず " " で囲んでください。',
         )
+    # 空文字の値は「未入力」と区別がつかないため取り込まない。
     if not value:
         raise _import_error(json_path, f"「{site}」の「{field}」が空です。")
 
@@ -142,6 +153,7 @@ def _read_json_object(json_path: Path) -> dict[str, object]:
         logger.debug("_read_json_object: ファイル読み込み失敗: json_path=%s", json_path)
         raise _import_error(json_path, f"ファイルを読めませんでした（{e}）。") from e
     try:
+        # 既定の json.loads は重複キーを後勝ちで黙って捨てるため、フックで検出する。
         parsed = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
     except json.JSONDecodeError as e:
         logger.debug("_read_json_object: JSON 解析失敗: json_path=%s, line=%d", json_path, e.lineno)
@@ -152,6 +164,7 @@ def _read_json_object(json_path: Path) -> dict[str, object]:
         logger.debug("_read_json_object: 重複キー検出: json_path=%s, key=%s", json_path, e.key)
         raise _import_error(json_path, f"「{e.key}」が2回書かれています。") from e
 
+    # いちばん外側がオブジェクト（{}）でない JSON は取り込めない。
     if not isinstance(parsed, dict):
         logger.debug("_read_json_object: 最上位がオブジェクトでない: json_path=%s", json_path)
         raise _import_error(json_path, "いちばん外側が { } になっていません。")
@@ -163,6 +176,7 @@ class _DuplicateKeyError(ValueError):
     """JSON の同じ階層に同じ名前が2回書かれていた（_read_nested の中だけで使う）。"""
 
     def __init__(self, key: str) -> None:
+        """重複したキー名を持つ。キーの名前は ``key`` で取り出せる。"""
         super().__init__(key)
         self.key = key
 
@@ -171,6 +185,7 @@ def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]
     """JSON の重複キーを弾く（既定の json.loads は後勝ちで黙って捨てるため）。"""
     result: dict[str, object] = {}
     for key, value in pairs:
+        # 同じ階層に同じキーがあれば、後の値で黙って上書きせずエラーにする。
         if key in result:
             raise _DuplicateKeyError(key)
         result[key] = value

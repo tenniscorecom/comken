@@ -39,8 +39,12 @@ def diff_row(before: Row, after: Row) -> dict[str, tuple[Any, Any]]:
         {列名: (変更前の値, 変更後の値)} の辞書。値は元の型のまま返す。
     """
     result = {}
+    # 両方の行に現れる列をまとめて回す（片方にしか無い列も含む）。
     for col in {**before, **after}:
+        # 片方にしか無い列は、もう片方を空文字に揃えて比べる。
         old, new = before.get(col, ""), after.get(col, "")
+        # 値は正規化してから比べる（CSV の "1000" と Excel の 1000 を同じ扱いにする）。
+        # 返り値には正規化前の値を入れる（使う人に元の値を見せるため）。
         if normalize(old) != normalize(new):
             result[col] = (old, new)
     return result
@@ -86,8 +90,11 @@ def changes_table(
     """
     from comken.core.table.model import Table
 
+    # 出力する表の列を並べる。order_by は指定されたときだけキー列の次に入る。
     columns = [key, *([order_by] if order_by is not None else []), CHANGE_COLUMN]
     columns += [BEFORE_COLUMN, AFTER_COLUMN]
+    # キー列や order_by の列名が「列」「変更前」「変更後」と重なると、
+    # 1 つの行に 2 つの意味が入り、どちらの値か分からなくなるため、止める。
     if len(columns) != len(set(columns)):
         raise TableError(
             f"キー列「{key}」"
@@ -96,6 +103,7 @@ def changes_table(
             "重なっています。\n対処: 列の名前を変えてから比べてください。"
         )
     rows = []
+    # 1 つの行で複数の列が変わっていれば、1 セルずつ別の行に分ける。
     for key_value, order_value, cells in changes:
         for column, (before, after) in cells.items():
             row = {key: key_value}
@@ -133,9 +141,12 @@ def index_by_key(
 
     index: dict[tuple[str, ...], Row] = {}
     for row in rows:
+        # キーは正規化してから並べる（複合キーの並びは列の順に固定）。
         key = tuple(normalize(row[column]) for column in columns)
+        # 空キーは突合の対象にしない。呼び出し側が added / removed 側へ集める。
         if any(value == "" for value in key):
             continue
+        # 同じキーが2回あると、どちらの行と突合するか決められないので止める。
         if key in index:
             raise TableDuplicateKeyError(list(columns), ",".join(key))
         index[key] = row
@@ -155,6 +166,7 @@ def index_for_diff(
 
     ``index_by_key`` の薄いラッパーで、戻り値のキーを単一文字列に展開して返す。
     """
+    # index_by_key の戻り値を、単一文字列のキーに広げるだけ。
     return {key_tuple[0]: row for key_tuple, row in index_by_key(rows, [key]).items()}
 
 
