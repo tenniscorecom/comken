@@ -49,11 +49,20 @@ def is_debug() -> bool:
 def dry_run(enabled: bool = True) -> Iterator[None]:
     """ブロック内だけ dry-run モードにする。
 
+    dry-run に入ったときは、そのことをログに 1 行出す（ログを見れば、本番で動かしたか
+    dry-run で動かしたかが、comken の版と同じように最初の方で分かるように）。
+    もう dry-run の中でもう一度入ったときや、``dry_run(False)`` では出さない。
+
     Args:
         enabled: True で有効（デフォルト）。False ならブロック内だけ無効。
     """
     global _dry_run
     previous = _dry_run
+    if enabled and not previous:
+        logger.warning(
+            "dry-run で動かしています。"
+            "書き込み・削除・送信など、外へ影響する操作はしません"
+        )
     _dry_run = enabled
     try:
         yield

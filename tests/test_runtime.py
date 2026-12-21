@@ -23,6 +23,28 @@ class TestVersion:
         assert comken.__version__.count(".") == 2  # "X.Y.Z" 形式
 
 
+class TestDryRunNotice:
+    def test_entering_dry_run_is_logged(self, caplog):
+        """dry-run に入ると、そのことが WARNING で 1 行出る。"""
+        with caplog.at_level(logging.INFO), dry_run():
+            pass
+
+        notices = [r for r in caplog.records if "dry-run で動かしています" in r.getMessage()]
+        assert [r.levelno for r in notices] == [logging.WARNING]
+
+    def test_nested_and_disabled_are_not_logged(self, caplog):
+        """dry-run の中でもう一度入る・dry_run(False) では出さない。"""
+        with caplog.at_level(logging.INFO), dry_run():
+            # 外側の dry_run() で出た 1 行は数えない。中で入り直したときに出ないかを見る
+            caplog.clear()
+            with dry_run(), dry_run(False):
+                pass
+        with caplog.at_level(logging.INFO), dry_run(False):
+            pass
+
+        assert "dry-run で動かしています" not in caplog.text
+
+
 class TestDebugMode:
     def test_measure_silent_by_default(self, caplog):
         """デバッグモード OFF では measure はログを出さないことを確認する。"""
