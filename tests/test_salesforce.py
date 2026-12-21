@@ -13,6 +13,7 @@ from comken.exceptions import (
     CredentialNotFoundError,
     SalesforceError,
     SalesforceInsertError,
+    SalesforceInsertStoppedError,
     SalesforceReportAccessDeniedError,
     SalesforceReportFormatError,
     SalesforceReportIDNotFoundError,
@@ -767,10 +768,36 @@ class TestSalesforceCrud:
         with (
             _salesforce(responses) as (client, session, _),
             patch("comken.toolbox.salesforce.client.time.sleep"),
-            pytest.raises(SalesforceRequestError, match="HTTP 503"),
+            pytest.raises(SalesforceInsertStoppedError, match="HTTP 503") as caught,
         ):
             client.insert_many("Account", [{"Name": "取引先"}])
         assert session.request.call_count == 1
+        assert caught.value.maybe_created is True
+        assert isinstance(caught.value.__cause__, SalesforceRequestError)
+
+    def test_insert_many_stops_with_results_of_earlier_batches(self):
+        """途中の回が断られたら止まり、前の回で作れた Id と、止まった位置を渡す。"""
+        records = [{"Name": f"取引先{index}"} for index in range(401)]
+        first = [{"id": f"A{index}", "success": True} for index in range(200)]
+        first[3] = {"success": False, "errors": [{"statusCode": "X", "message": "だめ"}]}
+        responses = [
+            _response(json_body=first),
+            _response(400, json_body=[{"errorCode": "INVALID_FIELD", "message": "項目が無い"}]),
+            _response(json_body=[{"id": "B0", "success": True}]),
+        ]
+        with (
+            _salesforce(responses) as (client, session, _),
+            pytest.raises(SalesforceInsertStoppedError, match="201〜400 件目") as caught,
+        ):
+            client.insert_many("Account", records)
+
+        assert session.request.call_count == 2, "止まった回より後ろは送らない"
+        error = caught.value
+        assert error.record_ids[:4] == ["A0", "A1", "A2", ""]
+        assert len(error.record_ids) == 200
+        assert [index for index, _ in error.failures] == [3]
+        assert (error.stopped_at, error.batch_end) == (200, 400)
+        assert error.maybe_created is False, "4xx は作られていない"
 
     def test_insert_many_resends_on_rate_limit(self):
         """429 は処理の前に断られているので、待って送り直してよい。"""

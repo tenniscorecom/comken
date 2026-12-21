@@ -60,8 +60,7 @@ def dry_run(enabled: bool = True) -> Iterator[None]:
     previous = _dry_run
     if enabled and not previous:
         logger.warning(
-            "dry-run で動かしています。"
-            "書き込み・削除・送信など、外へ影響する操作はしません"
+            "dry-run で動かしています。書き込み・削除・送信など、外へ影響する操作はしません"
         )
     _dry_run = enabled
     try:

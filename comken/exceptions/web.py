@@ -133,6 +133,54 @@ class SalesforceInsertError(SalesforceError):
         self.failures = failures
 
 
+class SalesforceInsertStoppedError(SalesforceError):
+    """まとめて作る途中で止まった（送った回が断られた・返事が来なかった）
+
+    止まる前の回の結果は分かっている。作れた Id は ``record_ids``（止まった回の前の行まで、
+    入力と同じ順、失敗した行は ``""``）、その中で作れなかった行は ``failures`` で受け取れる。
+    止まった回は ``stopped_at`` 件目（0 始まり）から ``batch_end`` 件目の手前まで。
+    ``maybe_created`` が ``True`` なら、止まった回は Salesforce 側で作れていることがある
+    （返事が来ない・5xx）。``False`` なら断られていて作られていない（4xx）。
+    それより後ろの行は送っていない。元のエラーは ``__cause__`` にある。
+
+    発生箇所: comken.toolbox.salesforce.SalesforceBase.insert_many()
+
+    対処:
+        maybe_created が True の回は、送り直す前に Salesforce で作成済みかを確かめる
+        （送り直すと二重になる）。False の回と、送っていない行は、原因を直して作り直す
+    """
+
+    def __init__(
+        self,
+        object_name: str,
+        record_ids: list[str],
+        failures: list[tuple[int, str]],
+        batch_end: int,
+        total: int,
+        *,
+        maybe_created: bool,
+        cause: Exception,
+    ) -> None:
+        stopped_at = len(record_ids)
+        state = (
+            "作れたか分かりません（送り直す前に Salesforce で確かめてください）"
+            if maybe_created
+            else "断られたので作られていません"
+        )
+        super().__init__(
+            f"{object_name} を {total} 件作る途中で止まりました。\n"
+            f"  1〜{stopped_at} 件目: 結果が分かっています（作れなかった行 {len(failures)} 件）\n"
+            f"  {stopped_at + 1}〜{batch_end} 件目: {state}\n"
+            f"  {batch_end + 1} 件目から: 送っていません\n"
+            f"原因: {cause}"
+        )
+        self.record_ids = record_ids
+        self.failures = failures
+        self.stopped_at = stopped_at
+        self.batch_end = batch_end
+        self.maybe_created = maybe_created
+
+
 class SalesforceReportTruncatedError(SalesforceError):
     """レポートが上限の 2000 行で切れた（**全件ではない**）
 

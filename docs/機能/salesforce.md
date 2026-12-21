@@ -543,6 +543,10 @@ My Domain は `Solution.DOMAIN_URL` に置く。`login.salesforce.com` ではこ
 `insert_many` は一部の行が作れなくても残りを作り、全部送り終えてから `SalesforceInsertError` を出す。
 作れた行は取り消されないので、例外の `record_ids`（入力と同じ順、失敗した行は `""`）と
 `failures`（0 始まりの位置と理由）を見て、失敗した行だけを作り直す。
+ある回が断られた・返事が来なかったときは、その回で止まり `SalesforceInsertStoppedError` を出す。
+止まる前の回の `record_ids`・`failures` と、止まった回の位置（`stopped_at`〜`batch_end`）、
+その回が作れていることがあるか（`maybe_created`、5xx・通信切れで `True`）を持つ。
+呼ぶ側で 200 件ずつに分けなくても、どこまで作れたかが分かる。
 
 ### 事前に管理者へ依頼すること
 

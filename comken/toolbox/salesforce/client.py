@@ -34,6 +34,7 @@ from comken.core.timer import measure
 from comken.exceptions import (
     SalesforceError,
     SalesforceInsertError,
+    SalesforceInsertStoppedError,
     SalesforceRequestError,
     SiteOwnerRequiredError,
 )
@@ -683,15 +684,19 @@ class SalesforceBase:
         ``SalesforceInsertError`` を出す。作れたレコードは取り消さないので、例外の
         ``record_ids`` で作れた Id を受け取り、``failures`` の行だけを直して作り直す。
 
+        **ある回が断られた・返事が来なかったときは、そこで止まる**（同じ理由で次も断られる、
+        または作れたか分からないまま先へ進まない）。止まる前の回の結果は
+        ``SalesforceInsertStoppedError`` に載るので、呼ぶ側で 200 件ずつに分けなくてよい。
+
         Args:
             object_name: オブジェクトの API 参照名。
             records: 作成するレコードの項目と値の並び。
 
         Raises:
             SalesforceInsertError: 作れなかった行があった場合（作れた行は残る）。
-            SalesforceRequestError: 要求そのものが断られた場合。4xx ならその回の行は作られていない。
-                5xx は作れたか分からない（送り直すと二重になるので、送り直さない）。
-            SalesforceError: 通信が切れた場合など。その回の行は作れたか分からない。
+            SalesforceInsertStoppedError: ある回が断られた・返事が来なかった・結果の数が
+                合わなかった場合。止まる前の回の結果と、止まった回が作れたか分からないかを持つ
+                （5xx・通信切れは送り直すと二重になるので、送り直さない）。
         """
         if not records:
             return []
@@ -707,22 +712,20 @@ class SalesforceBase:
         failures: list[tuple[int, str]] = []
         for start in range(0, len(records), INSERT_BATCH_SIZE):
             batch = records[start : start + INSERT_BATCH_SIZE]
-            body = {
-                # False: 1 件の失敗で同じ回の残りを取り消さない
-                "allOrNone": False,
-                "records": [{"attributes": {"type": object_name}, **record} for record in batch],
-            }
-            result, _ = self.request(
-                "POST", self.data_path("/composite/sobjects"), body=body, component="crud"
-            )
-            results = result if isinstance(result, list) else []
-            if len(results) != len(batch):
-                # 結果の数が合わないと、どの Id がどの行のものか決められない
-                raise SalesforceError(
-                    f"{object_name} の insert の結果が {len(batch)} 件のはずが "
-                    f"{len(results)} 件でした（{start + 1} 件目から）。"
-                    "作れた行が分からないので、Salesforce で作成済みのレコードを確認してください。"
-                )
+            try:
+                results = self._insert_batch(object_name, batch)
+            except SalesforceError as error:
+                # 4xx は要求ごと断られている（作られていない）。それ以外は作れたか分からない
+                rejected = isinstance(error, SalesforceRequestError) and error.status_code < 500
+                raise SalesforceInsertStoppedError(
+                    object_name,
+                    record_ids,
+                    failures,
+                    start + len(batch),
+                    len(records),
+                    maybe_created=not rejected,
+                    cause=error,
+                ) from error
             for offset, item in enumerate(results):
                 if item.get("success"):
                     record_ids.append(str(item["id"]))
@@ -732,6 +735,25 @@ class SalesforceBase:
         if failures:
             raise SalesforceInsertError(object_name, record_ids, failures)
         return record_ids
+
+    def _insert_batch(self, object_name: str, batch: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """1 回分（200 件まで）を送り、行ごとの結果を送った順で返す。"""
+        body = {
+            # False: 1 件の失敗で同じ回の残りを取り消さない
+            "allOrNone": False,
+            "records": [{"attributes": {"type": object_name}, **record} for record in batch],
+        }
+        result, _ = self.request(
+            "POST", self.data_path("/composite/sobjects"), body=body, component="crud"
+        )
+        results = result if isinstance(result, list) else []
+        if len(results) != len(batch):
+            # 結果の数が合わないと、どの Id がどの行のものか決められない
+            raise SalesforceError(
+                f"insert の結果が {len(batch)} 件のはずが {len(results)} 件でした。"
+                "作れた行が分からないので、Salesforce で作成済みのレコードを確認してください。"
+            )
+        return results
 
     @measure
     def update(self, object_name: str, record_id: str, data: dict[str, Any]) -> None:
