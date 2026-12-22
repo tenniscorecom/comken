@@ -132,7 +132,7 @@ def test_all_comken_modules_start_docstring_with_their_path() -> None:
     for path in sorted((_ROOT / "comken").rglob("*.py")):
         # `templates/` はプロジェクト雛形として配布される素のファイル群。
         # comken パッケージの一部ではないので対象外
-        if "templates" in path.parts:
+        if "templates" in path.parts or "_雛形" in path.parts:  # sites/_雛形/ も雛形
             continue
         relative_path = path.relative_to(_ROOT).as_posix()
         docstring = ast.get_docstring(ast.parse(path.read_text(encoding="utf-8")), clean=False)
@@ -148,7 +148,7 @@ def test_all_named_comken_classes_and_functions_have_docstrings() -> None:
     for path in sorted((_ROOT / "comken").rglob("*.py")):
         # `templates/` は雛形ファイル群。雛形内に作られたクラスの docstring は
         # 利用者向けではなくサンプル用のため、対象外
-        if "templates" in path.parts:
+        if "templates" in path.parts or "_雛形" in path.parts:  # sites/_雛形/ も雛形
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):

@@ -1,4 +1,4 @@
-"""サイト雛形（comken/templates/サイト/）のテスト。
+"""サイト雛形（comken/toolbox/browser/sites/_雛形/）のテスト。
 
 このテストで守ること:
 
@@ -36,7 +36,7 @@ from comken.toolbox.browser import (
 )
 
 _ROOT = Path(__file__).resolve().parent.parent
-TEMPLATE_DIR = _ROOT / "comken" / "templates" / "サイト"
+TEMPLATE_DIR = _ROOT / "comken" / "toolbox" / "browser" / "sites" / "_雛形"
 SITE_DIR = TEMPLATE_DIR / "sample_site"
 
 # 雛形の import はこの接頭辞で始まる絶対 import だけを使う（規約で相対 import は禁止）。

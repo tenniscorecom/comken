@@ -55,11 +55,11 @@ def _is_skippable(path: Path) -> bool:
 
     - `__main__.py` / `cli.py` は CLI 入口で、ライブラリとして import される層ではない
     - `run.py` は RPA スクリプトが直接呼び出す入口（`backoffice` / `intranet`）
-    - `templates/` は配布される雛形で、comken パッケージの一部ではない
+    - `templates/` と `sites/_雛形/` は配布される雛形で、comken パッケージの一部ではない
     """
     if path.name in ("__main__.py", "cli.py", "run.py"):
         return True
-    return "templates" in path.parts
+    return "templates" in path.parts or "_雛形" in path.parts
 
 
 def _resolve_import(
