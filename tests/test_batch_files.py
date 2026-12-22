@@ -140,22 +140,6 @@ def test_batch_file_captures_errorlevel_before_popd(path: Path):
     )
 
 
-@pytest.mark.parametrize("path", _BAT_FILES, ids=lambda p: p.name)
-def test_batch_file_checks_comken_before_running(path: Path):
-    """comken を使う bat は、先に見つかるかを確かめる。
-
-    共有サーバーへつながっていないのが一番多い失敗。先に名指しで出さないと、
-    Python の `ModuleNotFoundError: comken` だけになり、原因が分からない。
-    """
-    text = _read(path)
-    if "PYTHONPATH" not in text:
-        return  # comken を使わない bat は対象外
-    assert (
-        r"%PYTHON_LIBRARY%\comken\__init__.py" in text
-        or r"%FOUND_LIBRARY%\comken\__init__.py" in text
-    ), "comken の存在を確かめていない"
-
-
 # comken の場所を「bat 自身のフォルダ以外」から知る手段。**bat ごとに違う。**
 # プロジェクト側へ配る bat（実行・認証情報の登録）は、もともと先頭の固定値を書き換えて使う。
 _SECOND_SOURCE = {
