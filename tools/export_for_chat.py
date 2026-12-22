@@ -83,6 +83,15 @@ _TEMPLATE_EXCLUDED_FILE_PATTERNS = (
     "*.pyc",
 )
 
+# 公開 API 索引（``_api_text()``）で走査しないディレクトリ。
+# 配布される雛形で、comken の公開 API ではないため。
+_API_EXCLUDED_DIR_NAMES = frozenset(
+    {
+        "templates",  # 新規プロジェクト用
+        "_雛形",  # ブラウザのサイト用
+    }
+)
+
 
 def _parse(path: Path) -> ast.Module:
     """UTF-8 の Python ファイルを AST として読む。"""
@@ -259,7 +268,12 @@ def _api_text() -> str:
     # comken.core は名前を取り込み直さないので、comken/core/*.py の __all__ も見る
     # （見ないと Timer / retry / wait_until などが一覧から消える）。
     top_modules = [path for path in PACKAGE_ROOT.glob("*.py") if path.name != "__init__.py"]
-    init_files = sorted(PACKAGE_ROOT.rglob("__init__.py"))
+    # 雛形（templates/・_雛形/）は comken の公開 API ではないので走査から外す
+    init_files = sorted(
+        path
+        for path in PACKAGE_ROOT.rglob("__init__.py")
+        if not _API_EXCLUDED_DIR_NAMES & set(path.relative_to(PACKAGE_ROOT).parts)
+    )
     core_top_modules = sorted((PACKAGE_ROOT / "core").glob("*.py"))
     sources = sorted(init_files + core_top_modules) + sorted(top_modules)
     for source in sources:

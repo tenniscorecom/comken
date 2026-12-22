@@ -319,7 +319,7 @@ browser/
 | 必須依存 | openpyxl, selenium, pywin32, requests |
 | Outlook 操作 | 従来版（Classic）Outlook が必要。New Outlook は非対応 |
 | Teams 通知 | 投稿先のチャンネルに、ワークフローを「すべてのユーザー」が起動できる設定で作る |
-| 参照方法 | 共有サーバーに置き、各プロジェクトの bat が `PYTHONPATH` を設定して直接参照（[`HISTORY.md`](HISTORY.md) §11 を参照） |
+| 参照方法 | 共有サーバーに置き、PC に配られた環境変数 `PYTHONPATH` から直接参照（[`HISTORY.md`](HISTORY.md) §11 を参照） |
 
 ## 10. パッケージ構成と配置・運用
 

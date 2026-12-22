@@ -16,6 +16,18 @@ def test_api_text_contains_csv_docstring() -> None:
     assert "def append(" in api_text
 
 
+def test_api_text_excludes_template_packages() -> None:
+    """公開 API 索引に雛形（``templates/``・``sites/_雛形/``）が載らないこと。
+
+    「何を防いでいるか」: 雛形は comken の公開 API ではない。索引に載ると、
+    使う人が「雛形のクラスを comken から import できる」と思う。
+    """
+    api_text = export_for_chat._api_text()
+
+    assert "comken.templates" not in api_text
+    assert "_雛形" not in api_text
+
+
 def test_find_definition_follows_nested_reexport() -> None:
     package_file = export_for_chat.PACKAGE_ROOT / "core" / "files" / "__init__.py"
 

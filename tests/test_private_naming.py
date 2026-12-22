@@ -13,7 +13,8 @@ import comken
 
 PACKAGE_ROOT = Path(comken.__file__).parent
 # 新規プロジェクトの雛形はコピーして使うファイルで、comken のモジュールではない
-EXCLUDED_DIRS = {"templates", "__pycache__"}
+# （sites/_雛形/ も雛形。tests/test_layers.py・tests/test_docs_code.py と同じ扱い）
+EXCLUDED_DIRS = {"templates", "_雛形", "__pycache__"}
 
 
 def _module_name(path: Path) -> str:

@@ -599,3 +599,37 @@ def test_errors_update_bat_lists_project_errors(generated: Path, tmp_path: Path)
     assert text.startswith(handwritten)
     row = "| `OrderFileMissingError` | 受注ファイルが届いていない | 受注システムから出力し直す |"
     assert row in text
+
+
+# ── 15. 実行.bat が終了コードをそのまま返す ───────────────────────────────────
+
+
+def test_run_bat_returns_exit_code(generated: Path, tmp_path: Path) -> None:
+    """`実行.bat` が `python main.py` の終了コードを**そのまま返す**こと。
+
+    「何を防いでいるか」: スケジューラや RPA 基盤は終了コードで成否を判断する。
+    bat が常に 0 を返すと、失敗に気づけないまま本番が回ってしまう。
+    終了コードを返す実装にした直後（v3.8.3）で抜けが無いか、実際に動かして確かめる。
+
+    `main.py` を「終了コード 7 で終わるだけ」の物に差し替えて、
+    **別のカレント**から `cmd /c` で叩き、返ってきた終了コードを見る。
+    """
+    (generated / "main.py").write_text("import sys\n\nsys.exit(7)\n", encoding="utf-8")
+    elsewhere = tmp_path / "別のカレント"
+    elsewhere.mkdir()
+    env = {**os.environ, "PYTHONPATH": str(_ROOT), "PYTHONIOENCODING": "utf-8"}
+
+    result = subprocess.run(
+        ["cmd", "/c", str(generated / "実行.bat")],
+        cwd=elsewhere,
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+
+    output = result.stdout.decode("cp932", errors="replace") + result.stderr.decode(
+        "utf-8", errors="replace"
+    )
+    assert result.returncode == 7, (
+        f"終了コードが 7 ではない（実際: {result.returncode}）:\n{output}"
+    )

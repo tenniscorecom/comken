@@ -34,6 +34,7 @@ from comken.toolbox.browser import (
     SiteBase,
     SitePage,
 )
+from comken.toolbox.browser.sites import SITES
 
 _ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = _ROOT / "comken" / "toolbox" / "browser" / "sites" / "_雛形"
@@ -443,3 +444,27 @@ class TestPublishableContent:
             assert re.search(r"password\s*=\s*[\"']", text, re.IGNORECASE) is None, (
                 f"{path.relative_to(TEMPLATE_DIR)}: パスワードの直書きをしない"
             )
+
+
+# ── 6. 雛形は公認サイトとして登録されていない ─────────────────────────────────
+
+
+class TestTemplateNotRegistered:
+    """雛形がライブラリ公認のサイト一覧に入っていないことの確認。"""
+
+    def test_sample_site_is_not_in_sites(self, copied_site: ModuleType) -> None:
+        """雛形の ``SampleSite`` が ``SITES`` に入っていないこと（名前・クラス名とも）。
+
+        「何を防いでいるか」: 雛形は ``_`` で始まるフォルダ（``_雛形/``）に置くため、
+        ``find_subclasses()`` が拾わない。ここに登録されると、ライブラリ公認のサイト一覧に
+        ダミーが混ざり、``SiteBase`` の名前重複検査も誤爆する。
+        """
+        registered_names = {site.NAME for site in SITES}
+        registered_class_names = {site.__name__ for site in SITES}
+
+        assert copied_site.SampleSite.NAME not in registered_names, (
+            f"雛形の {copied_site.SampleSite.NAME} が SITES に入っています"
+        )
+        assert copied_site.SampleSite.__name__ not in registered_class_names, (
+            f"雛形の {copied_site.SampleSite.__name__} が SITES に入っています"
+        )
