@@ -105,7 +105,7 @@
 80. Access の控えを、指定したときだけ作るようにした（2026-12-20・v3.6.0）
 81. dry-run に入ったら、そのことをログに出す（2026-12-22・v3.7.0）
 82. insert_many が途中で止まったら、それまでの結果を例外に載せる（2026-12-22・v3.8.0）
-83. 雛形の実行.bat から、Python と comken の存在チェックを外した（2026-12-22・v3.8.2）
+83. 雛形の実行.bat を「python main.py と終了コード」だけにした（2026-12-22・v3.8.2〜v3.8.3）
 
 ## 1. 設定と非機密情報の扱い
 
@@ -2001,13 +2001,17 @@ WARNING にしたのは、本番のつもりで dry-run のまま動かした、
   `except SalesforceError` で受けていた呼び出しはそのまま動く。
   `except SalesforceRequestError` で受けていた呼び出しは受けられなくなる（使っていたのは schedule-task-sync だけで、同じ日に直した）
 
-## 83. 雛形の実行.bat から、Python と comken の存在チェックを外した（2026-12-22・v3.8.2）
+## 83. 雛形の実行.bat を「python main.py と終了コード」だけにした（2026-12-22・v3.8.2〜v3.8.3）
 
 以前の判断: 共有サーバーへ繋がっていないのが一番多い失敗なので、`python main.py` の前に
 `where python` と `%PYTHON_LIBRARY%\comken\__init__.py` を確かめ、名指しのメッセージで止めていた（検査のテストもあった）。
+PC の `PYTHONPATH` が通っていないときのために、bat の `PYTHON_LIBRARY` を `PYTHONPATH` に足してもいた
+（そのため comken の場所を bat と `.vscode/settings.json` の 2 か所に書き、`init` が両方を差し込んでいた）。
 
-今の判断: 実行.bat は「comken の場所を PYTHONPATH に足して main.py を動かし、終了コードを返す」だけにする。
-利用側の要望（「comken 存在チェックなしで最小限でいい」）。見つからないときは Python の
-`ModuleNotFoundError: No module named 'comken'` になり、その対処は雛形の docs/ERRORS.md に書いてある。
-bat の分岐が減り、直す人が読む行が半分以下になる。残したのは `pushd "%~dp0"`（UNC パスでも動かすため）と、
-`popd` の前に終了コードを控えること（RPA が成否を見るため）。
+今の判断: 実行.bat は「bat のフォルダへ移り（`pushd "%~dp0"`、UNC パスでも動くように）、`python main.py` を動かし、
+`popd` の前に控えた終了コードを返す」だけにする。comken は PC に配られている `PYTHONPATH` から読む。
+利用側の要望（「comken 存在チェックなしで最小限でいい」「ライブラリパスも追加しなくていい」
+「基本 python main.py とエラーコードぐらい」）。社内 PC には `PYTHONPATH` が配布済みで、bat 側の補いは使われていなかった。
+見つからないときは `ModuleNotFoundError: No module named 'comken'` になり、対処は雛形の docs/ERRORS.md にある。
+comken の場所を書くのは `.vscode/settings.json`（VS Code の補完用）だけになった。
+`pause` は入れない（利用側は「あってもいい」だったが、RPA から呼ぶと終わらなくなるため）。

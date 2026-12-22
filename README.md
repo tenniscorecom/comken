@@ -209,27 +209,15 @@ example からコピーされ、**そこで終了コード 1 で止まる**（�
 3. **`src/run.py` の `run()` に処理を書く**
 4. **`docs/使い方.md`・`docs/仕様書.md` の「（ここを書く）」を埋める**
 
-**comken の場所を後から変えたくなったら**、`実行.bat` と `.vscode/settings.json` の
-2つを直す（片方だけ直すと「動くのに補完が効かない」状態になって原因が分かりにくい）。
+**comken の場所を後から変えたくなったら**、PC の `PYTHONPATH` と `.vscode/settings.json`
+（VS Code の補完用）を直す。`実行.bat` は場所を持たない。
 共有サーバーの配置・更新の詳細は [ARCHITECTURE.md「10. パッケージ構成と配置・運用」](docs/ARCHITECTURE.md#10-パッケージ構成と配置運用)を参照。
-
-### プロジェクトごとに設定する
-
-PCの環境変数を変更したくない場合は、各プロジェクトのルートに
-`comken/templates/新規プロジェクト/実行.bat` をコピーし、
-先頭の`PYTHON_LIBRARY`を共有サーバー上のリポジトリルートに合わせる。この方法ではバッチの実行中だけ`PYTHONPATH`を設定する。
-（`python -m comken init` で作ったプロジェクトには、この bat が場所入りで最初から入る）
 
 ### bat が何をしているか
 
-`実行.bat` は、この順で動く（`認証情報の登録.bat` は場所を持たず、PC に `PYTHONPATH` が配布済みなのを前提に `python -m comken cred gui` を呼ぶだけ）。
-
-1. **すでに`PYTHONPATH`が通っていれば、そのまま処理に入る**（PC イメージ配布で設定済みのケース）
-2. 通っていなければ、bat に書いてある`PYTHON_LIBRARY`を使う
-3. そこにも comken が無ければ、**さがした場所を表示して止まる**
-   （`PYTHONPATH` が通っていないのはイメージ配布側の問題なので、
-    情シスへお問い合わせください）
-4. 処理の終了コードを**そのまま返す**。スケジューラや RPA 基盤が成否を判断できる
-   （`pause`や`popd`で終わると、失敗しても成功したように見えてしまう）。
-   `実行.bat` は RPA が絶対パスで起動する運用もあるので、`pause` を入れていない
+`実行.bat` は、bat のあるフォルダへ移って `python main.py` を動かし、終了コードを**そのまま返す**だけ
+（スケジューラや RPA 基盤が成否を判断できる。RPA が絶対パスで起動する運用もあるので、`pause` を入れていない）。
+comken は PC に配られている `PYTHONPATH` から読む。見つからないときは
+`ModuleNotFoundError: No module named 'comken'` で止まる（情シスへ `PYTHONPATH` の配布を確認する）。
+`認証情報の登録.bat` も同じく、`python -m comken cred gui` を呼ぶだけ。
 

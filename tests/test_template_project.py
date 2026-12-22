@@ -300,54 +300,31 @@ def test_template_has_no_src_sites_directory(generated: Path) -> None:
     )
 
 
-# ── 9. .vscode/settings.json と 実行.bat が同じ comken の場所を指す ─────────────
-
-
-def test_vscode_settings_and_bat_point_to_same_python_library(generated: Path) -> None:
-    """`.vscode/settings.json` と 2 つの bat が同じ comken の場所を指すこと。
-
-    「何を防いでいるか」: 片方だけ古い場所を指していると「実行は通るのに補完だけ
-    効かない」状態になり、原因が見つけにくい。create() の注入ロジックをここで
-    固定する（settings.json はスラッシュ区切り、bat はバックスラッシュ区切り — 置換漏れが
-    片方だけ起きやすいので、両者を読み比べる検査を入れる）。
-    """
-    settings_text = _read(generated / ".vscode" / "settings.json")
-    bat_text = _read(generated / "実行.bat", encoding="cp932")
-
-    sm = re.search(r'"python\.analysis\.extraPaths":\s*\["([^"]+)"\]', settings_text)
-    assert sm, "settings.json に python.analysis.extraPaths が見つからない"
-    settings_path = sm.group(1).replace("/", "\\")
-
-    bm = re.search(r'set\s+"PYTHON_LIBRARY=([^"]+)"', bat_text)
-    assert bm, "実行.bat に PYTHON_LIBRARY の設定が見つからない"
-    bat_path = bm.group(1)
-
-    assert settings_path == bat_path, (
-        f"settings.json は {settings_path!r} を指すのに、"
-        f"実行.bat は {bat_path!r} を指している（片方の置換漏れ）"
-    )
+# ── 9. .vscode/settings.json が import できる comken の場所を指す ─────────────
 
 
 def test_python_library_is_importable(generated: Path) -> None:
-    """`PYTHON_LIBRARY` が **import comken できる場所**（パッケージの親）を指すこと。
+    """settings.json の comken の場所が **import comken できる場所**（パッケージの親）を指すこと。
 
-    「何を防いでいるか」: 2026-08-18 に、パッケージ自身
-    （`...\\comken\\comken`）を指していた。PYTHONPATH へ入れても
-    `import comken` は通らず、生成した bat は `%PYTHON_LIBRARY%\\comken\\__init__.py`
-    の実在を確かめるので **必ず「comken が見つかりません」で止まる**状態だった。
-
-    上の「両者が一致するか」だけでは、**両方が同じ誤った値**のとき通ってしまう。
-    パスの中身まで見る必要がある。
+    「何を防いでいるか」: 2026-08-18 に、パッケージ自身（`...\\comken\\comken`）を指していた。
+    そこを VS Code に教えても `import comken` は解決できず、補完が効かない。
     """
-    bat_text = _read(generated / "実行.bat", encoding="cp932")
-    bm = re.search(r'set\s+"PYTHON_LIBRARY=([^"]+)"', bat_text)
-    assert bm, "実行.bat に PYTHON_LIBRARY の設定が見つからない"
+    settings_text = _read(generated / ".vscode" / "settings.json")
+    sm = re.search(r'"python\.analysis\.extraPaths":\s*\["([^"]+)"\]', settings_text)
+    assert sm, "settings.json に python.analysis.extraPaths が見つからない"
 
-    marker = Path(bm.group(1)) / "comken" / "__init__.py"
+    marker = Path(sm.group(1)) / "comken" / "__init__.py"
     assert marker.is_file(), (
-        f"PYTHON_LIBRARY が import できない場所を指している: {bm.group(1)}\n"
+        f"settings.json が import できない場所を指している: {sm.group(1)}\n"
         f"（{marker} が無い。comken パッケージ自身ではなく、その親を指すこと）"
     )
+
+
+def test_bat_does_not_hold_python_library(generated: Path) -> None:
+    """実行.bat は comken の場所を持たない（PC に配られている PYTHONPATH から読む）。"""
+    text = _read(generated / "実行.bat", encoding="cp932")
+    assert "set PYTHONPATH" not in text
+    assert 'set "PYTHONPATH' not in text
 
 
 # ── 10. 雛形に \\\\server\\share のプレースホルダが残っている ─────────────────
@@ -357,7 +334,7 @@ _PLACEHOLDER_SERVER = "\\\\server\\share"
 
 
 def test_template_still_has_placeholder_server_path() -> None:
-    """雛形の bat / settings.json に `\\\\server\\share` のプレースホルダが
+    """雛形の settings.json に `\\\\server\\share` のプレースホルダが
     そのまま残っていること（実在のサーバー名が混入していないこと）。
 
     「何を防いでいるか」: このリポジトリは公開前提なので、実在のサーバー名・組織名・
@@ -368,10 +345,7 @@ def test_template_still_has_placeholder_server_path() -> None:
     `認証情報の登録.bat` はサーバーの場所を**そもそも書かない**ので、この検査の
     対象にしない（代わりに下の test_credentials_bat_has_no_server_path で見る）。
     """
-    suspects = [
-        TEMPLATE_DIR / "実行.bat",
-        TEMPLATE_DIR / ".vscode" / "settings.json",
-    ]
+    suspects = [TEMPLATE_DIR / ".vscode" / "settings.json"]
     offenders: list[Path] = []
     for path in suspects:
         text = _read(path, encoding="cp932" if path.suffix.lower() == ".bat" else "utf-8")

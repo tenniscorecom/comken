@@ -33,7 +33,6 @@ TEMPLATE_DIR = ROOT / "templates" / "新規プロジェクト"
 
 # PYTHONPATH へ入れる場所は **comken パッケージそのものではなく、その親**。
 # import comken できるのは親を通したときで、パッケージ自身を通しても読めない。
-# 生成する bat も %PYTHON_LIBRARY%\comken\__init__.py の実在を確かめる（＝親を期待する）
 IMPORT_ROOT = ROOT.parent
 
 # コピーしないもの（開発ツールが作るキャッシュと、実行時の生成物）
@@ -61,12 +60,9 @@ NAMED_FILES = ("main.py", "docs/仕様書.md", "docs/使い方.md")
 # comken パッケージの**親**（PYTHONPATH へ入れる場所）を指す
 PLACEHOLDER_PYTHON_LIBRARY = r"\\server\share\tools"
 
-# comken の場所を書いてあるファイル。bat は \ 区切り、settings.json は JSON なので / 区切り。
-# 認証情報の登録.bat は場所を持たない（PC に PYTHONPATH が配布済みなのを前提にしている）ので対象外。
-PYTHON_LIBRARY_FILES = (
-    "実行.bat",
-    ".vscode/settings.json",
-)
+# comken の場所を書いてあるファイル（settings.json は JSON なので / 区切り）。
+# bat は場所を持たない（PC に PYTHONPATH が配布済みなのを前提にしている）ので対象外。
+PYTHON_LIBRARY_FILES = (".vscode/settings.json",)
 
 
 def create(project_name: str, into: Path, python_library: Path = IMPORT_ROOT) -> Path:
@@ -128,10 +124,8 @@ def _fill_project_name(target: Path, project_name: str) -> None:
 def _fill_python_library(target: Path, python_library: Path) -> None:
     """ひな形に書いてある comken の場所を、実際の場所に置き換える。
 
-    実行.bat（実行時の PYTHONPATH）と .vscode/settings.json
-    （VS Code の補完・定義ジャンプ）で同じ場所が要る。手で両方を直す形にすると
-    片方を忘れ、動くのに補完だけ効かない状態になる。
-    忘れようがないよう、ここでまとめて入れる。
+    .vscode/settings.json（VS Code の補完・定義ジャンプ）に要る。実行時の場所は
+    PC に配られている PYTHONPATH なので、bat には書かない。
     """
     slash_placeholder = PLACEHOLDER_PYTHON_LIBRARY.replace("\\", "/")
     slash_root = str(python_library).replace("\\", "/")

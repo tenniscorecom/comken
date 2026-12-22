@@ -190,7 +190,7 @@ def test_section_4_contains_all_template_files() -> None:
 
 
 def test_section_4_keeps_bat_japanese_without_mojibake() -> None:
-    """``実行.bat`` の中身（日本語コメント・``PYTHON_LIBRARY``）が文字化けせず、
+    """``実行.bat`` の中身（日本語コメント）が文字化けせず、
     見出しに ``cp932`` が書かれている。
     """
     sections = dict(export_for_chat._bundle_sections())
@@ -206,8 +206,8 @@ def test_section_4_keeps_bat_japanese_without_mojibake() -> None:
     assert "改行: LF" not in section_4
     # 日本語のコメントが本文にそのまま入っている
     assert "このツールの起動用" in section_4
-    # PYTHON_LIBRARY の値もそのまま
-    assert "PYTHON_LIBRARY=\\\\server\\share\\tools" in section_4
+    # % を含むコマンドもそのまま
+    assert 'pushd "%~dp0"' in section_4
 
 
 def test_section_4_excludes_ruff_cache_and_pyc_and_real_config() -> None:

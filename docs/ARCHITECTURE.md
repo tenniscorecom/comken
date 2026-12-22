@@ -364,7 +364,7 @@ flowchart LR
 
 ### comken の場所を変えたとき
 
-comken を別の共有フォルダへ移したときは、各プロジェクトの `実行.bat` / `.vscode/settings.json` の2か所を新しい場所に書き換える。`python -m comken init` で作ったプロジェクトではこの2か所は最初から `PYTHON_LIBRARY` で固定されているので、共有サーバーのパスが変わったときだけ書き換える。bat は cmd.exe に合わせて CP932、`.vscode/settings.json` は UTF-8（`\\` を `\` に、`\` を `/` に直して書く）。片方だけ直すと「動くのに補完だけ効かない」状態になり、原因の特定が難しくなる。
+comken を別の共有フォルダへ移したときは、PC に配る環境変数 `PYTHONPATH` と、各プロジェクトの `.vscode/settings.json`（VS Code の補完用。`\\` を `//` に、`\` を `/` に直して書く）を新しい場所に書き換える。`実行.bat` は場所を持たない（2026-12-22 から。以前は bat の `PYTHON_LIBRARY` にも書いていた）。
 
 ## 11. 開発とリリース
 

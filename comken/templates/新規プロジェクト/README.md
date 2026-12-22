@@ -21,9 +21,8 @@ comken（社内共通ライブラリ）を使った業務自動化ツールで�
 1. `実行.bat` を1度動かす（または `python main.py`）。`config.ini.example` から `config.ini` が作られ、
    「値を確認して書き換えてください」と案内を出して終了コード 1 で止まる。値を書き換えてからもう一度実行する
 
-comken の場所（`PYTHON_LIBRARY`）は作成時に入っているので、通常は触らなくてよい。
-comken を別の場所へ移したときだけ、`実行.bat` と `.vscode/settings.json` の**2つ**を直す
-（前者は実行用、後者は VS Code の補完・定義ジャンプ用。片方だけ直すと、動くのに補完が効かなくなる）。
+comken は PC に配られている環境変数 `PYTHONPATH` から読む（`実行.bat` には場所を書かない）。
+comken を別の場所へ移したときは、PC の `PYTHONPATH` と、VS Code の補完用の `.vscode/settings.json` を直す。
 
 ## 実行
 

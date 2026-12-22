@@ -140,33 +140,6 @@ def test_batch_file_captures_errorlevel_before_popd(path: Path):
     )
 
 
-# comken の場所を「bat 自身のフォルダ以外」から知る手段。**bat ごとに違う。**
-# プロジェクト側へ配る bat（実行・認証情報の登録）は、もともと先頭の固定値を書き換えて使う。
-_SECOND_SOURCE = {
-    "実行.bat": ('set "PYTHON_LIBRARY=', "bat に書いておく固定値"),
-    "認証情報の登録.bat": ('set "PYTHON_LIBRARY=', "bat に書いておく固定値"),
-}
-
-
-@pytest.mark.parametrize("path", _BAT_FILES, ids=lambda p: p.name)
-def test_batch_file_does_not_rely_on_dp0_alone(path: Path):
-    """bat が comken の場所を %~dp0 だけから判定していないこと。
-
-    リポジトリの直下以外（デスクトップ・任意の作業フォルダ）に bat を
-    コピーしても動くためには、`%~dp0` 以外からも comken を見つけられる
-    手段を持っていなければならない。その手段は bat ごとに違う（下記）。
-    """
-    text = _read(path)
-    # comken を探さない bat は対象外
-    if r"comken\__init__.py" not in text:
-        return
-    assert "%~dp0" in text, f"{path.name} は bat 自身のフォルダを見ていない"
-    expected = _SECOND_SOURCE.get(path.name)
-    assert expected, f"{path.name} の2つ目の手段が未定義。_SECOND_SOURCE に追記すること"
-    phrase, meaning = expected
-    assert phrase in text, f"{path.name} は comken の場所を「{meaning}」から探していない"
-
-
 # ── 雛形の bat に pause を入れない ─────────────────────────────────────────────
 # RPA から呼ぶと失敗時に pause で止まり、無人実行がハングする。
 # 「RPA 基盤が python を直接呼ぶ運用」と「RPA が実行.bat を絶対パスで呼ぶ運用」の
