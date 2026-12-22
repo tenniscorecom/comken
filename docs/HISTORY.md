@@ -1990,6 +1990,9 @@ WARNING にしたのは、本番のつもりで dry-run のまま動かした、
 止まったときは `SalesforceInsertStoppedError` に包み、止まる前の回の `record_ids`・`failures`、
 止まった回の範囲、その回が作れていることがあるか（`maybe_created`）を載せる。元のエラーは `__cause__`。
 
+- **401 からトークンを取り直せなかった回は「作られていない」（`maybe_created=False`）。** 401 は処理の前に
+  断られているため。素直に「4xx だけ False」にすると、`SalesforceAuthError` が「作れたか分からない」になり、
+  作られていない行を利用側が作り直さないままになる
 - **止まるのは変えない。** 4xx は同じ理由で次の回も断られ、5xx・通信切れは作れたか分からないまま
   先へ進むと、どこまで作れたかがさらに分からなくなる
 - **新しい例外にした（`SalesforceRequestError` に属性を足さなかった）。** 「insert_many の途中で止まった」

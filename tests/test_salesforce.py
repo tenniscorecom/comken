@@ -11,6 +11,7 @@ from comken import dry_run
 from comken.exceptions import (
     CredentialError,
     CredentialNotFoundError,
+    SalesforceAuthError,
     SalesforceError,
     SalesforceInsertError,
     SalesforceInsertStoppedError,
@@ -774,6 +775,24 @@ class TestSalesforceCrud:
         assert session.request.call_count == 1
         assert caught.value.maybe_created is True
         assert isinstance(caught.value.__cause__, SalesforceRequestError)
+        # 1 回目で止まったので、結果が分かっている行も、送っていない行も無い
+        assert str(caught.value).splitlines()[1] == (
+            "  1〜1 件目: 作れたか分かりません（送り直す前に Salesforce で確かめてください）"
+        )
+        assert "送っていません" not in str(caught.value)
+
+    def test_insert_many_failed_reauth_is_not_created(self):
+        """401 でトークンを取り直せなかった回は、断られている（作られていない）。"""
+        with (
+            _salesforce([_response(401, text="Session expired")]) as (client, _, _),
+            patch.object(
+                client.auth, "request_token", side_effect=SalesforceAuthError(400, "invalid_grant")
+            ),
+            pytest.raises(SalesforceInsertStoppedError) as caught,
+        ):
+            client.insert_many("Account", [{"Name": "取引先"}])
+        assert caught.value.maybe_created is False
+        assert isinstance(caught.value.__cause__, SalesforceAuthError)
 
     def test_insert_many_stops_with_results_of_earlier_batches(self):
         """途中の回が断られたら止まり、前の回で作れた Id と、止まった位置を渡す。"""
@@ -797,6 +816,7 @@ class TestSalesforceCrud:
         assert len(error.record_ids) == 200
         assert [index for index, _ in error.failures] == [3]
         assert (error.stopped_at, error.batch_end) == (200, 400)
+        assert "401〜401 件目: 送っていません" in str(error)
         assert error.maybe_created is False, "4xx は作られていない"
 
     def test_insert_many_resends_on_rate_limit(self):
@@ -816,9 +836,10 @@ class TestSalesforceCrud:
         """結果の数が合わないと Id を行に当てられないので止める。"""
         with (
             _salesforce([_response(json_body=[{"id": "A0", "success": True}])]) as (client, _, _),
-            pytest.raises(SalesforceError, match="2 件のはずが 1 件"),
+            pytest.raises(SalesforceInsertStoppedError, match="2 件のはずが 1 件") as caught,
         ):
             client.insert_many("Account", [{"Name": "a"}, {"Name": "b"}])
+        assert caught.value.maybe_created is True, "どの行が作れたか分からない"
 
     def test_insert_many_with_no_records_sends_nothing(self):
         with _salesforce([]) as (client, session, _):

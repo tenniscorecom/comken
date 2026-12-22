@@ -138,10 +138,12 @@ class SalesforceInsertStoppedError(SalesforceError):
 
     止まる前の回の結果は分かっている。作れた Id は ``record_ids``（止まった回の前の行まで、
     入力と同じ順、失敗した行は ``""``）、その中で作れなかった行は ``failures`` で受け取れる。
-    止まった回は ``stopped_at`` 件目（0 始まり）から ``batch_end`` 件目の手前まで。
+    止まった回は ``records[stopped_at:batch_end]``
+    （どちらも 0 始まりの位置。``failures`` と同じ数え方）。
     ``maybe_created`` が ``True`` なら、止まった回は Salesforce 側で作れていることがある
-    （返事が来ない・5xx）。``False`` なら断られていて作られていない（4xx）。
-    それより後ろの行は送っていない。元のエラーは ``__cause__`` にある。
+    （返事が来ない・5xx・結果の数が合わない）。``False`` なら断られていて作られていない
+    （4xx・認証の取り直しに失敗した）。それより後ろの行は送っていない。
+    元のエラーは ``__cause__`` にある。
 
     発生箇所: comken.toolbox.salesforce.SalesforceBase.insert_many()
 
@@ -167,13 +169,17 @@ class SalesforceInsertStoppedError(SalesforceError):
             if maybe_created
             else "断られたので作られていません"
         )
-        super().__init__(
-            f"{object_name} を {total} 件作る途中で止まりました。\n"
-            f"  1〜{stopped_at} 件目: 結果が分かっています（作れなかった行 {len(failures)} 件）\n"
-            f"  {stopped_at + 1}〜{batch_end} 件目: {state}\n"
-            f"  {batch_end + 1} 件目から: 送っていません\n"
-            f"原因: {cause}"
-        )
+        # メッセージは人が読むので 1 始まりの「何件目」で書く。前の回・後ろの行が無ければ書かない
+        lines = [f"{object_name} を {total} 件作る途中で止まりました。"]
+        if stopped_at:
+            lines.append(
+                f"  1〜{stopped_at} 件目: 結果が分かっています（作れなかった行 {len(failures)} 件）"
+            )
+        lines.append(f"  {stopped_at + 1}〜{batch_end} 件目: {state}")
+        if batch_end < total:
+            lines.append(f"  {batch_end + 1}〜{total} 件目: 送っていません")
+        lines.append(f"原因: {cause}")
+        super().__init__("\n".join(lines))
         self.record_ids = record_ids
         self.failures = failures
         self.stopped_at = stopped_at

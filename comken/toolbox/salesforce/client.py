@@ -32,6 +32,7 @@ import requests
 from comken.core.table import Table
 from comken.core.timer import measure
 from comken.exceptions import (
+    SalesforceAuthError,
     SalesforceError,
     SalesforceInsertError,
     SalesforceInsertStoppedError,
@@ -715,8 +716,11 @@ class SalesforceBase:
             try:
                 results = self._insert_batch(object_name, batch)
             except SalesforceError as error:
-                # 4xx は要求ごと断られている（作られていない）。それ以外は作れたか分からない
-                rejected = isinstance(error, SalesforceRequestError) and error.status_code < 500
+                # 4xx と、401 からの認証の取り直しの失敗は、要求ごと断られている（作られていない）。
+                # それ以外（5xx・通信切れ・結果の数が合わない）は作れたか分からない
+                rejected = isinstance(error, SalesforceAuthError) or (
+                    isinstance(error, SalesforceRequestError) and error.status_code < 500
+                )
                 raise SalesforceInsertStoppedError(
                     object_name,
                     record_ids,
