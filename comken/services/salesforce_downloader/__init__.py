@@ -48,7 +48,7 @@ comken 側から読み取るための公開 API を提供する。
 Salesforce から手動ダウンロードするか、そちらのプロジェクトで `download_scheduled()`
 をスケジュール外で直接実行する。
 
-分担が変わってきた経緯は `docs/HISTORY.md`（6 章・15 章）を参照。
+分担が変わってきた経緯は `docs/HISTORY.md`（6 章）を参照。
 
 comken 本体側の共有例外（`ComkenError` / `HistoryWriteError` /
 `ReportNotDownloadedError` など）は `from comken.exceptions import ...` で読み込む。

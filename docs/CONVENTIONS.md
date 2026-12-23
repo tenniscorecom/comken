@@ -260,7 +260,7 @@ session.save_screenshot(Path("logs") / "errors" / f"{name}.png")
 画面が頻繁に変わる・試験的・そのプロジェクト固有の手順を含むものは、プロジェクト側に置いたままでよい。
 
 独立リポジトリに切り出したものは comken を import するプロジェクトとして置き、comken 側からは import しない。
-`pip install` で配るパッケージにもしない（HISTORY 6 章「サービス層の分離と再統合」）。
+`pip install` で配るパッケージにもしない（HISTORY 6 章「レポート取得の分担」）。
 代表例は `Salesforceレポートダウンローダー`。comken 側には履歴の形式と、管理番号で取得済みレポートを引く関数だけを残した。
 
 ### 昇格の手順
