@@ -2,182 +2,70 @@
 
 [README（ドキュメントの入口）へ戻る](../../README.md)
 
-Edge を自動で動かして、社内システムから情報を取ったり入力したりするための仕組み。
+Edge を自動で動かして、社内システムから情報を取ったり入力したりする。
 
-**この文書の読み方**
-- 「まず動かす」だけ読めば、1サイトの自動化は書ける
-- サイトが増えたら「サイトを増やす」へ
+- 「まず動かす」と「新しい社内システムを追加する手順」を読めば、1 サイトの自動化は書ける
 - エラーが出たら「よくあるつまずき」へ
-
----
-
-## 考え方
-
-**1サイトにつき1ブラウザを起動する。タブでは分けない。**
-
-タブで複数サイトを扱うと、ダウンロード先フォルダ・起動オプション・ログイン状態が
-すべてブラウザ単位で共有されてしまう（サイトAのCSVがサイトBのフォルダに落ちる、
-サイトごとに起動オプションを変えられない、同じサイトを2アカウントで開けない、等）。
-ブラウザを分ければ、これらはすべてサイトごとに独立する。
-メモリは1つあたり 200〜400MB 増えるが、社内システムを数個扱う程度なら問題にならない。
-
-この方針の背景は [設計書「7. ブラウザ」](../ARCHITECTURE.md#ブラウザ) にある。
-
-### Salesforce の組織クラスと同じ形
-
-サイトごとにクラスを作って固有の値をそこへ集める、という骨格は
-[Salesforce の組織クラス](salesforce.md#クラス設計)とまったく同じ。
-
-| | Salesforce | ブラウザ |
-|---|---|---|
-| 土台（直接は使わない） | `SalesforceBase` | `SiteBase` |
-| 対象ごとのクラス | `Solution(SalesforceBase)` | `Kintai(SiteBase)` |
-| 固有の値の置き場 | `DOMAIN_URL` / `CREDENTIAL_PREFIX` / `OWNER` | `NAME` / `BASE_URL` / `OPTIONS` / `OWNER` |
-| 機能は継承せず持たせる | `.auth` / `.report` / `.metrics` | `.to(画面クラス)` で画面を作る |
-| 単体で使う入口 | `with Solution() as sf:` | `with Kintai() as kintai:` |
-| 画面／機能の分割 | `.report` / `.metrics` | `Page` のサブクラス |
-
-`OWNER` は「プロジェクト名 / 担当者」の形式で必ず書く（起動時に検査される）。
-ライブラリへ昇格したクラスは `OWNER = "comken"` にする。昇格の基準は
-[コーディング規約](../CONVENTIONS.md#10-サイト組織クラスを昇格させる基準) を参照。
-
-**ブラウザ自体は継承しない。** サイトクラスがブラウザを継承する書き方
-（`class 勤怠(Chrome)` のような形）もあるが、そうすると
-ログイン状態や現在のページといった**状態がクラス側に載る**。
-同じサイトを2つ同時に開いた瞬間に壊れる。
-`SitePage` はセッションを**持つ**だけなので、同じサイトの2アカウントでも並べられる。
-
----
+- 引数・戻り値・例外の詳しい説明は docstring にある
 
 ## まず動かす
-
-1サイトだけなら、**サイトクラスをそのまま `with` に置く**。
 
 ```python
 from .sites.kintai import Kintai
 
-with Kintai() as kintai:
-    login_page = kintai.go_login()
-    home = login_page.login("user01", "password")
-    print(home.unfilled_days())
-```
-
-`go_login()` でログイン画面へ、`login(...)` で次の画面へ。
-**変数名も画面の名前になる**ので、いまどこにいるかが読める。
-`LoginPage(session)` のように画面クラスへセッションを渡し直す必要はない。
-
-途中の画面を変数に取れば、そこから何度も操作できる。
-
-```python
 with Kintai() as kintai:
     home = kintai.go_login().login("user01", "password")
     unfilled = home.unfilled_days()
     home.enter_attendance(unfilled[0]).save()
 ```
 
-**変数は「そこから何度も呼ぶとき」だけ作る。** 一度きりなら
-`kintai.go_login().login("user01", "password").unfilled_days()` のように
-繋げて書けばよい。
+- **`with` は必須。** ブラウザは `with` に入ったときに起動し、エラーが出ても必ず閉じる。`with` なしで操作すると `BrowserError` になる
+- 画面のメソッドは次の画面を返す。変数は、その画面を何度も使うときだけ作る
+- `with` の中で例外が出ると、その時点の画面が `logs/error_セッション名_日時.png` に残る。**原因を調べるときは、まずこの画像を見る**
 
-`with` を抜けるとブラウザは必ず閉じる。途中でエラーが出ても閉じる。
-
-**`with` は必須。** 起動は `with` の中だけで起きる。`SiteBase()` を作っても
-`with` に入れなければブラウザは起動せず、`.session` も `None` のまま。
+### 複数のサイト・アカウントを使う
 
 ```python
-kintai = Kintai()              # 起動しない（session は None）
-kintai.go_login()              # ← BrowserError（ブラウザは起動していない）
+with Kintai() as kintai, Keiri() as keiri:
+    ...
+
+with Kintai(name="kintai_a") as admin, Kintai(name="kintai_b") as staff:   # 同じサイトを 2 アカウントで
+    ...
 ```
 
-`with` を入れないと `with` の中で例外が出たときに Edge のプロセスが残り続け、
-次の実行で「ドライバーを上書きできない」といった別の問題を生む。
-`with` を付けて書き直せばよい。
-
----
-
-## サイトを増やす
-
-`with` を1行足すだけ。ほかは何も変わらない。
-
-```python
-with Kintai() as kintai, Keiri() as keiri:    # ← 増えるのはこの行だけ
-    unfilled = kintai.go_login().login(USER, PW).unfilled_days()
-    pending = keiri.go_login().login(USER, PW).pending_rows()
-```
-
-サイトクラスの `NAME`（`"kintai"`）は、次の3つを分ける鍵になる:
+**1 サイトにつき 1 ブラウザを起動する。タブでは分けない。** ダウンロード先・起動オプション・ログイン状態がブラウザ単位で
+決まるため。`NAME`（または `name=`）ごとに次の 3 つが分かれる。同じ名前を同時に 2 つ開くと `BrowserError` になる。
 
 | 分かれるもの | 置き場所 |
 |---|---|
 | ダウンロードフォルダ | `DOWNLOAD_DIR/kintai/` |
 | ログイン状態 | `PROFILE_ROOT/kintai/` |
-| ログ・エラー画面 | `logs/error_kintai_20260803_101500.png` |
-
-同じサイトに2つのアカウントでログインしたいときも、名前を分ければ混ざらない:
-
-```python
-with Kintai(name="kintai_a") as a, Kintai(name="kintai_b") as b:
-    a_admin = a.go_login().login(ADMIN_USER, ADMIN_PW)
-    b_staff = b.go_login().login(STAFF_USER, STAFF_PW)
-```
-
-`name=` を付けるとセッション名が分かれる（URL やセレクターは継承される）。
-同じ `NAME` を2つ同時に開こうとすると `BrowserError` になるので、
-起動の直前のログを見れば気付ける。
+| エラー画面 | `logs/error_kintai_20260803_101500.png` |
 
 ---
 
 ## 新しい社内システムを追加する手順
 
-**まず `comken/toolbox/browser/sites/_雛形/` をコピーすると早い。** 中に 1サイト分の雛形
-（サイトクラス・ログイン画面・ログイン後の画面）が入っていて、`# ★書き換える:` の
-行だけ直せば使える。下の「1〜4」は「何を書けばよいか」の説明なので、雛形と
-突き合わせて読むこと。
+**`comken/toolbox/browser/sites/_雛形/` をコピーし、`# ★書き換える:` の行を直す。** 書き方の見本は `sites/cms/` にある。
 
 ### 1. ファイルを作る
 
-**1サイト＝1フォルダにして、そのサイトのものを全部その中に入れる。**
+**1 サイト = 1 フォルダ**にし、そのサイトのものを全部入れる。消すときもフォルダを 1 つ消せば終わる。
 
 ```
-src/
-  sites/
-    kintai/                 ← このフォルダだけ見れば勤怠のことが分かる
-      site.py               ← サイトクラス＋このサイトの BrowserOptions
-      pages/
-        kintai_page.py      ← このサイトの画面に共通（セレクター・共通処理）
-        login_page.py       ← 画面ごと
-        home_page.py
+src/sites/kintai/
+  site.py               ← サイトクラスと起動オプション
+  pages/
+    kintai_page.py      ← このサイトの画面に共通のもの
+    login_page.py       ← 画面ごと
+    home_page.py
 ```
 
-サイト名が出てくるのは**フォルダ名の1回だけ**。`sites/` と `pages/` を並べて
-サイト名を2箇所に書く形にすると、増やすときも消すときも2箇所を触ることになる。
-**サイトを1つ消すなら、フォルダを1つ消せば終わり**にしておく。
-ブラウザ操作を使うプロジェクトでは、この節の形に合わせて `src/sites/<サイト名>/` を
-自分で追加する（`python -m comken init` の雛形には `src/sites/` は含まれない。
-雛形は `comken/toolbox/browser/sites/_雛形/`、書き方の見本は `comken/toolbox/browser/sites/cms/` にある）。
-
-**ライブラリ側の `SITES` は自動登録される** — `comken/core/discovery.py` の
-`find_subclasses()` が `comken/toolbox/browser/sites/` 配下から `SiteBase`
-サブクラスを自動収集する。**`NAME` を空のままにしない**こと（空だと土台クラス扱いで
-除外される）。`_` で始まるファイル・フォルダも除外される（雛形置き場）。
-`SiteBase._check_not_in_library()` がプロジェクト側との `NAME` 衝突を起動時に
-`BrowserError` で止めるので、同じ `NAME` のクラスを1つのプロセス内に2つ作らないこと。
-
-**サイトクラスと画面共通クラスは別物。** サイトクラスは「どのサイトか」を表し、
-画面共通クラスは「その画面群に共通の操作」を持つ。
-継承関係は下の各節のコードに現れる（`SiteBase` → サイトクラス、
-`SitePage` → 画面共通クラス → 画面クラス）。
+最初はプロジェクト側に置く。ライブラリへ移す基準と `OWNER` の書き方は
+[規約](../CONVENTIONS.md#10-サイト組織クラスを昇格させる基準)。ライブラリ側の `sites/` は自動で登録される
+（`NAME` が空のものと、`_` で始まるものは除く）。
 
 ### 2. サイトクラスを ``site.py`` に書く
-
-**ここが利用側の入口になる。** 固有の値と、最初にやる操作をここへ集める。
-
-**起動オプション（``OPTIONS``）は既定のままでよければ書かなくてよい。**
-変えたいときだけ、同じ ``site.py`` に ``〇〇SiteOptions`` を作って
-``OPTIONS = 〇〇SiteOptions`` を ``〇〇Site`` に置く（フォルダが同じなら
-ファイルを分ける理由が無い）。
-
-**行ける画面は `go_〇〇()` で書く。**
 
 ```python
 from comken.toolbox.browser import BrowserOptions, SiteBase
@@ -186,7 +74,7 @@ from .pages.login_page import LoginPage
 
 
 class KintaiOptions(BrowserOptions):
-    """このサイトの BrowserOptions。変えたい項目だけ上書きする。"""
+    """変えたい項目だけ上書きする（既定のままでよければ、このクラスは要らない）。"""
 
     DOWNLOAD_DIR = r"C:\作業\downloads"
     WAIT_SECONDS = 20
@@ -205,92 +93,22 @@ class Kintai(SiteBase):
         return self.to(LoginPage).go("/login")
 ```
 
-`go_〇〇()` があるものにしか行けない、と**コードが遷移図になる**。
-書く量は増えるが、増えた分だけ「ここからどこへ行けるか」が確定する。
-飛び方（URL を直接開くか、画面のリンクを押すか）はメソッドの中に隠す。
-画面の操作そのものは、画面クラスの仕事にする（次節以降）。
+ブラウザの設定は config.ini に書かず、ここに書く。項目は `print(BrowserOptions())` で一覧できる（既定と違うものに `*`）。
+パスは絶対パスで書く（[ブラウザが起動しない](#ブラウザが起動しないbrowsererror)）。
 
-ブラウザ設定は **config.ini ではなくこのファイル（サイト側の Python）** に書く。
-「環境で変わる非機密の値」ではなく「コードの一部」として扱うため。
-設定できる項目は `print(BrowserOptions())` で一覧できる（既定値との差分に `*` が付く）。
-
-### 3. 画面に共通のクラスを作る
+### 3. 画面のクラスを書く
 
 ```python
 from comken.toolbox.browser import Locator, SitePage
 
 
 class KintaiPage(SitePage):
-    """勤怠システムの画面に共通。全画面クラスはこれを継承する。"""
+    """勤怠システムの画面に共通。全画面のクラスがこれを継承する。"""
 
     BASE_URL = "https://kintai.example.co.jp"
-
     ERROR_MESSAGE = Locator.css(".alert-danger")
 
-    def error_message(self) -> str:
-        """画面上部のエラー表示を返す。"""
-        return self.read_text(self.ERROR_MESSAGE)
-```
 
-### 4. 画面ごとのクラスを作る
-
-セレクターは**クラスの先頭にまとめる**。画面の HTML が変わったとき、直す場所が一箇所に集まる。
-
-```python
-from comken.toolbox.browser import Locator
-
-from .kintai_page import KintaiPage
-
-
-class LoginPage(KintaiPage):
-    USER_ID = Locator.id("userId")
-    PASSWORD = Locator.id("password")
-    LOGIN_BUTTON = Locator.css("button[type='submit']")
-
-    def login(self, user_id: str, password: str) -> "HomePage":
-        """ログインして HomePage を返す。"""
-        from .home_page import HomePage
-
-        self.go("/login")
-        self.input(self.USER_ID, user_id)
-        self.input(self.PASSWORD, password)
-        self.click(self.LOGIN_BUTTON)
-        return self.to(HomePage)
-```
-
-遷移先の import は常にメソッドの中に置き、モジュール先頭では `TYPE_CHECKING` の中だけで
-import する（`from __future__ import annotations` と組み合わせる）。**循環しているかどうかは
-毎回判断しない** — 一律この形にしておけば、後から画面が追加でお互いを参照しても壊れない。
-
-**画面が変わるメソッドは、遷移先の画面クラスを返す。** 呼ぶ側が画面の流れを
-コードのまま追える。画面から画面へのリンクも `go_〇〇()` で書く
-（書き方は次の「ボタン遷移の書き方」）。**その画面から行ける先だけが並ぶ**ので、
-補完を見れば「ここから次はどこへ行けるか」が分かる。
-`to()` は行き先の型を切り替えるだけで、ブラウザは動かさない。
-実際に動かすのは `go("/path")` かリンクのクリックで、**それを `go_〇〇()` の中に隠す**。
-
-メソッドをたどると、そのまま画面の遷移図になる:
-
-```mermaid
-flowchart LR
-    site["Kintai"] -->|"go_login()"| login["LoginPage"]
-    login -->|"login(ID, パスワード)"| home["HomePage"]
-    home -->|"go_attendance()"| att["AttendancePage"]
-    att -->|"unfilled_days()"| data["未入力の日の一覧"]
-```
-
-### ボタン遷移の書き方
-
-**社内システムの画面遷移は、ほとんどがボタン／リンクのクリックで、URL 直アクセスは少数派。**
-セッション付きの遷移用トークンが URL に乗っている、遷移が POST や JS で行われる、
-そもそもパスが公開されていない、といった理由で `go("/path")` が使えないことが多い。
-`go_〇〇()` の中身は**既定でクリック、URL がわかっていて安定しているときだけ `go()`** で組み立てる。
-
-**書き方の骨格は3行で固定**: ①押す対象を `Locator` で用意（クラス先頭）→
-②`self.click(LOC)` で押す → ③遷移先の画面クラスを `self.to(NextPage)` で返す。
-「まず動かす」節の `go_login()` と同じ形で、中身がクリックに変わるだけ:
-
-```python
 class HomePage(KintaiPage):
     ATTENDANCE_MENU = Locator.css("a[href='/attendance']")
 
@@ -302,60 +120,38 @@ class HomePage(KintaiPage):
         return self.to(AttendancePage)
 ```
 
-ボタンがリンク（`<a>`）でもフォーム送信ボタンでも書き方は変わらない
-（`click()` は押すだけで、遷移方式の違いは意識しなくてよい）。
+| 決まり | 理由 |
+|---|---|
+| セレクターはクラスの先頭にまとめる | 画面が変わったとき、直す場所が 1 か所で済む |
+| 画面が変わるメソッドは `go_〇〇()` とし、次の画面のクラスを返す | コードがそのまま遷移図になり、行ける先が補完に並ぶ |
+| 遷移先の import は、いつもメソッドの中に書く（型だけ先頭の `TYPE_CHECKING` で読む） | 画面どうしが互いを参照しても壊れない |
+| 遷移は基本クリック。`go("/path")` はログイン画面など URL が安定した入口だけ | 社内システムは URL を直接開けないことが多い |
+| 遷移のあとに待ちを書かない | 次の画面の最初の操作が、要素を自動で待つ。完了を確かめたいときだけ `wait_visible()` |
 
-**`go()` を使ってよいのは、URL 自体が入口として安定しているとき**（ログイン画面・
-ブックマーク可能なトップページなど）。それ以外（一覧の詳細行・確認ダイアログの
-「はい」・タブ切り替えなど）は基本クリックにする。判断に迷ったら**押して確かめられる
-ボタンがあるならクリックを選ぶ**——URL は実装都合で変わりやすいが、ボタンは
-画面がある限り押せる。
-
-遷移後の読み込みが重い画面では、`click()` の直後に `to()` を返すだけでよい。
-次の画面の最初の操作（`login()` の `input()` など）が対象要素を自動で待つため、
-`go_〇〇()` 側で `wait_visible()` を挟む必要は基本的にない。
-遷移そのものの完了を確認したいときだけ、`go_〇〇()` の中で目印の要素を
-`wait_visible()` してから返す。
+`to()` は画面のクラスを切り替えるだけで、ブラウザは動かさない。
 
 ### セレクターの選び方
 
-上から順に、使えるものを使う。
-`Locator.id` → `Locator.name` → `Locator.css` → `Locator.link_text` →
-`Locator.partial_link_text` → `Locator.xpath`（最終手段）。
-使い分ける場面の詳しい説明は `comken.toolbox.browser.Locator` の docstring にある。
+`Locator.id` → `name` → `css` → `link_text` → `partial_link_text` → `xpath` の順に、使えるものを使う。
 
-`link_text` / `partial_link_text` は `<a>` の可視テキスト全体（子要素込み）を比較する。
-`xpath("//a[text()='...']")` は直下のテキストノードにしか一致しないため、
-`<a><span>検索</span></a>` のように文字が子要素に入っていると素通りする。
-リンクを文字で探すときは xpath より先にこちらを検討する。
+- リンクを文字で探すときは `link_text` を使う。xpath の `text()` は `<a><span>検索</span></a>` に一致しない
+- 絶対 XPath（`/html/body/div[3]/...`）は使わない。要素が 1 つ増えただけで壊れる
 
-絶対 XPath（`/html/body/div[3]/...`）は使わない。画面に1つ要素が増えただけで壊れる。
+### 値を読む・一覧表を扱う
 
-### 値を読む
+| やりたいこと | 使うもの | 待つか |
+|---|---|---|
+| 表示された文字を読む | `read_text(LOC)` | 表示されるまで待つ |
+| 出ているかもしれない文字を読む（無ければ空文字） | `read_text_if_shown(LOC)` | 待たない |
+| エラー表示があれば例外にする | `raise_if_shown(LOC, 例外)` | 待たない |
+| 全行の文字を読む | `read_texts(ROWS)` | |
+| 件数を数える・有無を見る | `count_elements(ROWS)` / `has_element(LOC)` | **待たない** |
+| 何番目かを押す | `click(BUTTONS, index=2)` | |
+| 行の中を操作する | `find_elements(ROWS)` | 1 件も無いと `ElementNotFoundError` |
 
-`read_text()` は**表示されるまで待って**表示文字を返す。表示されない要素を
-渡すと、待ち時間のあいだ止まったままになる。
-
-`read_text_if_shown()` は**待たない**。その場で表示文字を見て、表示されていれば
-その文字を、表示されていない・要素が無い・文字が空なら空文字を返す。
-
-| 場面 | 使うメソッド |
-|---|---|
-| 画面に出る文字を確実に読む（表示されるまで待ってよい） | `read_text()` |
-| エラー表示が「HTML にあるが非表示」で置いてある画面 | `read_text_if_shown()` |
-
-`raise_if_shown()`（エラー表示があれば例外を送出する）は内部で
-`read_text_if_shown()` を使う。エラーの枠が常に非表示で置いてある画面でも、
-表示待ちで止まらなくなる。
-
-### 一覧表を扱う
-
-全行の値を読むのは `page.read_texts(page.ROW_NAMES)`、件数は
-`page.count_elements(page.ROWS)`（0件でもエラーにならない）、
-何番目かをクリックするのは `page.click(page.EDIT_BUTTONS, index=2)`、
-行ごとに中身を見て操作するのは `page.find_elements(page.ROWS)`。
-
-行の中をさらに探すときだけ `find_elements()` を使う。行の WebElement から絞り込む:
+- **待たないものを読み込み中に呼ぶと、「まだ出ていない」を「0 件」と読み違える。** 先に `wait_visible(TABLE)` で表が出るのを待つ
+- 押すたびに一覧が作り直される画面では、取っておいた行が無効になる（`StaleElementReferenceException`）。
+  `for index in range(page.count_elements(page.ROWS)):` のように、番号で取り直す
 
 ```python
 def submit_unfilled_rows(self) -> int:
@@ -368,34 +164,12 @@ def submit_unfilled_rows(self) -> int:
     return submitted
 ```
 
-`find_elements()` は1件も無いと `ElementNotFoundError` になる。
-0件がありうる場面では、**表そのものが出るのを待ってから件数を数える**
-（`wait_visible(self.TABLE)` を先に置き、`count_elements(self.ROWS) == 0` を見たら
-「0件」とみなして空のリストを返す）。
-
-`count_elements()` と `has_element()` は**その場で数えるだけで待たない**。
-読み込みが終わる前に呼ぶと、「まだ描画されていない」を「0件だった」と読み違える。
-
-なお、行が動的に増減する画面では、クリックのたびに一覧が作り直されて
-掴んでいた WebElement が無効になることがある（`StaleElementReferenceException`）。
-その場合は `for index in range(page.count_elements(page.ROWS)):` のように
-index で取り直す形にする。
-
 ---
 
 ## ログイン状態を残す
 
-`PROFILE_ROOT` を指定すると、Cookie とログイン状態がフォルダに残り、
-次回の実行でログインを省ける。
-
-```python
-class KintaiOptions(BrowserOptions):
-    PROFILE_ROOT = r"C:\作業\browser_profiles"
-```
-
-- 実際に使われるのは `PROFILE_ROOT/<セッション名>/` で、サイトごとに自動で分かれる
-- シークレットモードは自動的に無効になる（Cookie を残さないため両立しない）
-- ログインが必要かどうか画面で判定する。「ログイン画面が出ていたらログインする」と書く
+`PROFILE_ROOT` を指定すると、Cookie とログイン状態が `PROFILE_ROOT/<セッション名>/` に残り、次回のログインを省ける
+（シークレットモードは自動で無効になる）。ログインが要るかどうかは画面で判定する。
 
 ```python
 def ensure_login(self, user_id: str, password: str) -> "HomePage":
@@ -408,105 +182,58 @@ def ensure_login(self, user_id: str, password: str) -> "HomePage":
     return self.to(HomePage)
 ```
 
----
-
 ## ログイン失敗まわり（期限切れ・認証エラー・非同期の揺れ）
 
-パスワード期限切れの変更画面（`ChangePasswordPage`）・単純な認証情報間違い
-（`LoginFailedError`）・非同期でボタンや表示が遅れて出るサイトへの対処は、
-雛形（`comken/toolbox/browser/sites/ams/pages/login_page.py`・
-`change_password_page.py`）に実装済み。
-実装の詳細は `LoginPage.login()` / `ChangePasswordPage.submit_new_password()`
-を直接読む。DPAPI への反映まで含めた使い方は
-[認証情報のパスワードの変更](credentials.md#パスワードの変更) を参照。
+パスワードの期限切れ・ID やパスワードの間違い・表示が遅れて出る画面への対処は、
+`comken/toolbox/browser/sites/ams/pages/` の `login_page.py` と `change_password_page.py` に実装例がある。
+新しいパスワードを DPAPI へ保存するところまでは [パスワードの変更](credentials.md#パスワードの変更)。
 
-`click_if_present()` / `raise_if_shown()` / `wait_for_result()` は
-`comken.toolbox.browser.Page`（`SitePage` も継承先）が持つ汎用メソッドで、
-`ams` に限らずどのサイトの画面クラスでも使える。ログイン以外の
-フォーム送信（例: 検索条件の送信でエラーが出る画面）でも同じ形になりやすい。
+次のメソッドは、ログイン以外のフォーム送信でも使える。
+
+| メソッド | すること |
+|---|---|
+| `click_if_present()` | あれば押し、無ければ何もしない |
+| `wait_for_result()` | 「URL が変わる」か「エラーが出る」の早い方まで待つ |
+| `raise_if_shown()` | エラーが出ていれば例外にする |
 
 ---
 
 ## ファイルをダウンロードする
-
-ダウンロードフォルダはセッションごとに分かれている。完了待ちは `download_dir.wait()`。
 
 ```python
 from comken.core.files import move_file
 
 with Kintai() as kintai:
     kintai.to(HomePage).export_csv()
-    files = kintai.downloads.wait()                     # .crdownload が消えるまで待つ
+    files = kintai.downloads.wait()              # ダウンロードが終わるまで待つ
     move_file(files[0], r"C:\作業\output")       # with の中で移動する
 ```
 
-- `wait()` は前回までに見取ったファイルは返さない（新しく増えた分だけ）。時間内に
-  終わらなければ `BrowserError` になる
-- `DOWNLOAD_DIR` を指定していない場合は一時フォルダが使われ、**`with` を抜けると消える**。
-  残したいファイルは `with` の中で移動しておくこと
-
-**同じ `download_dir` で `wait()` を複数回呼ばない。** `wait()` は「作成時点で
-既にあったファイル」しか除外しないため、2回目以降の呼び出しは1回目に見つけた
-ファイルを再び返してしまう。1件ずつ落として次へ進みたい場合は、レポートURLを
-直接HTTPで叩くなど、ブラウザのダウンロードフォルダを経由しない方法を検討する
-（`comken/toolbox/browser/sites/salesforce/base.py` の `export_reports()` が実例。
-理由は `docs/機能/salesforce.md` の「4段目」を参照）。
-
----
+- `DOWNLOAD_DIR` を指定しないと一時フォルダが使われ、**`with` を抜けると消える**
+- **`wait()` を同じブラウザで 2 回呼ばない。** 2 回目は、1 回目に見つけたファイルも返す。何件も続けて落とすなら、
+  URL を requests で直接取る形にする（実例は `sites/salesforce/base.py` の `export_reports()`）
 
 ## 複数ページをまとめて開く（`load_many`）
 
-レポート一覧のように、同じサイトの大量の URL を見て回るときに使う。1件ずつ開いて
-待つと「読み込み時間 × 件数」かかるが、`load_many()` で先に何枚か開いておくと
-待ち時間がブラウザ側で重なるため、全体が大幅に短くなる。
+同じサイトの大量の URL を見て回るとき、先に何枚か開いて待ち時間を重ねる。ログインは 1 回で済む。
 
 ```python
 with Site() as site:
     for url in site.session.load_many(report_urls, ready=ReportPage.TABLE, max_open=10):
         rows = ReportPage(site.session).rows()     # そのページのタブに切り替わっている
         save(url, rows)
-    # ← 抜けると、開いたタブは全部閉じて元のタブへ戻る
 ```
 
-- `ready` は**必ず渡す**。省略するとHTMLの読み込み完了だけで「読み込めた」と判断するため、
-  画面を描いてから中身を後入れするサイト（Salesforceなど）では表がまだ空でも
-  次へ進んでしまう
-- `max_open` は同時に開いておくタブの数。増やすほど速くなるが、メモリとサイト側の
-  負荷も増える
-- ログインは1回で済む。同じブラウザの中でタブを開くだけなので、Cookie も
-  二要素認証の記憶も共有される
+- **`ready`（読み込めた目印の要素）は必ず渡す。** 省略すると、表が空のまま次へ進むことがある
+- 返る順は、読み込みが終わった順。時間内に開けなかったページは、警告をログに出して飛ばす
+- `max_open` を増やすと速くなるが、メモリとサイトの負荷も増える
 
 ---
 
 ## Box（box.com）を操作する
 
-`comken/toolbox/browser/sites/box/` に Box（https://app.box.com）を操作する
-実装を入れてある。API（OAuth アプリ登録）は使わず、ログインはログイン画面の
-「サインインで続行」ボタンを押すだけ（ID/パスワードの入力はしない）。
-
-### できること
-
-| 操作 | 呼び出し |
-|---|---|
-| ログインする | `box.login()` |
-| ローカルのファイルをフォルダ名でたどって置く（無いフォルダは作る） | `box.upload(Path("報告.xlsx"), ["2026年", "12月"])` |
-| フォルダ・ファイルを開く | `box.go_folder("123456789")` / `box.go_file("123456789")` |
-| フォルダの中身を見る | `folder.items()` / `folder.find("名前")` |
-| アップロードする | `folder.upload(Path("報告.xlsx"))` |
-| フォルダを作る | `folder.create_folder("2026年")` |
-| ダウンロードする | `folder.download("元データ.csv")` |
-| ゴミ箱へ移す（完全削除はしない） | `folder.delete("古い.txt")` |
-| 別のフォルダへ移す | `folder.move("報告.xlsx", ["2026年", "12月"])` |
-| 子フォルダへ移る | `folder.open_folder("2026年")` |
-
-引数の詳しい説明は `comken/toolbox/browser/sites/box/` の各クラスの docstring
-（`site.py` / `pages/folder_page.py` / `pages/file_page.py`）にある。
-
-### ログインする
-
-`box.login()` はログイン画面の「サインインで続行」を押したあと、人が2段階認証
-（アカウント選択・認証コード・端末承認など）を済ませるまで待つ。ID/パスワードを
-入力する処理はない。
+API は使わず、画面を操作する（`comken/toolbox/browser/sites/box/`）。
+ログインからアップロードまでの例は `examples/advanced/box_upload/run.py`。
 
 ```python
 from pathlib import Path
@@ -514,73 +241,33 @@ from pathlib import Path
 from comken.toolbox.browser.sites.box.site import Box
 
 with Box() as box:
-    box.login()
+    box.login()   # 「サインインで続行」を押し、2 段階認証は人が済ませるまで待つ
+    box.upload(Path(r"C:\作業\報告.xlsx"), ["2026年", "12月"])   # 無いフォルダは作る
+
     folder = box.go_folder("123456789")
-    folder.upload(Path("報告.xlsx"))
-    path = folder.download("元データ.csv")
+    folder.download("元データ.csv")
+    folder.move("報告.xlsx", ["2026年", "12月"])
 ```
 
-2段階認証があるときは、`login()` は送信後に人が承認するまで待つ。画面を表示
-しない HEADLESS で起動していると承認できないので、その場合はエラーになる
-（`OPTIONS.HEADLESS` を False にして起動し直す）。
+| 操作 | 呼び出し |
+|---|---|
+| フォルダ・ファイルを開く | `box.go_folder(ID)` / `box.go_file(ID)` / `folder.open_folder(名前)` |
+| 中身を見る | `folder.items()` / `folder.find(名前)` |
+| 置く・取る | `folder.upload(パス)` / `folder.download(名前)` |
+| フォルダを作る | `folder.create_folder(名前)` |
+| 移す | `folder.move(名前, 移動先)` |
+| ゴミ箱へ移す（完全には消さない） | `folder.delete(名前)` |
 
-`PROFILE_ROOT` を指定するとログイン状態が残るので、2回目以降は「サインインで
-続行」を押さずに済む（[ログイン状態を残す](#ログイン状態を残す)）。
+- 置き場所・移動先は「すべてのファイル」から順にたどるフォルダ名の並び。空ならその直下
+- **同じ名前のファイルは、確認なしで新しいバージョンになる**（旧版は Box の履歴に残る）
+- アップロードは「完了」が出るまで待つ。失敗や、完了を確かめられないときはエラーになる
+- 移動先が見つからないときは、移動せずにエラーで止まる
+- HEADLESS では 2 段階認証を承認できない。また、窓の幅が狭いとダウンロードボタンが消えるので `WINDOW_SIZE = "1600,1024"` のように広げる
+- 会社の Box が独自の URL のときは、継承して `BASE_URL`・`NAME`（`"box"` 以外）・`OWNER` を書く
 
-会社の Box が独自サブドメイン（https://<社名>.app.box.com など）を使っている
-場合は、利用側で継承して `BASE_URL` を書き換える。継承するときは `NAME`（`"box"` 以外）と
-`OWNER` も書く（無いと起動時に止まる）。
-
-ログインからアップロードまでを通した例は `examples/advanced/box_upload/run.py`。
-
-### ローカルのファイルを置く
-
-フォルダの ID が分かっていれば `box.go_folder(ID).upload(パス)`。フォルダ名でたどるなら
-`box.upload(パス, 置き場所)` を使う。置き場所は「すべてのファイル」から順にたどるフォルダ名の
-並びで、無いフォルダはその場で作る（空なら「すべてのファイル」の直下）。ファイルが無いときは、
-フォルダを作る前にエラーで止める。
-
-```python
-with Box() as box:
-    box.login()
-    box.upload(Path(r"C:\作業\報告.xlsx"), ["2026年", "12月"])   # すべてのファイル / 2026年 / 12月 に置く
-```
-
-同じ名前のファイルが既にあれば、Box が確認なしで新しいバージョンにする（旧版は Box の版履歴に残る）。
-アップロードの一覧に「完了」と出るまで待つので、届く前に終わったことにはならない。
-失敗の表示が出たときと、完了を確かめられないときはエラーになる。
-
-### 別のフォルダへ移す
-
-`move(名前, 移動先)` は、行の「…」メニューから「移動またはコピー」を開き、ダイアログで
-「すべてのファイル」から移動先のフォルダを順に開いて「移動」を押す。移動先は
-「すべてのファイル」からたどるフォルダ名の並びで渡す（空なら「すべてのファイル」の直下）。
-
-```python
-folder = box.go_folder("123456789")
-folder.move("報告.xlsx", ["2026年", "12月"])   # すべてのファイル / 2026年 / 12月 へ
-```
-
-移動先のフォルダがダイアログに見つからないときは、「移動」を押さずにエラーで止める
-（項目は動かない）。移動先を開き終わる前に「移動」を押すと 1 つ手前のフォルダへ
-移ってしまうので、パンくずの末尾が移動先になるまで待ってから押す。
-
-### セレクターの確かめ具合
-
-2026-12-16 に、ログインせずに開ける公開フォルダの画面と、app.box.com が読み込む JavaScript
-（配信コード）を見て直した。**ログイン後の画面では確かめていない。**
-
-- 一覧の行・項目リンク・ページ送り・ダウンロードボタン — 公開フォルダの実際の画面
-- フォルダ名の欄と「作成」・入力欄・完了表示・削除の確認・ログイン済みの目印 — 配信コードの属性
-- 「新規」「アップロード」「…」のボタンとメニュー項目 — 配信コードの文言（日本語）。属性は未確認
-- 移動先を選ぶダイアログ — 未確認。Box は新旧 2 種類を設定で出し分けていて、新しい方には対応していない（移動せずエラーで止まる）
-- 「サインインで続行」 — 利用者の画面の文言（日本語）
-
-ファイルのダウンロードボタンは、窓の幅が狭い（800 程度）と画面から消える。HEADLESS で使うときは
-`WINDOW_SIZE = "1600,1024"` のように広げる。
-
-画面と合わないときは、各 Page クラスの先頭の定数を直す
-（`pages/login_page.py` / `pages/folder_page.py` / `pages/file_page.py`）。
+**ログイン後の画面では確かめていない。** セレクターは 2026-12-16 に、公開フォルダの画面と Box の配信コードから決めた。
+特に「新規」「アップロード」「…」のボタンとメニュー、移動先を選ぶダイアログ（新しい方の形には未対応）は未確認。
+合わないときは `pages/` の各クラスの先頭の定数を直す。
 
 ---
 
@@ -588,24 +275,16 @@ folder.move("報告.xlsx", ["2026年", "12月"])   # すべてのファイル / 
 
 ### 要素が見つからない（`ElementNotFoundError`）
 
-エラー本文に、どのセレクターで失敗したかが出る。上から順に疑う。
+どのセレクターで失敗したかは、エラーの本文に出る。上から順に疑う。
 
 | 順 | 原因 | 直し方 |
 |---|---|---|
-| 1 | **画面が変わった** | F12 で実際の HTML を見て、セレクターを直す |
-| 2 | **iframe の中にある** | `with page.frame(LOC):` で切り替える |
-| 3 | **前の画面から遷移しきっていない** | `wait_visible` で目印の要素を待つ |
-| 4 | **単に遅い** | `WAIT_SECONDS` を伸ばす |
-
-```python
-with page.frame(page.CONTENT_FRAME):
-    page.click(page.SAVE_BUTTON)
-# ← 抜けると元の画面へ戻る（中でエラーが出ても戻る）
-```
+| 1 | 画面が変わった | F12 で実際の HTML を見て、セレクターを直す |
+| 2 | iframe の中にある | `with page.frame(LOC):` の中で操作する（抜けると元へ戻る） |
+| 3 | 前の画面から移りきっていない | `wait_visible()` で目印の要素を待つ |
+| 4 | 単に遅い | `WAIT_SECONDS` を伸ばす |
 
 ### 別タブが開いてしまう
-
-帳票の印刷画面や「別ウィンドウで開く」リンクの場合。開いてから `popup_tab()` に入る。
 
 ```python
 page.click(page.REPORT_LINK)         # ここで別タブが開く
@@ -616,32 +295,11 @@ with session.popup_tab():            # 開いたタブへ移る
 
 ### ブラウザが起動しない（`BrowserError`）
 
-Windows Update で Edge だけが新しくなり、`msedgedriver.exe` が取り残されると起きる。
-
-comken は自動更新を行わない。**バージョンが合わなくなった場合は、利用者側で
-`DRIVER_PATH` の `msedgedriver.exe` を Edge のバージョンに合わせて差し替えてから、
-もう一度実行する。**
-
-「上書きできません」と出る場合は、別の実行が `msedgedriver.exe` を掴んだままになっている。
-実行中の自動化をすべて終了してから、もう一度実行する。
-
-**メッセージが「バージョンが合わない」でも、Edge自体のバージョンは正しいことがある。**
-`PROFILE_ROOT` に相対パス（`./profiles` のような）を設定していると、
-`--user-data-dir` に渡る値が相対パスのままになり、msedge.exe 側の作業
-ディレクトリ次第でプロファイル初期化に失敗し、実際とは無関係な
-バージョン不一致メッセージで落ちることがある。
-
-`DRIVER_PATH`・`DOWNLOAD_DIR` も同じ理由で相対パスだと不安定になりうる
-（ブラウザプロセス・ドライバープロセス側の作業ディレクトリは、Pythonの
-実行時カレントディレクトリと必ずしも一致しない）。`_resolve_profile_dir()` /
-`start_driver()` / `DownloadDir.__init__()` はいずれも絶対パスへ解決してから
-渡すようにしてあるが、設定値も絶対パスで書くのが安全
-（`comken/core/files` の `project_dir()` を使う）。
-
----
-
-**`with` の中で例外が出ると、その時点の画面が `logs/error_セッション名_日時.png` に自動で保存される。**
-落ちた原因を調べるときは、まずこの画像を見る。
+| 原因 | 直し方 |
+|---|---|
+| Edge だけが更新され、`msedgedriver.exe` が古い | `DRIVER_PATH` の `msedgedriver.exe` を Edge と同じバージョンに差し替える（自動では更新しない） |
+| 「上書きできません」と出る | 別の実行がドライバーをつかんでいる。実行中の自動化を全部終わらせる |
+| バージョンは合っているのに「合わない」と出る | `PROFILE_ROOT` などが相対パスになっている。`project_dir()`（`comken.core.files`）などで絶対パスにする |
 
 ---
 
@@ -649,28 +307,18 @@ comken は自動更新を行わない。**バージョンが合わなくなっ�
 
 | やらないこと | 代わりに |
 |---|---|
-| `time.sleep(3)` で待つ | `wait_visible(LOC)` で待つ。速くて確実 |
-| `selenium` を直接 import する | `Page` のメソッドを使う。無ければ `Page` に足す |
-| `with` を使わずに起動する | 必ず `with Kintai() as kintai:` の中で使う |
-| セレクターをメソッドの中に直接書く | クラス先頭の `Locator` 定数にまとめる |
-| 絶対 XPath を使う | id / name / css で指定する |
-| ID・パスワードをコードや config.ini に書く | 認証情報（DPAPI）に登録し、`Credentials` で読む（[認証情報](credentials.md)） |
-
----
+| `time.sleep(3)` で待つ | `wait_visible(LOC)` で待つ |
+| `selenium` を直接 import する | `Page` のメソッドを使う。無ければ下の「逃げ道」 |
+| セレクターをメソッドの中に書く | クラスの先頭の定数にまとめる |
+| ID・パスワードをコードや config.ini に書く | DPAPI に登録し、`Credentials` で読む（[認証情報](credentials.md)） |
 
 ## `Page` に用意されていない操作をするとき
 
-**そのときも `selenium` を直接 import しない。** よくある操作（`click()` / `input()` /
-`read_*()` / `wait_visible()` など）は `Page` に揃っているが、特殊な画面では
-足りないことがある。`Page`（`EscapeMixin`）が持つ逃げ道を使う:
-
-| 逃げ道 | すること | 使う場面 |
-|---|---|---|
-| `find_element(LOC)` / `find_elements(LOC)` | selenium の `WebElement` をそのまま返す | `Page` にないメソッドを、一時的に呼びたいとき |
-| `execute_script(js, *args)` | JavaScript を実行する | ドラッグ&ドロップの代替や、`Page` の操作では届かない DOM 操作 |
-| `frame(LOC)` | iframe の中へ切り替える（`with` 文で使う。抜けると自動で元の画面へ戻る） | iframe の中の要素を操作するとき |
-
-例（`Page` にない「要素を右クリックする」を、逃げ道で一時的に実現する）:
+| 逃げ道 | 使う場面 |
+|---|---|
+| `find_element(LOC)` / `find_elements(LOC)` | selenium の `WebElement` をそのまま使いたい |
+| `execute_script(js, *args)` | JavaScript でしかできない操作 |
+| `self.session.raw` | `ActionChains`（右クリックなど）に渡す WebDriver が要る。このときだけ selenium を import してよい |
 
 ```python
 from selenium.webdriver.common.action_chains import ActionChains
@@ -684,31 +332,12 @@ class ReportPage(SitePage):
         ActionChains(self.session.raw).context_click(element).perform()
 ```
 
-**その操作が他の画面・他のサイトでも使えそうなら、逃げ道のまま残さず
-`Page`（`comken.toolbox.browser.page.operations` 等）へメソッドとして
-足すことを検討する。** 1つのプロジェクトでしか使わないなら、そのプロジェクトの
-`Page` サブクラスにメソッドとして生やすだけでよい。サイトをまたいで
-何度も同じ逃げ道コードを書いているなら、それは「`Page` に足りない部品」のサインなので、
-`comken` 側（ライブラリ）を更新する（`escape.py` の `find_element()` の docstring に
-同じ方針が書いてある）。**逃げ道を使ったコードをコピペで増やさない**のが目的。
-
----
-
-## API・機能早見
-
-使うクラスは `SiteBase`（サイトの入口）・`BrowserOptions`（起動オプション）・
-`Page` / `SitePage`（画面クラス）・`BrowserSession`（1サイト分のブラウザ）・
-`DownloadDir`（ダウンロードフォルダ）・`Locator`（セレクター）。
-書き方は「新しい社内システムを追加する手順」の 2〜4 節に実例がある。
-
-**引数・戻り値・例外の正確な仕様は docstring にある。**
-`python tools/export_for_chat.py` で生成される `docs/自動生成/API.md` に
-シグネチャが並ぶので、そちらを参照する。
+同じ逃げ道をコピーで増やさない。1 つのプロジェクトだけならその画面クラスのメソッドにし、
+複数のサイトで要るなら comken の `Page` に足す。
 
 ---
 
 ## 関連
 
-- 公開 API — 型ヒント付き署名・引数・戻り値・例外（`python tools\export_for_chat.py` で生成）
+- [設計書「ブラウザ」](../ARCHITECTURE.md#ブラウザ) — 設計の理由
 - [エラー対応ガイド](../ERRORS.md#ブラウザedge-自動操作のエラー) — エラー名から対処を引く
-- `comken/toolbox/browser/sites/cms/` — サイト実装の見本（実行スクリプトの例は `examples/README.md` 参照）
