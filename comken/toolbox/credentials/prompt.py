@@ -4,7 +4,8 @@
 パスワードを2回入力させて一致を確かめ、そのまま DPAPI 認証情報ストアへ保存する
 （呼び出し側で save() を別途呼ぶ必要はない）。
 
-    from comken.toolbox.credentials import Credentials, prompt_new_password
+    from comken.toolbox.credentials import Credentials
+    from comken.toolbox.credentials.prompt import prompt_new_password
 
     cred = Credentials(config.CREDENTIALS.AMS)
     new_password = prompt_new_password(cred)                 # CLI受付→DPAPI保存までここで完結
@@ -16,7 +17,8 @@
 拒否のたびに自動でCLIへ戻って聞き直す（再試行させたくなければ
 ``max_attempts=1`` を指定する）。
 
-    from comken.toolbox.credentials import Credentials, change_password
+    from comken.toolbox.credentials import Credentials
+    from comken.toolbox.credentials.prompt import change_password
 
     cred = Credentials(config.CREDENTIALS.AMS)
     secure = change_password(cred, change_password_page.submit_new_password)
