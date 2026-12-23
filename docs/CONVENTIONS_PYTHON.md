@@ -3,10 +3,8 @@
 [CONVENTIONS_COMMON.md](CONVENTIONS_COMMON.md)（共通）を読んだ前提で、Python の言語としてのルールを書く。
 comken を使うときのルール（import してよい名前・例外・ログ設定・config.ini など）は [CONVENTIONS.md](CONVENTIONS.md) にある。
 
-- **1〜14 章**: Python を書く人全員が守る
-- **15 章以降**: ライブラリ（comken 本体など、他のプロジェクトから使われるコード）を書く人だけが追加で守る
-
-迷ったら 1〜14 章だけ見ればよい。
+- **1〜14 章・20 章**: Python を書く人全員が守る（20 章は Access・Oracle・Salesforce を使うとき）
+- **15〜19 章**: ライブラリ（comken 本体など、他のプロジェクトから使われるコード）を書く人だけが追加で守る
 
 ---
 
@@ -31,16 +29,11 @@ comken を使うときのルール（import してよい名前・例外・ログ
 17. [デコレーター](#17-デコレーター)
 18. [命名・型・dataclass・コメント・例外・ロギングの追補](#18-命名型dataclassコメント例外ロギングの追補)
 19. [ツールの設定](#19-ツールの設定)
-20. [Access と Salesforce のクエリ](#20-access-と-salesforce-のクエリ)
+20. [Access・Oracle・Salesforce のクエリ](#20-accessoraclesalesforce-のクエリ)
 
 ---
 
 ## 1. 基本方針
-
-この章で守ること:
-- Ruff に従う（設定は 19 章）。PEP 8 と食い違うときは本規約を優先する
-- 引数・戻り値の両方に型ヒントを必ず書く
-- `print` を避け、`logging` を使う
 
 | ルール | 内容 |
 |---|---|
@@ -52,11 +45,6 @@ comken を使うときのルール（import してよい名前・例外・ログ
 ---
 
 ## 2. 命名規則
-
-この章で守ること:
-- クラス名は PascalCase、定数は UPPER_SNAKE_CASE、関数・変数は snake_case
-- 真偽値は `is_` / `has_` / `can_` で始める
-- Excel のブック・シートは `wb` / `ws` と略さず `workbook` / `worksheet` と書く
 
 | 種別 | 規則 | 例 |
 |---|---|---|
@@ -83,11 +71,6 @@ Excel のブック・シートは `wb` / `ws` と略さず `workbook` / `workshe
 ---
 
 ## 3. import の書き方
-
-この章で守ること:
-- 名前を提供するパッケージまで明示して import する（絶対 import）
-- 相対 import と `import *` を使わない
-- 並び順は「標準ライブラリ → サードパーティ → 自分のコード」
 
 | ルール | 理由 |
 |---|---|
@@ -116,11 +99,6 @@ from comken.toolbox.utils import *
 
 ## 4. 型ヒント
 
-この章で守ること:
-- すべての関数に引数・戻り値の型ヒントを付ける
-- 「無いかもしれない」値は `Optional[X]` ではなく `X | None` と書く
-- 原則として `Any` は使わず、具体的な型を付ける
-
 すべての関数に引数・戻り値の型ヒントを付ける。
 型が書いてあれば、関数の中を読まなくても「何を渡して何が返るか」が分かる。
 
@@ -140,11 +118,6 @@ def find_latest(folder: str | Path, pattern: str = "*.xlsx") -> Path | None:
 ---
 
 ## 5. 定数とマジックナンバー
-
-この章で守ること:
-- マジックナンバーは大文字スネークケースの定数に置き換える（`SHEET_NAME`, `COL_AMOUNT`）
-- 定数はファイルまたはクラスの先頭にまとめる
-- 計算式はそのまま書く（`10 * 1024 * 1024` で `10485760` より意味が伝わる）
 
 マジックナンバーを書かない理由は [共通規約 5 章](CONVENTIONS_COMMON.md#5-意味の分からない数字文字列を直接書かないマジックナンバー禁止)。
 
@@ -175,11 +148,6 @@ if file_size > LOCAL_COPY_THRESHOLD_BYTES:
 ---
 
 ## 6. 分岐の書き方（if / elif / match）
-
-この章で守ること:
-- 前提・エラー条件はガード節で先に弾く
-- 対等な値の分岐は `elif` の連鎖、型・構造で分岐は `match` / `case`
-- 分岐が増えすぎたら分岐ごとに関数へ切り出す
 
 | 場面 | 使うもの |
 |---|---|
@@ -213,10 +181,6 @@ elif status == "Aborted":
 
 ## 7. 例外
 
-この章で守ること:
-- 例外は握りつぶさない（`except: pass` や何もしない `except Exception:` は禁止）
-- `Exception` を直接送出せず、中身に合った例外を使う
-
 - 例外は握りつぶさない（`except: pass` や、何もしない `except Exception:` は禁止）
 - `Exception` を直接送出しない。中身に合った例外を使う
 - `FileNotFoundError`（ファイル不在）、`TimeoutError`（待機時間超過）、`ValueError`（引数の検証）は、そのまま送出してよい
@@ -227,11 +191,6 @@ comken を使うプロジェクトでどの例外を使うか・独自の例外�
 ---
 
 ## 8. ロギング
-
-この章で守ること:
-- `print` を避け、必ず `logging` を使う
-- メッセージは f-string ではなく `%s` で値を渡す（遅延評価）
-- レベルは INFO を正常系の節目、WARNING を気づいてほしい異常、ERROR を失敗に使い分ける
 
 `print` は禁止。必ず `logging` を使う。
 
@@ -252,10 +211,6 @@ logger.error("エラーが発生しました", exc_info=True)  # exc_info=True �
 ---
 
 ## 9. コメント
-
-この章で守ること:
-- コードを読めば分かる「何をしているか」は書かず、「なぜ」を書く
-- `# noqa` / `# type: ignore` などツール向けコメントにはエラーコードと理由を添える
 
 「なぜ」を書く（[共通規約 6 章](CONVENTIONS_COMMON.md#6-コメントにはなぜを書く)）。
 
@@ -280,10 +235,6 @@ from module import something  # noqa: F401  # F401 = インポート未使用の
 
 ## 10. 日時の扱い
 
-この章で守ること:
-- 業務日付は `datetime.date` のまま扱い、タイムゾーンを付けない
-- 文字列にするときは書式を定数にし、経過時間は `time.perf_counter()` で測る
-
 - 業務の日付（締め日・対象月・ファイル名の日付）は `datetime.date` のまま扱い、タイムゾーンを付けない。文字列のまま計算しない
 - 日付を文字列にするときは書式を定数にする（`DATE_FORMAT = "%Y-%m-%d"`）
 - 経過時間の計測は `time.perf_counter()` を使う
@@ -293,10 +244,6 @@ comken を使うときの「今日の日付」の取り方は [CONVENTIONS.md「
 ---
 
 ## 11. リソース管理（with 文）
-
-この章で守ること:
-- ファイル・ドライバー・COM オブジェクトは `with` 文で必ず解放する
-- `with` が使えない COM は `try` / `finally` で解放する
 
 ファイル・ドライバー・COM オブジェクトは `with` 文で確実に解放する。途中でエラーが起きても自動で閉じられる。
 
@@ -322,11 +269,6 @@ finally:
 
 ## 12. dataclass・定数クラスの使い分け
 
-この章で守ること:
-- 決まった値の一覧は定数クラス（`Color.RED`）、データの箱は `@dataclass`、振る舞いは普通のクラス
-- `Enum` は使わず、プレーンなクラス属性で表現する
-- 戻り値が2個までならタプル、3個以上なら `@dataclass` を検討する
-
 | やりたいこと | 使うもの | 例 |
 |---|---|---|
 | 決まった値の一覧を名前で持つ（インスタンスを作らない） | ただのクラス属性（定数クラス） | `Color.RED`, `FileFormat.CSV` |
@@ -348,11 +290,6 @@ cell.fill = Color.RED   # "FF0000" と書くより意味が明確
 
 ## 13. 関数の複雑さ
 
-この章で守ること:
-- 長さは測らず、分岐の絡み合いで複雑さを測る
-- Ruff の `C90`（mccabe, max-complexity=10）が検知する範囲に収める
-- 引っかかったら「この関数はいくつのことをやっているか」を数え、分ける
-
 **長さは測らない。分岐の絡み合いを測る。**
 
 単調に並んでいるコードは長くても読める（GUI の組み立て、引数の検証、表示の整形など）。
@@ -369,11 +306,10 @@ cell.fill = Color.RED   # "FF0000" と書くより意味が明確
 
 ## 14. テスト
 
-この章で守ること:
-- テストクラスは `Test` + 対象クラス名、メソッドは `test_` + 何を確認するかを書く
-- 一時ファイルは `tmp_path` フィクスチャを使う
+テストの価値は「バグがあるときに落ちること」。型ヒントや並び順など、体裁の規約はテストには当てはめない。
 
-テストは参考パターンとして。書き方を知っておくと後で助かる。
+- **足したテストは、直す前のコード（またはわざと壊したコード）で落ちることを確かめる。** 通ることだけ見ても、何も守っていないテストに気付けない
+- 外部 API の返り値を偽物で作るときは、実物の形を確かめてから作る。想像で作ると、テストは通るのに本番で壊れる
 
 ```python
 class TestCSVFindsRow:
@@ -393,11 +329,6 @@ class TestCSVFindsRow:
 ---
 
 ## 15. モジュール内の並び順
-
-この章で守ること:
-- ファイル先頭の docstring と import・logger・定数・主役の公開クラスを上から順に置く
-- 内部ヘルパーは「使う公開関数のすぐ下」に置き、ファイル末尾へまとめない
-- 複数の公開関数から共通して呼ぶヘルパーは、最初に使われる箇所より前に出す
 
 「上から順に読めば、重要なものから細部へ進む」新聞スタイルで統一する。
 レビューや読解のとき、ファイルの前半だけで全体像がつかめる。
@@ -458,11 +389,6 @@ Python の実行順の都合でそのクラスより上に置くしかない。
 
 ## 16. getter / setter は書かない
 
-この章で守ること:
-- 属性に直接アクセスし、`get_x()` / `set_x()` は使わない
-- `@property` は外部から上書きさせたくない読み取り専用属性の公開だけに使う
-- 計算値はインラインで書き、複数箇所で使う計算値は定数にする
-
 Java 風の `get_x()` / `set_x()` は使わない。属性に直接アクセスする。
 `@property` は原則使わない。ただし**外部から上書きさせたくない属性の読み取り専用公開**には使ってよい。
 
@@ -484,11 +410,6 @@ class BrowserSession:
 ---
 
 ## 17. デコレーター
-
-この章で守ること:
-- 明確な必要性がない限りデコレーターを使わない
-- `@classmethod` は別コンストラクタ（ファクトリメソッド）にだけ使う
-- `@staticmethod` は原則モジュールレベル関数にする
 
 **使わないのが基本方針。** 明確な必要性がない限り使わない。
 
@@ -535,11 +456,6 @@ class CSV:
 ---
 
 ## 18. 命名・型・dataclass・コメント・例外・ロギングの追補
-
-この章で守ること:
-- クラス名・例外名は略語をすべて大文字にする（`CSVError`, `HTTPServerError`）
-- 「確定したら変えない値のセット」は `@dataclass(frozen=True)` にする
-- メッセージを `%s` で渡し、ログレベルの選び方は INFO/WARNING/ERROR で行う
 
 ライブラリを書くときに 1〜14 章へ追加で必要になる規則。
 
@@ -673,11 +589,6 @@ logger.debug("詳細: %s", expensive_repr(value))
 
 ## 19. ツールの設定
 
-この章で守ること:
-- comken と同じ Ruff 設定（正本は comken の `pyproject.toml`）を使う
-- `[tool.ruff.lint]` の `select` と `mccabe.max-complexity = 10` を有効にする
-- VS Code では Ruff 拡張で整形・自動 import 整理を行う
-
 comken と同じ Ruff 設定を使う（正本は comken の `pyproject.toml`）。要点:
 
 ```toml
@@ -717,59 +628,113 @@ VS Code では拡張機能「Ruff」を入れ、保存時に整形されるよ�
 }
 ```
 
-## 20. Access と Salesforce のクエリ
+## 20. Access・Oracle・Salesforce のクエリ
 
-外部システム（Access / Salesforce）に投げるクエリの書き方を、2 つの系統でそろえる。
-
-- Access の SQL は **Access の保存済みクエリに置く**（Python には書かない）
-- Salesforce の SOQL は **Python 側で書く**（保存先が無いので）
-
-背景（人が RPA を止めずに動かせる形にしておく）は [共通規約 12 章](CONVENTIONS_COMMON.md#12-後で人間が動かせることrpa-で止まったときのために)。
-Access の詳しい例と例外的ルールは [`docs/機能/access.md`](機能/access.md) を参照。
+| 相手 | クエリの置き場所 | Python が持つもの |
+|---|---|---|
+| Access | Access の保存済みクエリ（`Q_` / `QA_`） | クエリの名前と、渡す値 |
+| Oracle（社内 DB） | Access のパススルークエリ（`QP_`） | クエリの名前 |
+| Salesforce | Python（保存する場所が無いため） | SOQL そのもの |
 
 ### Access: Python には SQL を書かない
 
-Python が持つのは「**保存済みクエリ名**」と「**TempVars に渡す値**」だけ。
-
-```python
-from datetime import date
-from comken.toolbox.access import AccessDatabase
-
-with AccessDatabase(r"C:\作業\顧客.accdb") as db:
-    # 値の既定は M_日次 マクロの中（Date()-1 など）。手で動かしても同じ結果になる
-    db.run_macro("M_日次")
-
-    # 過去分をやり直すときだけ、値を上書きして渡す
-    db.set_temp_vars({"開始日": date(2026, 9, 1), "終了日": date(2026, 9, 30)})
-    db.run_macro("M_月次")
-```
-
 | 場面 | 書き方 |
 |---|---|
-| Access の中で完結する連続実行 | **Access のマクロ（`M_`）に書く**。Python は `db.run_macro("M_...")` を呼ぶだけ |
-| 単発の更新クエリ 1 本 | `db.run_query("QA_...")` で直接呼んでよい |
-| 読み取り | `db.read_table("Q_...")` / `db.export_csv(...)` / `db.iter_rows("Q_...")` を直接呼んでよい |
-| 値の上書き | **上書きしたいときだけ** `db.set_temp_vars({...})` を先に呼ぶ。未指定の値はマクロ側が決める |
+| Access の中で完結する連続実行 | Access のマクロ（`M_`）に書き、`db.run_macro("M_...")` を呼ぶ。`QA_` を Python から1本ずつ順に動かさない |
+| 単発の更新クエリ1本 | `db.run_query("QA_...")` |
+| 読み取り | `db.read_table("Q_...")` / `db.export_csv(...)` / `db.iter_rows("Q_...")` |
+| 値の上書き | 既定の値はマクロが決める。上書きしたいときだけ、先に `db.set_temp_vars({...})` を呼ぶ |
 
-**Python の側で `QA_` を 1 本ずつ順に動かさない。** RPA が止まったとき、人が Access を開いて
-マクロを実行すれば同じ結果になる形にしておく。
+理由は [共通規約 12 章](CONVENTIONS_COMMON.md#12-後で人間が動かせることrpa-で止まったときのために)、
+名前の付け方と例は [access.md](機能/access.md)。
 
-### Salesforce: SOQL は文字列で書く
+### Oracle: Access のパススルークエリで読む
 
-Salesforce には Access のような「保存済みクエリ」が無いので、SOQL は Python 側で書く。
-**SOQL は三重引用符の文字列にそのまま書く**（`SELECT` / `FROM` / `WHERE` で行を分ける）。
-関数やクラスで包まない。**動的な日付だけ f-string で差し込む。**
+Python から Oracle へは直接つながない（社内の PC に ODBC のモジュールを入れられないため）。
+Access に `QP_` のパススルークエリを保存し、`db.read_table("QP_...")` で読む。
 
-```python
-soql = f"""
-SELECT Id, Name
-FROM Account
-WHERE CreatedDate >= {start_jst:%Y-%m-%dT%H:%M:%S}+09:00
-"""
+パススルークエリの SQL は Access を素通りして Oracle へ送られる。**Access ではなく Oracle の書き方をする。**
+
+| やりたいこと | Oracle（`QP_`） | Access（`Q_`） |
+|---|---|---|
+| 昨日 | `TRUNC(SYSDATE) - 1` | `Date() - 1` |
+| 決まった日付 | `DATE '2026-12-01'` | `#2026/12/01#` |
+| 空欄を別の値にする | `NVL(列, '値')` | `Nz(列, "値")` |
+| 文字をつなぐ | `列1 \|\| 列2` | `列1 & 列2` |
+| 前方一致 | `LIKE 'A%'` | `LIKE "A*"` |
+
+```sql
+SELECT
+    u.UKETSUKE_NO AS 受付番号,
+    u.CUSTOMER_ID AS お客様ID
+FROM UKETSUKE u
+WHERE u.UKETSUKE_DATE >= TRUNC(SYSDATE) - 1
+  AND u.UKETSUKE_DATE < TRUNC(SYSDATE)
 ```
 
 | ルール | 理由 |
 |---|---|
-| SOQL は三重引用符の文字列にそのまま書く（`SELECT` / `FROM` / `WHERE` で行を分ける） | 組んだ SOQL がそのまま読める。関数やクラスで包むと、見るべきものが完成した SOQL ではなくそれを作ったコードになり、包んだ側が正しいかまで気にする必要がある |
-| f-string で差し込むのは動的な日付だけにする | 条件の形は文字列のまま読める。文字列の値を差し込むと `'` のエスケープを自分で書くことになるので、固定の値はそのまま書く |
-| 日時型の項目は `+09:00` を付けて日本時間で書く | `Z` は UTC で日本時間より 9 時間ずれる。offset を付けないと UTC とみなされ、9 時間ずれた時刻で絞り込むことになる |
+| 読み取り（`SELECT`）だけにする | 社内 DB を書き換えない |
+| `SELECT *` にせず、要る列を並べて `AS` で名前を付ける | 元の表に列が増えても影響を受けない。Python 側の列名の定数と対応が取れる |
+| 期間は「以上・未満」で書く。列の側を `TRUNC(列)` にしない | 時刻が入った列でも最終日が漏れない。列を加工すると索引が使われず遅くなる |
+| 空欄は `IS NULL` で探す（`= ''` は使わない） | Oracle は空文字を NULL として扱うので、`= ''` は1件も当たらない |
+| 最後に `;` を付けない | Oracle 側でエラーになる |
+| **`[TempVars]![開始日]` を書かない** | そのまま Oracle へ送られてエラーになる。日付は `SYSDATE` から計算する。外から渡したいときは、`QP_` で広めの期間を取り、それを元にした `Q_` で `TempVars` を使って絞る |
+| 件数を減らす条件は `QP_` に書く。「なぜ対象外か」を残したい条件は Python で判定する | Access まで運ぶ行が減る。クエリで落とした行は、後から理由を説明できない |
+| 結合で同じ案件が何行にもなることがあるので、Python 側で案件のキーごとに1件にする | 同じ案件を2回処理しない |
+| クエリのプロパティ「レコードを返す」は「はい」にする | 「いいえ」だと結果を読めない |
+| 遅いクエリは、プロパティ「ODBC タイムアウト」（既定 60 秒）を延ばす | 途中で打ち切られる |
+| 接続文字列にパスワードを書かない | `.accdb` を開いた人に読める。ログイン画面が出ると RPA が止まるので、動かす PC で先に確かめる |
+
+クエリの名前は `config.ini` の `[ACCESS]`、列名は読むファイルの先頭の定数に置く。
+
+### Salesforce: SOQL は文字列で書く
+
+**三重引用符の文字列に、`SELECT` / `FROM` / `WHERE` で行を分けてそのまま書く。** SOQL を組み立てるクラスや関数は作らない。
+見るべきものが SOQL ではなく、それを作るコードになってしまうため。
+
+```python
+from itertools import batched
+
+# SOQL は URL に載せて送るので、値を並べすぎると長すぎて断られる
+IN_BATCH_SIZE = 200
+
+
+class Task2:
+    """タスク2の API 名。名前が変わったら、直すのはここだけ。"""
+
+    OBJECT = "Task2__c"
+    LINK_KEY = "LinkKey__c"
+
+
+def soql_list(values):
+    """値を IN に並べる形（'A', 'B'）にする。"""
+    escaped = (value.replace("\\", "\\\\").replace("'", "\\'") for value in values)
+    return ", ".join(f"'{value}'" for value in escaped)
+
+
+rows = {}
+# 同じ値が別の回に入らないよう、分ける前に重複を除く
+for batch in batched(dict.fromkeys(link_keys), IN_BATCH_SIZE, strict=False):
+    for row in sf.query_rows(f"""
+SELECT Id, {Task2.LINK_KEY}
+FROM {Task2.OBJECT}
+WHERE CreatedDate = LAST_N_DAYS:{created_days}
+  AND {Task2.LINK_KEY} IN ({soql_list(batch)})
+"""):
+        rows[row["Id"]] = row
+```
+
+| ルール | 理由 |
+|---|---|
+| f-string で差し込むのは、API 名の定数・日付や日数・`IN` に並べる値だけ | 条件の形は文字列のまま読める |
+| **独自の項目やオブジェクトの API 名は、クラスの定数にまとめて差し込む**。SOQL と定数の両方に同じ名前を書かない | 名前が変わったとき、1か所直せば全部変わる |
+| 文字列の値は `\` と `'` をエスケープして差し込む（`\` が先） | 値に `'` が入ると SOQL が壊れる |
+| 1件ずつ問い合わせない。全件も取らない。要るキーだけを `IN` に並べ、200 個ずつに分ける | 1件ずつは API の回数を使い切り、全件はメモリに載らない |
+| 分ける前に重複を除き、結果は `Id` でまとめる | 同じ値が別の回に入ると、同じレコードを2件と数えてしまう |
+| 同じ対象を探す SOQL を条件ごとに増やさず、まとめて取って Python で判定する | なぜ何度も聞くのかを読み解かなくて済む |
+| 古いレコードが要らないなら `LAST_N_DAYS:n` で期間を絞る | 年々増えて遅くなるのを防ぐ |
+| 日時を直接書くときは `+09:00` を付ける（`{start:%Y-%m-%dT%H:%M:%S}+09:00`） | `Z` は UTC で、日本時間と 9 時間ずれる |
+| 参照先の項目は `Contact__r.Name` のように `__c` を `__r` に変えて書く | `__c` のままでは参照先をたどれない |
+
+件数が多い定期取得は `bulk_query()` を使う（[salesforce.md](機能/salesforce.md)）。

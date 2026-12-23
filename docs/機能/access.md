@@ -172,6 +172,9 @@ with AccessDatabase(r"C:\作業\顧客.accdb") as db:
 WHERE 日付 >= [TempVars]![開始日] AND 日付 <= [TempVars]![終了日]
 ```
 
+**パススルークエリ（`QP_`）の中では `TempVars` を使えない。** SQL がそのまま社内 DB へ送られるため。
+値の渡し方は [Python 規約 20 章「Oracle」](../CONVENTIONS_PYTHON.md#oracle-access-のパススルークエリで読む) を参照。
+
 | Python の値 | Access へ渡る値 |
 |---|---|
 | `str` / `int` / `float` / `bool` | そのまま |
