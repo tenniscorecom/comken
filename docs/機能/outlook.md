@@ -1,34 +1,18 @@
-# Outlook 操作
+# Outlook
 
 [README（ドキュメントの入口）へ戻る](../../README.md)
 
-Outlook の受信メールを読み取り、確認用の下書きを作るための仕組み。
-
----
-
-## 最初に確認すること
-
-**従来版（Classic）Outlook でしか動かない。**
-
-新しい Outlook（New Outlook）は COM の窓口を持たないため、このモジュールからは操作できない。
-起動できない場合は `OutlookError` になる。
+受信メールを読み、確認用の下書きを作る。**従来版（Classic）の Outlook でしか動かない。**
 
 | できること | できないこと |
 |---|---|
-| 受信メールを読む（件名・差出人・本文・受信日時） | **メールの送信**（下書き保存まで） |
-| 添付ファイルの有無を調べる | 受信メールの添付ファイルを保存する |
-| 下書きを作る（添付つき） | New Outlook の操作 |
-| 受信トレイの直下フォルダを指定する | 2階層以上のサブフォルダの指定 |
+| 受信メールを読む（既読・未読は変わらない） | **送信**（下書きまで。送信ボタンは人が押す） |
+| 添付があるかを調べる | 受信メールの添付を保存する・リンクを開く |
+| 下書きを作る（添付も付けられる） | New Outlook の操作 |
 
-**送信機能は意図的に用意していない。** 誤送信は取り返しがつかないため、
-下書きまでを自動化し、送信ボタンは人が押す。
+`with` を抜けても、Outlook は閉じない（人が使っているものとして扱う）。
 
-Outlook を「開いている人のもの」として扱うため、`with` を抜けても Outlook は閉じない
-（Excel や Access と違い、`Quit()` を呼ばない）。
-
----
-
-## 基本の形
+## メールを読む
 
 ```python
 import logging
@@ -38,139 +22,52 @@ from comken.toolbox.outlook import Outlook
 logger = logging.getLogger(__name__)
 
 with Outlook() as mail:
-    for message in mail.read_messages(subject_contains="日次データ", days=7):
+    for message in mail.read_messages(subject_contains="売上データ", days=3, folder="日次連携"):
         logger.info("%s / %s", message.received_at, message.subject)
 ```
 
----
-
-## メールを探す
-
-```python
-mail.read_messages(subject_contains="", days=7, folder="")
-```
+新しい順に 1 件ずつ返る。最初の 1 件だけ要るなら、そこで `break` すれば残りは読まない。
 
 | 引数 | 意味 |
 |---|---|
-| `subject_contains` | 件名に含まれる文字。省略すると件名で絞らない |
-| `days` | 何日前まで遡るか。既定は7日 |
-| `folder` | 受信トレイ直下のフォルダ名。省略すると受信トレイそのもの |
+| `subject_contains` | 件名に含まれる文字（部分一致だけ）。省略すると絞らない |
+| `days` | 何日前までか（既定 7）。大きいほど遅い。`0` は「今から後」になり、ほぼ 0 件 |
+| `folder` | 受信トレイ**直下**のフォルダ名。省略すると受信トレイ |
 
-**新しい順**に1件ずつ返る。**既読・未読の状態は変えない**（読んでも未読のまま）。
+件名と日数は Outlook 側で絞り込むので、受信箱が大きくても全件は読まない。差出人などで絞るときは、受け取ってから Python で判定する。
 
-```python
-with Outlook() as mail:
-    # 受信トレイ直下の「日次連携」フォルダから、3日以内の該当メールを探す
-    for message in mail.read_messages(subject_contains="売上データ", days=3, folder="日次連携"):
-        if message.has_attachments:
-            logger.info("添付あり: %s", message.subject)
-```
+| `message` の項目 | 内容 |
+|---|---|
+| `subject` / `body` | 件名 / 本文（HTML メールも文字だけ） |
+| `sender` / `sender_address` | 差出人の表示名 / アドレス |
+| `received_at` | 受信日時。タイムゾーン付きなので `comken.core.dates.now()` と比べられる |
+| `has_attachments` | 添付があるか |
 
-### 絞り込みは Outlook 側で行われる
-
-受信箱に数万件あっても、Python 側で全件を読むことはない。
-Outlook に条件を渡して絞り込ませてから受け取っている。そのため、
-
-- `days` は必ず指定する（既定の7日のままでもよい）。大きくするほど遅くなる
-- `days=0` は「今この瞬間以降」の意味になり、ほぼ0件になる
-- 件名の絞り込みは**部分一致**。前方一致や正規表現は使えない
-
-件名以外（差出人など）で絞りたい場合は、取り出してから Python 側で判定する:
-
-```python
-with Outlook() as mail:
-    for message in mail.read_messages(days=7):
-        if message.sender_address.endswith("@example.co.jp"):
-            logger.info("%s", message.subject)
-```
-
-### 最初の1件だけ欲しいとき
-
-1件ずつ返る作りなので、見つけた時点で止めれば残りは読まない。
-
-```python
-def latest_report(mail: Outlook) -> str:
-    """「日次レポート」の最新メールの本文を返す。無ければ空文字。"""
-    for message in mail.read_messages(subject_contains="日次レポート", days=7):
-        return message.body
-    return ""
-```
-
----
-
-## 読み取れる項目（MailMessage）
-
-| 項目 | 型 | 内容 |
-|---|---|---|
-| `subject` | `str` | 件名 |
-| `sender` | `str` | 差出人の表示名（例: 山田 太郎） |
-| `sender_address` | `str` | 差出人のメールアドレス |
-| `received_at` | `datetime` | 受信日時（タイムゾーンつき） |
-| `body` | `str` | 本文。HTML メールでも、文字だけを取り出したものが入る |
-| `has_attachments` | `bool` | 添付ファイルがあるか |
-
-`MailMessage` は読み取り専用で、書き換えられない。
-値を読むだけのものなので、これを変更しても Outlook 側のメールは変わらない。
-
-`received_at` は必ずタイムゾーンつきなので、`comken.core.dates.now()`（`from comken.core.dates import now` の `now()`）とそのまま比較できる。
-
-> **添付ファイルの中身は取り出せない。** `has_attachments` で有無は分かるが、
-> 保存するメソッドは用意していない。添付を取り込む必要が出たら、
-> `comken.toolbox.outlook` に機能を足すことを検討する（各プロジェクトで COM を直接触らない）。
-
----
+添付の中身が要るときは、送信元に共有サーバーでの受け渡しを頼む。
 
 ## 下書きを作る
 
 ```python
 with Outlook() as mail:
     mail.save_draft(
-        to="taro@example.co.jp",
+        to=["taro@example.co.jp", "hanako@example.co.jp"],   # 1 件なら文字列でもよい
+        cc="jiro@example.co.jp",
         subject="日次レポート",
-        body="添付をご確認ください。",
+        body="添付をご確認ください。",                        # 文字だけ。HTML は使えない
         attachments=[r"C:\作業\report.csv"],
     )
 ```
 
-| 引数 | 内容 |
-|---|---|
-| `to` | 宛先。1件なら文字列、複数ならリスト |
-| `subject` | 件名 |
-| `body` | 本文（文字のみ。HTML は使えない） |
-| `attachments` | 添付ファイルのパスのリスト。省略可 |
-| `cc` | CC。1件なら文字列、複数ならリスト。省略可 |
-
-宛先を複数にする場合:
-
-```python
-with Outlook() as mail:
-    mail.save_draft(
-        to=["taro@example.co.jp", "hanako@example.co.jp"],
-        cc=["jiro@example.co.jp"],
-        subject="日次レポート",
-        body="ご確認ください。",
-    )
-```
-
-- 保存先は Outlook の**下書きフォルダ**。送信はされない
-- 添付に指定したファイルが無い場合は `ComkenFileNotFoundError` になる
-  （空の添付で下書きが作られ、誰も気づかないまま送られるのを防ぐため）
-- 動作確認モード（dry run）のときは、実際には作らずログにだけ出す
-
----
+- 下書きフォルダに保存される。dry-run ではログだけ
+- 添付するファイルが無いと `ComkenFileNotFoundError` で止まる（添付の無い下書きが、そのまま送られるのを防ぐ）
 
 ## よくあるつまずき
 
-| 症状 | 原因 | 対処 |
-|---|---|---|
-| `OutlookError`（Classic がない） | New Outlook を使っている、または Outlook が起動していない | まず Outlook を開いてから実行する。New Outlook なら従来版（Classic）に切り替えるか、管理者に相談する |
-| `OutlookError`（フォルダが見つからない） | 全角・半角や空白の違い。または**受信トレイの2階層下**にある | エラーに出る**実在するフォルダ名の一覧**から正しい名前を選ぶ（`folder` に指定できるのは受信トレイの直下だけ） |
-| メールが見つからない | `days` が短い／件名が一致しない（部分一致・大文字小文字を区別）／振り分けルールで別フォルダにある | 上から順に確かめる |
-| 動きが遅い | `days` が大きい | `days` を小さくする。Outlook 側の絞り込みは受信日時が最も効く |
+| 症状 | 直し方 |
+|---|---|
+| `OutlookError`（起動できない） | 先に Outlook を開く。New Outlook なら従来版に切り替える |
+| `OutlookError`（フォルダが無い） | エラーに出る一覧から正しい名前を選ぶ。受信トレイの 2 階層下は指定できない |
+| メールが見つからない | `days` を伸ばす → 件名（大文字・小文字も区別する）→ 振り分けルールで別フォルダに入っていないか、の順に見る |
+| 遅い | `days` を小さくする |
 
----
-
-## 関連
-
-- [README](../../README.md#モジュール一覧) — モジュール一覧
-- [エラー対応ガイド](../ERRORS.md#outlook-のエラー) — エラー名から対処を引く
+エラー名から引くときは [エラー対応ガイド](../ERRORS.md#outlook-のエラー)。

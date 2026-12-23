@@ -2,60 +2,33 @@
 
 [README（ドキュメントの入口）へ戻る](../../README.md)
 
-README の「credentials」から移した、モジュールを使うときの詳しい説明です。
-
 ## credentials
 
-client_secret・パスワード・トークンは config.ini に平文で書けない。
-Windows 標準の **DPAPI** で暗号化して保管し、コードからは（サイト名, 項目名）で引く。
-暗号鍵の管理は不要で、Windows がログオン中のアカウントに紐付けて暗号化・復号する。
+パスワードやトークンを Windows の **DPAPI** で暗号化して保管し、（サイト名, 項目名）で取り出す。
+
+**登録した Windows アカウントの、その PC でしか読めない。** 一番多い事故は、タスクスケジューラの実行ユーザーが登録したときと違うこと。
+実際に動かす PC・アカウントで登録する。
 
 ```mermaid
 flowchart LR
-    gui["python -m comken cred gui<br/>（認証情報の登録.bat）"] --> store
-    imp["python -m comken cred import 認証情報.json"] --> store
-    store[("%USERPROFILE%\.rpa\system-id.enc<br/>DPAPI で暗号化<br/>（この PC・この Windows ユーザーだけが読める）")]
-    ini["config.ini<br/>[CREDENTIALS] SITE_A = site_a<br/>（サイト名だけ）"] --> code
-    store --> code["Credentials(config.CREDENTIALS.SITE_A)<br/>cred.client_secret"]
-    code -->|"cred.save()<br/>（新しい refresh_token など）"| store
+    gui["cred gui<br/>（認証情報の登録.bat）"] --> store
+    imp["cred import"] --> store
+    store[("%USERPROFILE%\.rpa\system-id.enc")] --> code["Credentials('site_a')"]
+    code -->|"cred.save()"| store
 ```
 
 ### 登録（初回だけ）
 
-**入口は2つある。どちらを使うかは「1台か、たくさんの PC か」で決める。**
+| 入口 | 向いている場面 |
+|---|---|
+| `python -m comken cred gui` | 自分の PC で登録する。**平文のファイルを作らない** |
+| `python -m comken cred import 認証情報.json` | 同じ値を何台にも配る |
 
-| 入口 | 向いている場面 | 平文ファイル |
-|---|---|---|
-| `gui` | 自分の PC で登録する | **作らない** |
-| `import` | 同じ値を何台にも配る | 一時的に要る |
+**画面（gui）**: サイト名・項目名・値を入れて「登録する」を押す。登録後に出る文字数で、貼り間違いに気づける。
+一覧・削除・JSON の取り込みも同じ画面でできる。値は「値を表示」を押したときだけ読み出し、はじめは伏せ字。
+`python -m comken init` で作ったプロジェクトには `認証情報の登録.bat` があり、ダブルクリックで開ける。
 
-プログラムが実行中に受け取った値（Salesforce のリフレッシュトークンなど）を保存するのは
-コマンドではなく、`Credentials` の仕事で、人の操作は要らない。既に読み込み済みの
-`Credentials` インスタンスがあれば `cred.save()`（[使う側](#使う側)参照）、まだ
-インスタンスを持っていない場合だけ `save_credential()` / `save_credentials()`
-を直接使う。
-
-#### gui — 画面から登録する
-
-```
-python -m comken cred gui
-```
-
-サイト名・項目名・値を入れて「登録する」を押す。**入力した文字は伏せ字で、平文の
-ファイルも作らない。** 登録すると読み直して文字数を出すので、貼り間違いはそこで気づける。
-登録済みの認証情報の一覧と削除も同じ画面にある（サイト名を親、項目名を子にした
-ツリー表示）。平文 JSON を選んでまとめて取り込むボタンも同じ画面にある。
-
-登録済みの値を見るには、一覧で項目（子）を選んで「値を表示」を押す。**押した時だけ
-復号して表示し、値は既定で伏せ字**（別の項目を選ぶと欄は空に戻る）。
-
-`comken/templates/新規プロジェクト/認証情報の登録.bat` をプロジェクトのフォルダへコピーしておけば（`python -m comken init` で作ったプロジェクトには最初から入っている）、
-**ダブルクリックで開く**。ターミナルを使わない人にはこれを渡す。
-
-#### import — 平文 JSON を取り込む
-
-平文の JSON を一時的に置いて、1回だけコマンドを実行する。
-配る先が多いとき、1台ずつ手入力する工程を無くすために使う。
+**取り込み（import）**: 次の形の JSON を一時的に置いて実行する。
 
 ```json
 {
@@ -64,104 +37,50 @@ python -m comken cred gui
 }
 ```
 
-```
-python -m comken cred import 認証情報.json     取り込む
-python -m comken cred list                      登録済みの認証情報をサイト名別に表示する
-python -m comken cred delete site_a client_id   1件削除する
-```
+取り込んだら**平文の JSON は消す**。ただし、**実際に動かす PC・アカウントの `cred list` で読めることを確かめてから**。
+別のアカウントで登録していると読み出せず、元の値を失う。`--delete-source` を付けると、取り込みと同時に消える。
 
-`{"site_a": {"client_id": ...}}` は同じ入れ子構造のまま
-`%USERPROFILE%\.rpa\system-id.enc` へ保存される。
-
-取り込んだら**平文の JSON は消す**。ただし、消すのは**実際に動かす PC・アカウントの `cred list` で読めることを確かめてから**。
-別のアカウントで登録していると復号できず、元の値を失う。取り込みと同時に消すのは `--delete-source` を付けたときだけ。
+```bat
+:: 登録済みの一覧
+python -m comken cred list
+:: 1 件削除
+python -m comken cred delete site_a client_id
+```
 
 ### 使う側
 
 ```python
-from comken.toolbox.credentials import Credentials, load_credential
+from comken import config
+from comken.toolbox.credentials import Credentials
 
-cred = Credentials("site_a")
-cred.client_id      # → site_a 配下の client_id の値
-cred.client_secret  # → site_a 配下の client_secret の値
+cred = Credentials(config.CREDENTIALS.SITE_A)   # config.ini にはサイト名だけを書く（SITE_A = site_a）
+cred.client_id
+cred.client_secret
 
-# 1件だけ直接取り出す場合は（サイト名, 項目名）の2引数で
-password = load_credential("oju_sys", "password")
-```
-
-サイト名を config.ini から渡せば、本番とテストの切り替えが config.ini の1行で済む。
-
-```python
-# [CREDENTIALS]
-# SITE_A = site_a          ← site_a_test にすると全項目が切り替わる
-cred = Credentials(config.CREDENTIALS.SITE_A)
-```
-
-登録済みの値を更新したいときは、属性へ代入してから `cred.save()`。
-
-```python
-cred.client_secret = new_secret
+cred.client_secret = new_secret                 # 値を更新する
 cred.save()
 ```
 
+- config.ini のサイト名を `site_a_test` に変えれば、全項目がテスト用に切り替わる
+- 1 件だけ取り出すなら `load_credential("site_a", "password")`、保存するなら `save_credential()`
+- **2 つのプロセスから同時に書かない。** 排他制御は無い
+
 ### パスワードの変更
 
-ブラウザ自動化中にサイト側から強制的にパスワード変更を求められたとき、新しい
-パスワードを **CLI で受け付け → DPAPI 認証情報ストアへ反映 → サイト側へも反映**、
-の3つを一緒に行う。片方だけ更新すると次回以降ログインできなくなるため、
-同じ値を両方に使う。
+サイトに変更を求められたとき、**新しいパスワードの入力 → サイトへ送信 → DPAPI へ保存**を続けて行う。
+保存するのは、サイトが受け付けた後だけ。片方だけ変わると、次からログインできなくなる。
 
 ```python
-from comken.toolbox.credentials import Credentials, change_password
+from comken.toolbox.credentials import Credentials
+from comken.toolbox.credentials.prompt import change_password
 
 cred = Credentials(config.CREDENTIALS.AMS)
-result = login_page.login(cred.username, cred.password)   # 読みは cred から
+result = login_page.login(cred.username, cred.password)
 if isinstance(result, ChangePasswordPage):
-    # CLIで2回入力→サイトへ送信→DPAPI保存まで1行で完結する
-    secure = change_password(cred, result.submit_new_password)
+    change_password(cred, result.submit_new_password)
 ```
 
-```mermaid
-sequenceDiagram
-    participant U as 人（ターミナル）
-    participant C as change_password
-    participant S as サイト
-    participant D as DPAPI
-    C->>U: 新しいパスワードを2回入力してもらう（伏せ字）
-    C->>S: submit(新しいパスワード)
-    alt サイトが受け付けた
-        C->>D: cred.save()
-    else サイトが拒否した
-        C->>U: 理由を見せて入力し直してもらう（既定 3 回まで）
-    end
-```
-
-DPAPI への保存は、サイトが受け付けた後にだけ行う。入力の伏せ字表示・確定タイミング・拒否時の自動再試行（既定3回、
-`max_attempts=1` で無効化）・無人実行での `TimeoutError`（既定 300 秒、
-`timeout_seconds` で変更可）といった挙動がある。
-
-単に受け付けて保存するだけでよく、サイトへの送信も拒否時の再試行も不要なら
-`prompt_new_password(cred)` を直接使う。
-
-強制的に変更画面へ飛ばされたことの検知方法（URL の変化で判定するのが基本）は
-[ブラウザ操作のログイン失敗まわり](browser.md#ログイン失敗まわり期限切れ認証エラー非同期の揺れ)を参照。
-
-### 登録したユーザー・PC でしか復号できない
-
-DPAPI は **Windows アカウント × PC** に紐付く。復号できない場合の挙動・
-最も多い事故（タスクスケジューラの実行ユーザーが登録時と違う）・壊れている
-場合との違いは `CredentialError`（復号失敗）と `CredentialError`（中身が壊れている）
-の docstring（[エラー対応ガイド](../ERRORS.md)）を参照。
-
-読んで足して書き戻す作りなので、**同時に2つのプロセスから書かない**こと
-（取り込みは人が1回だけ実行する前提で、排他制御は無い）。
-
-複数台へ配る必要が出てきたら公開鍵ハイブリッド方式を足す余地がある。
-まずローカル保管で動かし、配布が現実の問題になってから入れる。
-
----
-
-## 関連
-
-- [README](../../README.md) — ライブラリ全体の概要と環境構築
-- 公開 API — 型ヒント付き署名・引数・戻り値・例外（`python tools\export_for_chat.py` で生成）
+- 人がターミナルで 2 回入力する（伏せ字）。サイトに断られたら、理由を見せて聞き直す（既定 3 回。`max_attempts=`）
+- 無人で動いていると、300 秒で `TimeoutError` になる（`timeout_seconds=`）
+- サイトへの送信が要らなければ `prompt_new_password(cred)`（同じモジュール）
+- 変更画面へ飛ばされたことの見分け方は [ブラウザ操作](browser.md#ログイン失敗まわり期限切れ認証エラー非同期の揺れ)
