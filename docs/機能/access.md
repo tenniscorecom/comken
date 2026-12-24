@@ -41,7 +41,7 @@ with AccessDatabase(r"\\server\share\顧客.accdb", local_copy=False, backup=Tru
 
 **Python には SQL を書かず、クエリの名前と値だけを渡す。** クエリデザイナーで見て直せ、条件の置き場所が 1 つに決まる。
 
-### クエリの名前
+### テーブル・クエリ・マクロの名前
 
 先頭を「大文字の種別 + `_`」にし、内容を続ける。
 
@@ -53,6 +53,7 @@ with AccessDatabase(r"\\server\share\顧客.accdb", local_copy=False, backup=Tru
 | アクションクエリ（**データが変わる**） | `QA_` | `QA_売上_日次追加` | `run_query` |
 | マクロ | `M_` | `M_日次` | `run_macro` |
 
+- **マスタもテーブルなので `T_` にする**（例: 顧客マスタなら `T_顧客`）。`M_` はマクロの印なので、マスタには使わない
 - 番号は付けない。実行順はマクロに書く
 - `クエリ1` のままにしない。空白・記号は避ける（`~` で始まる名前は Access の内部用）
 - 値を渡すクエリは、使う TempVars の名前をクエリの説明に書く
