@@ -51,6 +51,27 @@ def load_workbook_or_explain(
         ) from error
 
 
+def _read_rectangle(
+    sheet: Any, min_col: int, min_row: int, max_col: int, max_row: int
+) -> list[tuple[Any, ...]]:
+    """範囲の値を、シートを頭から 1 回だけ流して読む。行と列の数は範囲どおりにそろえる。
+
+    読み取り専用（ストリーム）のシートの ``cell()`` は、呼ぶたびにシートを先頭から
+    読み直す。1 セルずつ取ると「セル数 × 行数」の時間がかかり、数式のある 200 行の
+    表でも 90 秒、5 万行では終わらなかった（2026-12-25 実測）。
+    """
+    width = max_col - min_col + 1
+    height = max_row - min_row + 1
+    rows = [
+        tuple(row) + (None,) * (width - len(row))
+        for row in sheet.iter_rows(
+            min_row=min_row, max_row=max_row, min_col=min_col, max_col=max_col, values_only=True
+        )
+    ]
+    # 範囲の終わりの方に行が無いと、その分は返ってこないので空の行で埋める
+    return rows[:height] + [(None,) * width] * (height - len(rows))
+
+
 def is_formula(value: object) -> bool:
     """openpyxl で読んだセルの値が数式か。
 
@@ -368,28 +389,27 @@ class ComputedValueReader:
             )
             return rows, needs_com
         cached_workbook = self._open_stream_workbook(data_only=True)
-        formula_workbook: Workbook | None = None
-        cached_sheet = cached_workbook[sheet_name]
-        # 保存済みの計算値を 1 セルずつ読む。空のセル（None）だけ、数式側の
-        # ブックを開いて「計算済みの値が無いのか、数式なのか」を確かめる。
-        # 数式側のブックは 1 セルでも空が出たら初めて開くので、数式が無い
-        # ブックは zip を 1 度しか読まない。
-        rows = []
+        # 保存済みの計算値を読む。空のセル（None）だけ、数式側のブックで
+        # 「計算済みの値が無い数式なのか、ただの空なのか」を確かめる。
+        # 数式側のブックは空のセルがあったときだけ開くので、空の無い表は
+        # zip を 1 度しか読まない。
+        rows = _read_rectangle(cached_workbook[sheet_name], min_col, min_row, max_col, max_row)
+        blanks = [
+            (row_index, column_index)
+            for row_index, row in enumerate(rows)
+            for column_index, value in enumerate(row)
+            if value is None
+        ]
         needs_com = False
-        for row_number in range(min_row, max_row + 1):
-            row_values = []
-            for column in range(min_col, max_col + 1):
-                cached_value = cached_sheet.cell(row=row_number, column=column).value
-                if cached_value is None:
-                    if formula_workbook is None:
-                        formula_workbook = self._open_stream_workbook(data_only=False)
-                    formula_value = (
-                        formula_workbook[sheet_name].cell(row=row_number, column=column).value
-                    )
-                    if is_formula(formula_value):
-                        needs_com = True
-                row_values.append(cached_value)
-            rows.append(tuple(row_values))
+        if blanks:
+            formula_workbook = self._open_stream_workbook(data_only=False)
+            formula_rows = _read_rectangle(
+                formula_workbook[sheet_name], min_col, min_row, max_col, max_row
+            )
+            needs_com = any(
+                is_formula(formula_rows[row_index][column_index])
+                for row_index, column_index in blanks
+            )
         logger.debug(
             "_cached_range: ストリームから読みました: sheet=%s rows=%d needs_com=%s",
             sheet_name,

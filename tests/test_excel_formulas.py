@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import pytest
 from openpyxl import Workbook, load_workbook
+from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 from openpyxl.worksheet.formula import ArrayFormula
 from openpyxl.worksheet.table import Table as OpenPyXLTable
 from openpyxl.worksheet.worksheet import Worksheet
@@ -134,6 +135,46 @@ def test_read_range_on_multi_row_column_with_formulas(tmp_path: Path) -> None:
     with Excel(path, read_only=True) as excel:
         sheet = excel.sheet("同時レッスン")
         assert sheet.read_column("G", header_row=2).column("お客様ID") == [300, 400, 500]
+
+
+def test_read_range_with_formulas_reads_stream_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """数式のある範囲は、ストリームのシートを 1 セルずつではなく、まとめて流して読む。
+
+    読み取り専用のシートの ``cell()`` は呼ぶたびにシートを頭から読み直すので、
+    以前は「セル数 × 行数」の時間がかかり、数式のある 200 行の表で 90 秒、
+    5 万行の表は終わらなかった。空のセル・空の行・範囲の終わりの何も無い行も、
+    前と同じく空のまま読む。
+    """
+    path = tmp_path / "cached-stream.xlsx"
+    _book_with_cached_formulas(
+        path,
+        sheet_name="集計",
+        formulas_with_values={"B2": ("=A2*2", "2"), "B3": ("=A3*2", "4"), "B5": ("=A9*2", "0")},
+        plain_values={"A1": "数", "B1": "倍", "A2": 1, "A3": 2, "A5": 4},
+    )
+    calls: list[int] = []
+    original = ReadOnlyWorksheet._cells_by_row
+
+    def counting(self: ReadOnlyWorksheet, *args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ReadOnlyWorksheet, "_cells_by_row", counting)
+    with Excel(path, read_only=True) as excel:
+        rows = excel.sheet("集計").read_range("A1:B7").to_rows()
+
+    assert rows == [
+        {"数": 1, "倍": 2},
+        {"数": 2, "倍": 4},
+        {"数": "", "倍": ""},
+        {"数": 4, "倍": 0},
+        {"数": "", "倍": ""},
+        {"数": "", "倍": ""},
+    ]
+    # 保存済みの値で 1 回、空のセルがあるので数式側で 1 回
+    assert len(calls) == 2
 
 
 def test_read_formula_returns_formula_string(tmp_path: Path) -> None:
