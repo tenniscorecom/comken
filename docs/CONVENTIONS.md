@@ -75,9 +75,11 @@ self.click(self.LOGIN_BTN)
 
 | 値 | 置き場所 |
 |---|---|
-| ファイル・フォルダの場所、実行のたびに変える値（dry-run・サンドボックス）、業務側が文面を変えたい値（件名の言葉など） | `config.ini` |
+| ファイル・フォルダの場所、接続先（サンドボックスか本番か）、業務側が文面を変えたい値（件名の言葉など） | `config.ini` |
 | めったに変えない名前や値（API 名・列名・マスタ名・件数の上限・閾値）、列の対応表 | **使うファイルの先頭の定数** |
 
+- **dry-run は config.ini に置かず、起動の引数で選ぶ。** 何も付けなければ dry-run、`python main.py --execute` のときだけ本当に書き込む。
+  `main.py` で引数を見て `with dry_run(...)` に渡す。知らない引数は、動かさずに止める（理由は [HISTORY 1 章](HISTORY.md#1-設定の置き場所)）
 - **`constants.py` に定数を集めない。** よく直す値は config.ini に出ているので、残りは使う場所の近くにあるほうが読みやすい。
   どこを直すかは、README の「直すところ」の表から引けるようにする
 - **`settings.py` のような自前の設定読み込みを作らない。** `from comken import config` で `config.SECTION.KEY` を直接読む。
@@ -92,7 +94,6 @@ self.click(self.LOGIN_BTN)
 | セクション | 中身 |
 |---|---|
 | `[FILES]` | 入力元・出力先のパス（フォルダもファイルも） |
-| `[RUN]` | 動かし方の切り替え（`DRY_RUN` など） |
 | `[CSV]` / `[EXCEL]` | 読み書きの設定（文字コード・シート名・見出し行など） |
 | `[ACCESS]` | Access の場所と、読むクエリの名前 |
 | `[SALESFORCE]` | 接続の切り替え（`SANDBOX` など） |

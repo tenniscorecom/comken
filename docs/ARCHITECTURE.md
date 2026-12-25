@@ -148,7 +148,7 @@ flowchart TD
 
 ### Salesforce
 
-- 読み取りが主。書き込みは Salesforce 公式の Data Loader に任せ、使う予定の無い書き込みの機能は足さない
+- 読み取りも書き込み（タスクの作成・変更など）もする。使う予定の無い書き込みの機能は足さない
 - 認証は External Client App + Authorization Code + Refresh Token Flow。Client Credentials Flow は使わず、ECA 側でも無効にする
 - 実行専用のユーザーを使い、権限を最小限にする
 - レポートを**何を取るかは管理表（Excel）、いつ何を取ったかは履歴（CSV）**に分ける

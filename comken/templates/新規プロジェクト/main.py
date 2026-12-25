@@ -61,6 +61,9 @@ if __name__ == "__main__":
 # 基盤が設定の初期化・時間計測・ログ設定をしてから main を呼ぶので、
 # setup_local_logging() は呼ばない（基盤のログと二重設定になるため）。
 #
+# dry-run を選べるようにするときは、config.ini ではなく起動の引数で選ぶ。何も付けなければ
+# dry-run、`--execute` を付けたときだけ本当に書き込む。
+#
 # dry-run / debug を一時的に有効化したい場合は、`main()` を `with dry_run():` /
 # `with debug():` で囲む形にする（プロセス全体への setter は用意していない）。
 #
