@@ -412,6 +412,6 @@ VBA のエディター（Alt+F11）で「ツール」→「オプション」を
 Access を comken から使うときの決まりは、次の2か所にあります。
 
 - クエリ・マクロの名前の付け方、マクロの書き方、値の渡し方: [`docs/機能/access.md`](機能/access.md)
-- Python から呼んでよいもの、Oracle のパススルークエリの書き方: [Python 規約 20 章](CONVENTIONS_PYTHON.md#20-accessoraclesalesforce-のクエリ)
+- Python から呼んでよいもの、Oracle のパススルークエリの書き方: [Python 規約 14 章](CONVENTIONS_PYTHON.md#14-accessoraclesalesforce-のクエリ)
 
 原則は1つです。**RPA が止まっても、人が Access を開いてマクロを実行すれば同じ結果になる形にします。**

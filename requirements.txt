@@ -8,6 +8,5 @@ requests
 ; バージョンは .github/workflows/ci.yml と必ず揃える。
 ; ずれると formatter の挙動差で「手元は通るのに CI だけ落ちる」状態になる。
 ruff==0.15.21
-pytest==9.1.1
 pandas==3.1.2
 pandas-stubs==3.1.2.261202

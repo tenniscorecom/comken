@@ -29,7 +29,7 @@ with Solution(prefix="solution_test") as sf:  # 別の名前で登録した認�
     ...
 ```
 
-- SOQL の書き方は [Python 規約 20 章](../CONVENTIONS_PYTHON.md#20-accessoraclesalesforce-のクエリ)
+- SOQL の書き方は [Python 規約 14 章](../CONVENTIONS_PYTHON.md#14-accessoraclesalesforce-のクエリ)
 - 書き込み（`insert` / `insert_many` / `update` / `upsert` / `delete`）は `dry_run` 中は行わない
 - 秘密の値は DPAPI から読むので、コードにも config.ini にも書かない
 

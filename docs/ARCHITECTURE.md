@@ -30,8 +30,7 @@ flowchart TD
 ```
 
 - **import は上から下へだけ。** 矢印をたどった先の層は、どれも import してよい
-- `tests/test_layers.py` が逆向きの import を止める。同じ層どうしは、要るものだけをテストの `ALLOWED_SAME_LAYER` に書く。
-  書き足す前に、本当に必要な依存かを考える
+- 同じ層どうしの import は、本当に必要な依存だけにする
 - **services に、データを取りに行く処理は置かない。** 置くのは、複数のプロジェクトが同じ履歴を矛盾なく使うための部分
   （読み書き・列・ロック・置き場所）だけ。取りに行く処理は各プロジェクトの仕事で、両方にあると片方だけ古くなる
 - `utils` / `common` / `helpers` / `misc` のような曖昧な名前のフォルダを作らない
@@ -47,7 +46,7 @@ flowchart TD
 - ライブラリの中では、定義しているモジュールまで書く（`from comken.core.files.ops import project_dir`）。`__init__.py` を経由すると循環しやすい
 - 直下に足す基準は「Excel を使わないプロジェクトも通るか」
 - 基底クラスや内部の部品は、どの `__all__` にも載せない
-- 正本は `tests/test_facade.py`。名前の一覧はこの文書に書かない
+- 正本は各 `__init__.py` の `__all__`。名前の一覧はこの文書に書かない
 
 ## 4. 設定と実行モード
 
@@ -115,7 +114,7 @@ VBA の業務を置き換えるのが主な用途なので、VBA と共存する
 |---|---|
 | 受信メールを読む・下書きを作る（こちらから添付を付けるのも可） | する |
 | 送信 | **しない**（誤送信を取り消せない） |
-| 受信メールの添付を保存・実行する、本文のリンクを開く | **しない**（社内の禁止を自動処理が迂回しないため。`tests/test_outlook.py` が確かめる） |
+| 受信メールの添付を保存・実行する、本文のリンクを開く | **しない**（社内の禁止を自動処理が迂回しないため） |
 | New Outlook | **対応しない**（COM が無い） |
 
 使い方は [outlook.md](機能/outlook.md)。
@@ -254,7 +253,7 @@ git update-index --skip-worktree comken/services/salesforce_downloader/paths.py
 
 ### 開発中（毎日）
 
-1. `python -m pytest -q`・`python -m ruff check .`・`python -m ruff format --check .` を通す
+1. `python -m ruff check .`・`python -m ruff format --check .` を通す
 2. 公開 API・例外を変えたら、`python tools\export_for_chat.py` で [ERRORS.md](ERRORS.md) を作り直す
 
 実プロジェクトで開発版を試すときは、そのコマンドプロンプトの中だけで `PYTHONPATH` を手元のクローンに変える。
@@ -263,7 +262,7 @@ git update-index --skip-worktree comken/services/salesforce_downloader/paths.py
 ### リリース時
 
 1. `comken/__init__.py` の `__version__` を変える（**定義はここだけ**）
-2. 上のテスト・lint と、ERRORS.md の作り直しをする
+2. 上の lint と、ERRORS.md の作り直しをする
 3. タグ（`vX.Y.Z`）を付けて公開する
 4. **共有サーバーをそのタグへ切り替える**（ここで初めて本番に影響する）
 

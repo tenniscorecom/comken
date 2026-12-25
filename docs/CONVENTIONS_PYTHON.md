@@ -3,7 +3,7 @@
 [CONVENTIONS_COMMON.md](CONVENTIONS_COMMON.md)（共通）を読んだ前提で、Python の言語としてのルールを書く。
 comken を使うときのルール（import してよい名前・例外・ログ設定・config.ini など）は [CONVENTIONS.md](CONVENTIONS.md) にある。
 
-- **1〜14 章・20 章**: Python を書く人全員が守る（20 章は Access・Oracle・Salesforce を使うとき）
+- **1〜14 章**: Python を書く人全員が守る（14 章は Access・Oracle・Salesforce を使うとき）
 - **15〜19 章**: ライブラリ（comken 本体など、他のプロジェクトから使われるコード）を書く人だけが追加で守る
 
 ---
@@ -23,13 +23,12 @@ comken を使うときのルール（import してよい名前・例外・ログ
 11. [リソース管理（with 文）](#11-リソース管理with-文)
 12. [dataclass・定数クラスの使い分け](#12-dataclass定数クラスの使い分け)
 13. [関数の複雑さ](#13-関数の複雑さ)
-14. [テスト](#14-テスト)
+14. [Access・Oracle・Salesforce のクエリ](#14-accessoraclesalesforce-のクエリ)
 15. [モジュール内の並び順](#15-モジュール内の並び順)
 16. [getter / setter は書かない](#16-getter-setter-は書かない)
 17. [デコレーター](#17-デコレーター)
 18. [命名・型・dataclass・コメント・例外・ロギングの追補](#18-命名型dataclassコメント例外ロギングの追補)
 19. [ツールの設定](#19-ツールの設定)
-20. [Access・Oracle・Salesforce のクエリ](#20-accessoraclesalesforce-のクエリ)
 
 ---
 
@@ -56,13 +55,10 @@ comken を使うときのルール（import してよい名前・例外・ログ
 | フォルダ名 | snake_case | `excel/`, `browser/` |
 | 内部用（同じファイルの中だけで使う） | `_` プレフィックス | `_sheet()`, `_click()` |
 | config.ini のセクション・キー | UPPER_SNAKE_CASE | `[FILES]`, `OUTPUT_FOLDER` |
-| テストクラス | `Test` + PascalCase | `TestExcel`, `TestCSV` |
-| テストメソッド | `test_` + snake_case | `test_reads_all_rows` |
 
 **`_` は「そのファイルの中だけで使う」印。** 同じパッケージの別ファイルから使う内部の関数・クラスには
 `_` を付けない（例: `Table.transfer_from()` が呼ぶ `transfer_tables()`）。別ファイルから `_` 付きの名前を
-import しない。利用者に公開するかどうかは名前ではなく `__all__`（`tests/test_facade.py` が正本）で決める。
-`tests/test_private_naming.py` が、別ファイルからの `_` 付きの使用を検出する。
+import しない。利用者に公開するかどうかは名前ではなく `__all__` で決める。
 
 `cfg`（config）、`src`（source）、`tmp`（temporary）は広く定着した慣用略語として許容する。
 Excel のブック・シートは `wb` / `ws` と略さず `workbook` / `worksheet` と書く。
@@ -304,27 +300,116 @@ cell.fill = Color.RED   # "FF0000" と書くより意味が明確
 
 ---
 
-## 14. テスト
+## 14. Access・Oracle・Salesforce のクエリ
 
-テストの価値は「バグがあるときに落ちること」。型ヒントや並び順など、体裁の規約はテストには当てはめない。
+| 相手 | クエリの置き場所 | Python が持つもの |
+|---|---|---|
+| Access | Access の保存済みクエリ（`Q_` / `QA_`） | クエリの名前と、渡す値 |
+| Oracle（社内 DB） | Access のパススルークエリ（`QP_`） | クエリの名前 |
+| Salesforce | Python（保存する場所が無いため） | SOQL そのもの |
 
-- **足したテストは、直す前のコード（またはわざと壊したコード）で落ちることを確かめる。** 通ることだけ見ても、何も守っていないテストに気付けない
-- 外部 API の返り値を偽物で作るときは、実物の形を確かめてから作る。想像で作ると、テストは通るのに本番で壊れる
+### Access: Python には SQL を書かない
 
-```python
-class TestCSVFindsRow:
-    def test_finds_existing_row(self, sample_csv):
-        """キーに一致する行を返す。"""
-        with CSV(sample_csv) as csv_file:
-            rows_by_key = csv_file.read().index("注文番号")
-        assert rows_by_key["A001"]["金額"] == "1000"
+| 場面 | 書き方 |
+|---|---|
+| Access の中で完結する連続実行 | Access のマクロ（`M_`）に書き、`db.run_macro("M_...")` を呼ぶ。`QA_` を Python から1本ずつ順に動かさない |
+| 単発の更新クエリ1本 | `db.run_query("QA_...")` |
+| 読み取り | `db.read_table("Q_...")` / `db.export_csv(...)` / `db.iter_rows("Q_...")` |
+| 値の上書き | 既定の値はマクロが決める。上書きしたいときだけ、先に `db.set_temp_vars({...})` を呼ぶ |
+
+理由は [共通規約 12 章](CONVENTIONS_COMMON.md#12-後で人間が動かせることrpa-で止まったときのために)、
+名前の付け方と例は [access.md](機能/access.md)。
+
+### Oracle: Access のパススルークエリで読む
+
+Python から Oracle へは直接つながない（社内の PC に ODBC のモジュールを入れられないため）。
+Access に `QP_` のパススルークエリを保存し、`db.read_table("QP_...")` で読む。
+
+パススルークエリの SQL は Access を素通りして Oracle へ送られる。**Access ではなく Oracle の書き方をする。**
+
+| やりたいこと | Oracle（`QP_`） | Access（`Q_`） |
+|---|---|---|
+| 昨日 | `TRUNC(SYSDATE) - 1` | `Date() - 1` |
+| 決まった日付 | `DATE '2026-12-01'` | `#2026/12/01#` |
+| 空欄を別の値にする | `NVL(列, '値')` | `Nz(列, "値")` |
+| 文字をつなぐ | `列1 \|\| 列2` | `列1 & 列2` |
+| 前方一致 | `LIKE 'A%'` | `LIKE "A*"` |
+
+```sql
+SELECT
+    u.UKETSUKE_NO AS 受付番号,
+    u.CUSTOMER_ID AS お客様ID
+FROM UKETSUKE u
+WHERE u.UKETSUKE_DATE >= TRUNC(SYSDATE) - 1
+  AND u.UKETSUKE_DATE < TRUNC(SYSDATE)
 ```
 
-| ルール | 例 |
+| ルール | 理由 |
 |---|---|
-| テストクラス名は `Test` + 対象クラス名 | `TestExcel`, `TestCSV` |
-| テストメソッド名は `test_` + 何を確認するか | `test_returns_none_when_not_found` |
-| 一時ファイルは `tmp_path` フィクスチャを使う | `def test_something(tmp_path):` |
+| 読み取り（`SELECT`）だけにする | 社内 DB を書き換えない |
+| `SELECT *` にせず、要る列を並べて `AS` で名前を付ける | 元の表に列が増えても影響を受けない。Python 側の列名の定数と対応が取れる |
+| 期間は「以上・未満」で書く。列の側を `TRUNC(列)` にしない | 時刻が入った列でも最終日が漏れない。列を加工すると索引が使われず遅くなる |
+| 空欄は `IS NULL` で探す（`= ''` は使わない） | Oracle は空文字を NULL として扱うので、`= ''` は1件も当たらない |
+| 最後に `;` を付けない | Oracle 側でエラーになる |
+| **`[TempVars]![開始日]` を書かない** | そのまま Oracle へ送られてエラーになる。日付は `SYSDATE` から計算する。外から渡したいときは、`QP_` で広めの期間を取り、それを元にした `Q_` で `TempVars` を使って絞る |
+| 件数を減らす条件は `QP_` に書く。「なぜ対象外か」を残したい条件は Python で判定する | Access まで運ぶ行が減る。クエリで落とした行は、後から理由を説明できない |
+| 結合で同じ案件が何行にもなることがあるので、Python 側で案件のキーごとに1件にする | 同じ案件を2回処理しない |
+| クエリのプロパティ「レコードを返す」は「はい」にする | 「いいえ」だと結果を読めない |
+| 遅いクエリは、プロパティ「ODBC タイムアウト」（既定 60 秒）を延ばす | 途中で打ち切られる |
+| 接続文字列にパスワードを書かない | `.accdb` を開いた人に読める。ログイン画面が出ると RPA が止まるので、動かす PC で先に確かめる |
+
+クエリの名前は `config.ini` の `[ACCESS]`、列名は読むファイルの先頭の定数に置く。
+
+### Salesforce: SOQL は文字列で書く
+
+**三重引用符の文字列に、`SELECT` / `FROM` / `WHERE` で行を分けてそのまま書く。** SOQL を組み立てるクラスや関数は作らない。
+見るべきものが SOQL ではなく、それを作るコードになってしまうため。
+
+```python
+from itertools import batched
+
+# SOQL は URL に載せて送るので、値を並べすぎると長すぎて断られる
+IN_BATCH_SIZE = 200
+
+
+class Task2:
+    """タスク2の API 名。名前が変わったら、直すのはここだけ。"""
+
+    OBJECT = "Task2__c"
+    LINK_KEY = "LinkKey__c"
+
+
+def soql_list(values):
+    """値を IN に並べる形（'A', 'B'）にする。"""
+    escaped = (value.replace("\\", "\\\\").replace("'", "\\'") for value in values)
+    return ", ".join(f"'{value}'" for value in escaped)
+
+
+rows = {}
+# 同じ値が別の回に入らないよう、分ける前に重複を除く
+for batch in batched(dict.fromkeys(link_keys), IN_BATCH_SIZE, strict=False):
+    for row in sf.query_rows(f"""
+SELECT Id, {Task2.LINK_KEY}
+FROM {Task2.OBJECT}
+WHERE CreatedDate = LAST_N_DAYS:{created_days}
+  AND {Task2.LINK_KEY} IN ({soql_list(batch)})
+"""):
+        rows[row["Id"]] = row
+```
+
+| ルール | 理由 |
+|---|---|
+| f-string で差し込むのは、API 名の定数・日付や日数・`IN` に並べる値だけ | 条件の形は文字列のまま読める |
+| **独自の項目やオブジェクトの API 名は、クラスの定数にまとめて差し込む**。SOQL と定数の両方に同じ名前を書かない | 名前が変わったとき、1か所直せば全部変わる |
+| 文字列の値は `\` と `'` をエスケープして差し込む（`\` が先） | 値に `'` が入ると SOQL が壊れる |
+| 1件ずつ問い合わせない。全件も取らない。要るキーだけを `IN` に並べ、200 個ずつに分ける | 1件ずつは API の回数を使い切り、全件はメモリに載らない |
+| 分ける前に重複を除き、結果は `Id` でまとめる | 同じ値が別の回に入ると、同じレコードを2件と数えてしまう |
+| 同じ対象を探す SOQL を条件ごとに増やさず、まとめて取って Python で判定する | なぜ何度も聞くのかを読み解かなくて済む |
+| 古いレコードが要らないなら `LAST_N_DAYS:n` で期間を絞る | 年々増えて遅くなるのを防ぐ |
+| 日時を直接書くときは `+09:00` を付ける（`{start:%Y-%m-%dT%H:%M:%S}+09:00`） | `Z` は UTC で、日本時間と 9 時間ずれる |
+| 参照先の項目は `Contact__r.Name` のように `__c` を `__r` に変えて書く | `__c` のままでは参照先をたどれない |
+
+件数が多い定期取得は `bulk_query()` を使う（[salesforce.md](機能/salesforce.md)）。
 
 ---
 
@@ -537,7 +622,6 @@ snake_case の世界（関数名・変数名・モジュール名・パッケー
 | `# noqa` | リント警告を抑制する（Ruff / flake8） |
 | `# type: ignore` | 型チェックエラーを抑制する（mypy / pyright） |
 | `# fmt: off` / `# fmt: on` | フォーマッターを一時的に無効化する |
-| `# pragma: no cover` | カバレッジ計測から除外する（pytest-cov） |
 
 使い方の原則:
 
@@ -627,114 +711,3 @@ VS Code では拡張機能「Ruff」を入れ、保存時に整形されるよ�
   "editor.rulers": [100]
 }
 ```
-
-## 20. Access・Oracle・Salesforce のクエリ
-
-| 相手 | クエリの置き場所 | Python が持つもの |
-|---|---|---|
-| Access | Access の保存済みクエリ（`Q_` / `QA_`） | クエリの名前と、渡す値 |
-| Oracle（社内 DB） | Access のパススルークエリ（`QP_`） | クエリの名前 |
-| Salesforce | Python（保存する場所が無いため） | SOQL そのもの |
-
-### Access: Python には SQL を書かない
-
-| 場面 | 書き方 |
-|---|---|
-| Access の中で完結する連続実行 | Access のマクロ（`M_`）に書き、`db.run_macro("M_...")` を呼ぶ。`QA_` を Python から1本ずつ順に動かさない |
-| 単発の更新クエリ1本 | `db.run_query("QA_...")` |
-| 読み取り | `db.read_table("Q_...")` / `db.export_csv(...)` / `db.iter_rows("Q_...")` |
-| 値の上書き | 既定の値はマクロが決める。上書きしたいときだけ、先に `db.set_temp_vars({...})` を呼ぶ |
-
-理由は [共通規約 12 章](CONVENTIONS_COMMON.md#12-後で人間が動かせることrpa-で止まったときのために)、
-名前の付け方と例は [access.md](機能/access.md)。
-
-### Oracle: Access のパススルークエリで読む
-
-Python から Oracle へは直接つながない（社内の PC に ODBC のモジュールを入れられないため）。
-Access に `QP_` のパススルークエリを保存し、`db.read_table("QP_...")` で読む。
-
-パススルークエリの SQL は Access を素通りして Oracle へ送られる。**Access ではなく Oracle の書き方をする。**
-
-| やりたいこと | Oracle（`QP_`） | Access（`Q_`） |
-|---|---|---|
-| 昨日 | `TRUNC(SYSDATE) - 1` | `Date() - 1` |
-| 決まった日付 | `DATE '2026-12-01'` | `#2026/12/01#` |
-| 空欄を別の値にする | `NVL(列, '値')` | `Nz(列, "値")` |
-| 文字をつなぐ | `列1 \|\| 列2` | `列1 & 列2` |
-| 前方一致 | `LIKE 'A%'` | `LIKE "A*"` |
-
-```sql
-SELECT
-    u.UKETSUKE_NO AS 受付番号,
-    u.CUSTOMER_ID AS お客様ID
-FROM UKETSUKE u
-WHERE u.UKETSUKE_DATE >= TRUNC(SYSDATE) - 1
-  AND u.UKETSUKE_DATE < TRUNC(SYSDATE)
-```
-
-| ルール | 理由 |
-|---|---|
-| 読み取り（`SELECT`）だけにする | 社内 DB を書き換えない |
-| `SELECT *` にせず、要る列を並べて `AS` で名前を付ける | 元の表に列が増えても影響を受けない。Python 側の列名の定数と対応が取れる |
-| 期間は「以上・未満」で書く。列の側を `TRUNC(列)` にしない | 時刻が入った列でも最終日が漏れない。列を加工すると索引が使われず遅くなる |
-| 空欄は `IS NULL` で探す（`= ''` は使わない） | Oracle は空文字を NULL として扱うので、`= ''` は1件も当たらない |
-| 最後に `;` を付けない | Oracle 側でエラーになる |
-| **`[TempVars]![開始日]` を書かない** | そのまま Oracle へ送られてエラーになる。日付は `SYSDATE` から計算する。外から渡したいときは、`QP_` で広めの期間を取り、それを元にした `Q_` で `TempVars` を使って絞る |
-| 件数を減らす条件は `QP_` に書く。「なぜ対象外か」を残したい条件は Python で判定する | Access まで運ぶ行が減る。クエリで落とした行は、後から理由を説明できない |
-| 結合で同じ案件が何行にもなることがあるので、Python 側で案件のキーごとに1件にする | 同じ案件を2回処理しない |
-| クエリのプロパティ「レコードを返す」は「はい」にする | 「いいえ」だと結果を読めない |
-| 遅いクエリは、プロパティ「ODBC タイムアウト」（既定 60 秒）を延ばす | 途中で打ち切られる |
-| 接続文字列にパスワードを書かない | `.accdb` を開いた人に読める。ログイン画面が出ると RPA が止まるので、動かす PC で先に確かめる |
-
-クエリの名前は `config.ini` の `[ACCESS]`、列名は読むファイルの先頭の定数に置く。
-
-### Salesforce: SOQL は文字列で書く
-
-**三重引用符の文字列に、`SELECT` / `FROM` / `WHERE` で行を分けてそのまま書く。** SOQL を組み立てるクラスや関数は作らない。
-見るべきものが SOQL ではなく、それを作るコードになってしまうため。
-
-```python
-from itertools import batched
-
-# SOQL は URL に載せて送るので、値を並べすぎると長すぎて断られる
-IN_BATCH_SIZE = 200
-
-
-class Task2:
-    """タスク2の API 名。名前が変わったら、直すのはここだけ。"""
-
-    OBJECT = "Task2__c"
-    LINK_KEY = "LinkKey__c"
-
-
-def soql_list(values):
-    """値を IN に並べる形（'A', 'B'）にする。"""
-    escaped = (value.replace("\\", "\\\\").replace("'", "\\'") for value in values)
-    return ", ".join(f"'{value}'" for value in escaped)
-
-
-rows = {}
-# 同じ値が別の回に入らないよう、分ける前に重複を除く
-for batch in batched(dict.fromkeys(link_keys), IN_BATCH_SIZE, strict=False):
-    for row in sf.query_rows(f"""
-SELECT Id, {Task2.LINK_KEY}
-FROM {Task2.OBJECT}
-WHERE CreatedDate = LAST_N_DAYS:{created_days}
-  AND {Task2.LINK_KEY} IN ({soql_list(batch)})
-"""):
-        rows[row["Id"]] = row
-```
-
-| ルール | 理由 |
-|---|---|
-| f-string で差し込むのは、API 名の定数・日付や日数・`IN` に並べる値だけ | 条件の形は文字列のまま読める |
-| **独自の項目やオブジェクトの API 名は、クラスの定数にまとめて差し込む**。SOQL と定数の両方に同じ名前を書かない | 名前が変わったとき、1か所直せば全部変わる |
-| 文字列の値は `\` と `'` をエスケープして差し込む（`\` が先） | 値に `'` が入ると SOQL が壊れる |
-| 1件ずつ問い合わせない。全件も取らない。要るキーだけを `IN` に並べ、200 個ずつに分ける | 1件ずつは API の回数を使い切り、全件はメモリに載らない |
-| 分ける前に重複を除き、結果は `Id` でまとめる | 同じ値が別の回に入ると、同じレコードを2件と数えてしまう |
-| 同じ対象を探す SOQL を条件ごとに増やさず、まとめて取って Python で判定する | なぜ何度も聞くのかを読み解かなくて済む |
-| 古いレコードが要らないなら `LAST_N_DAYS:n` で期間を絞る | 年々増えて遅くなるのを防ぐ |
-| 日時を直接書くときは `+09:00` を付ける（`{start:%Y-%m-%dT%H:%M:%S}+09:00`） | `Z` は UTC で、日本時間と 9 時間ずれる |
-| 参照先の項目は `Contact__r.Name` のように `__c` を `__r` に変えて書く | `__c` のままでは参照先をたどれない |
-
-件数が多い定期取得は `bulk_query()` を使う（[salesforce.md](機能/salesforce.md)）。

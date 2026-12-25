@@ -111,7 +111,7 @@ WHERE 日付 >= [TempVars]![開始日] AND 日付 <= [TempVars]![終了日]
 - 閉じると消える。途中で消すときは `clear_temp_vars()`。`dry_run()` 中も設定する（外部に影響しないため）
 - 値はログにもエラーにも出さない（顧客情報のことがあるため）
 - **パススルークエリ（`QP_`）の中では使えない。** SQL がそのまま社内 DB へ送られるため。渡し方は
-  [Python 規約 20 章「Oracle」](../CONVENTIONS_PYTHON.md#oracle-access-のパススルークエリで読む)
+  [Python 規約 14 章「Oracle」](../CONVENTIONS_PYTHON.md#oracle-access-のパススルークエリで読む)
 
 ### 実機で未確認の点
 
