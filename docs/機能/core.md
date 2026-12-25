@@ -232,9 +232,11 @@ days_by_company = masters.lookup("工事委託会社", "日数")
 days = days_by_company.get(normalize(row["工事委託会社"]))  # 引く側も normalize する。無ければ None
 ```
 
-### 列名を変える・重複を除く・縦につなぐ
+### 列を足す・列名を変える・重複を除く・縦につなぐ
 
 ```python
+priced = table.add_column("単価", lambda row: row["金額"] / row["数量"])   # 右端に足す
+with_ids = table.add_column("SalesforceID", record_ids)                  # 行の順に並んだ list でもよい
 renamed = table.rename({"注文番号": "受注番号"})       # 書かなかった列はそのまま
 one_each = table.drop_duplicates("顧客ID")            # 最初の 1 行だけ残す。列は複数でもよい
 latest = table.sort_by("日付", desc=True).drop_duplicates("顧客ID")   # 一番新しい行を残す
@@ -242,6 +244,7 @@ year = april.concat(may, june)                        # 列名の集まりが同
 ```
 
 - どれも新しい `Table` を返す
+- `add_column()` は、同じ名前の列がもうあれば `TableError`。置く場所を変えるなら `select()` で並べる
 - `drop_duplicates()` は、数値の `1001` と文字の `"1001"` を同じとみなす。キーが全部空の行は残す
 
 ### `Table.map_column()` と `Table.sort_by()`

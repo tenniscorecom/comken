@@ -221,15 +221,12 @@ def csv_to_salesforce_with_result(folder: Path) -> tuple[list[str], list]:
         except SalesforceInsertError as error:
             # 作れた行は Salesforce に残っているので、その Id も結果に書く
             record_ids, errors = error.record_ids, dict(error.failures)
-    rows = [
-        {**row, "SalesforceID": record_id, "エラー": errors.get(index, "")}
-        for index, (row, record_id) in enumerate(zip(table, record_ids, strict=True))
-    ]
-    result = Table([*table.columns, "SalesforceID", "エラー"], rows)
+    reasons = [errors.get(index, "") for index in range(len(table))]
+    result = table.add_column("SalesforceID", record_ids).add_column("エラー", reasons)
     with Excel(folder / "登録結果.xlsx") as excel:
         excel.write("PY_結果", "PY_T_結果", result)
     teams = FakeTeams()
-    teams.send("顧客の登録", f"作成 {len(rows) - len(errors)} 件 / 失敗 {len(errors)} 件")
+    teams.send("顧客の登録", f"作成 {len(table) - len(errors)} 件 / 失敗 {len(errors)} 件")
     return result.column("エラー"), teams.sent
 
 

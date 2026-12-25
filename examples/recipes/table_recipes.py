@@ -1,6 +1,7 @@
 """表（``Table``）の加工・集計・突き合わせ。"""
 
 from collections import Counter
+from itertools import accumulate
 
 from comken.core.table import Table
 from comken.core.text import normalize, zero_pad
@@ -86,30 +87,27 @@ def add_calculated_column() -> Table:
     >>> add_calculated_column().column("単価")
     [150.0, 100.0, 100.0, 150.0, 900.0]
     """
-    table = sales()
-    rows = [{**row, "単価": row["金額"] / row["数量"]} for row in table]
-    return Table([*table.columns, "単価"], rows)
+    return sales().add_column("単価", lambda row: row["金額"] / row["数量"])
 
 
 def add_fixed_column() -> Table:
-    """全部の行に同じ値の列を、先頭に足す。
+    """全部の行に同じ値の列を足す。
 
     >>> add_fixed_column()[0]
-    {'年度': 2026, 'ID': 1001, '顧客名': '青木商店', '地区': '東'}
+    {'ID': 1001, '顧客名': '青木商店', '地区': '東', '年度': 2026}
     """
-    table = customers()
-    return Table(["年度", *table.columns], [{"年度": 2026, **row} for row in table])
+    return customers().add_column("年度", lambda row: 2026)
 
 
 def add_row_number() -> Table:
-    """1 から始まる番号の列を足す。
+    """1 から始まる番号の列を、先頭に足す。
 
-    >>> add_row_number().column("No")
-    [1, 2, 3, 4]
+    >>> add_row_number()[0]
+    {'No': 1, 'ID': 1001, '顧客名': '青木商店', '地区': '東'}
     """
     table = customers()
-    rows = [{"No": number, **row} for number, row in enumerate(table, 1)]
-    return Table(["No", *table.columns], rows)
+    numbered = table.add_column("No", list(range(1, len(table) + 1)))
+    return numbered.select("No", *table.columns)
 
 
 def add_running_total() -> Table:
@@ -119,11 +117,7 @@ def add_running_total() -> Table:
     [300, 800, 900, 1500, 2400]
     """
     table = sales()
-    rows, total = [], 0
-    for row in table:
-        total += row["金額"]
-        rows.append({**row, "累計": total})
-    return Table([*table.columns, "累計"], rows)
+    return table.add_column("累計", list(accumulate(table.column("金額"))))
 
 
 def convert_comma_amount() -> list[int]:
@@ -325,10 +319,8 @@ def add_master_value() -> Table:
     >>> add_master_value().column("顧客名")
     ['青木商店', '井上商事', '青木商店', '上田物産', '不明']
     """
-    table = sales()
     names = customers().lookup("ID", "顧客名")
-    rows = [{**row, "顧客名": names.get(normalize(row["顧客ID"]), "不明")} for row in table]
-    return Table([*table.columns, "顧客名"], rows)
+    return sales().add_column("顧客名", lambda row: names.get(normalize(row["顧客ID"]), "不明"))
 
 
 def join_master_columns() -> dict:

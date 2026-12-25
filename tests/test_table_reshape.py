@@ -64,3 +64,38 @@ def test_concat_checks_columns_of_every_table() -> None:
 
     with pytest.raises(TableError):
         table.concat(table, Table(["b"], []))
+
+
+def test_add_column_from_function_and_list_keeps_types_and_original() -> None:
+    table = Table(["金額"], [{"金額": "10"}, {"金額": "20"}], types={"金額": int})
+
+    result = table.add_column("倍", lambda row: row["金額"] * 2).add_column("Id", ["a", None])
+    result.append({"金額": "30", "倍": 60, "Id": "c"})
+
+    assert result.columns == ["金額", "倍", "Id"]
+    assert result.column("倍") == [20, 40, 60]
+    assert result.column("Id") == ["a", "", "c"]
+    assert result.column("金額") == [10, 20, 30]
+    assert table.columns == ["金額"]
+
+
+def test_add_column_function_cannot_change_existing_values() -> None:
+    table = Table(["a"], [{"a": 1}])
+
+    result = table.add_column("b", lambda row: row.pop("a"))
+
+    assert result.to_rows() == [{"a": 1, "b": 1}]
+    assert table.column("a") == [1]
+
+
+@pytest.mark.parametrize(
+    ("column", "values", "message"),
+    [
+        ("a", [1, 2], "もうあります"),
+        ("b", [1], "行の数"),
+        ("b", lambda row: 1 / row["a"], "2件目"),
+    ],
+)
+def test_add_column_stops_on_bad_input(column, values, message) -> None:
+    with pytest.raises(TableError, match=message):
+        Table(["a"], [{"a": 1}, {"a": 0}]).add_column(column, values)

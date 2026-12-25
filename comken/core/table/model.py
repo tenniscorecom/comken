@@ -380,6 +380,54 @@ class Table:
         self._check_columns([name])
         return [row[name] for row in self._rows]
 
+    def add_column(self, column: str, values: Callable[[Row], Any] | list[Any]) -> Table:
+        """右端に列を 1 つ足した、新しい Table を返す。元の Table は変えない。
+
+        ``values`` は、行（dict）を受け取って値を返す関数か、行の順に並んだ値の list。
+        全部の行に同じ値なら ``lambda row: 2026``。関数が ``None`` を返したら ``""`` にする。
+
+        Raises:
+            TableError: ``column`` の列がもうある、list の数が行の数と違う、
+                関数が例外を出した（何件目か・列名が出る）。
+
+        Example:
+            >>> table = Table(["金額", "数量"], [{"金額": 300, "数量": 2}])
+            >>> table.add_column("単価", lambda row: row["金額"] / row["数量"]).to_rows()
+            [{'金額': 300, '数量': 2, '単価': 150.0}]
+        """
+        if column in self.columns:
+            raise TableError(
+                f"add_column: 列「{column}」はもうあります。"
+                "\n対処: 今ある列の値を変えるなら map_column() を使ってください。"
+            )
+        if isinstance(values, list):
+            if len(values) != len(self._rows):
+                raise TableError(
+                    f"add_column: 列「{column}」の値が {len(values)} 個で、"
+                    f"行の数（{len(self._rows)}）と違います。"
+                    "\n対処: 行と同じ順・同じ数の list を渡してください。"
+                )
+            new_values = values
+        else:
+            new_values = []
+            for row_number, row in enumerate(self._rows, 1):
+                try:
+                    # 渡すのはコピー（関数の中で行を書き換えても、元の Table を変えない）
+                    new_values.append(values(dict(row)))
+                except Exception as exc:
+                    raise TableError(
+                        f"add_column: Table の{row_number}件目、列「{column}」の値を作る関数が"
+                        f"エラーになりました（{type(exc).__name__}: {exc}）。"
+                        "\n対処: その行の値を直すか、その値も扱えるように関数を直してください。"
+                    ) from exc
+        rows = [
+            row | {column: "" if value is None else value}
+            for row, value in zip(self._rows, new_values, strict=True)
+        ]
+        result = Table._from_normalized_rows([*self.columns, column], rows, types=self.types)
+        logger.debug("Table add_column: 列「%s」を %d 行に足した", column, len(result))
+        return result
+
     def map_column(self, column: str, func: Callable[[Any], Any]) -> Table:
         """指定列の値すべてに ``func`` をかけた、新しい Table を返す。
 

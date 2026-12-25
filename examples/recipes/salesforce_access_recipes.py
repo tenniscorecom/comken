@@ -102,10 +102,7 @@ def save_created_ids() -> Table:
     sf = FakeSalesforce()
     table = customers()
     record_ids = sf.insert_many("Customer__c", [{"Name": row["顧客名"]} for row in table])
-    rows = [
-        {**row, "SalesforceID": record_id} for row, record_id in zip(table, record_ids, strict=True)
-    ]
-    return Table([*table.columns, "SalesforceID"], rows)
+    return table.add_column("SalesforceID", record_ids)
 
 
 def link_parent_record() -> list[dict]:

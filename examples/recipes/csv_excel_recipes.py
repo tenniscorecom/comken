@@ -303,12 +303,12 @@ def merge_excel_files(folder: Path) -> Table:
     """
     for area, group in customers().group_by("地区").items():
         _write_excel(folder / f"{area}.xlsx", group)
-    rows = []
+    tables = []
     for path in sorted(folder.glob("*.xlsx")):
         with Excel(path, read_only=True) as excel:
             table = excel.read_table("PY_T_データ")
-        rows += [{"ファイル": path.name, **row} for row in table]
-    return Table(["ファイル", *customers().columns], rows)
+        tables.append(table.add_column("ファイル", [path.name] * len(table)))
+    return tables[0].concat(*tables[1:])
 
 
 def read_sheet_with_title_row(folder: Path) -> list[dict]:
