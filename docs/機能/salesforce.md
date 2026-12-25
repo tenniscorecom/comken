@@ -18,6 +18,7 @@ with Solution() as sf:
     new_id = sf.insert("Account", {"Name": "新規取引先"})
     sf.update("Account", record_id=new_id, data={"Name": "更新後"})
     new_ids = sf.insert_many("Account", [{"Name": "A"}, {"Name": "B"}])  # 200 件ずつまとめて送る
+    new_ids = sf.insert_many("Account", table)              # Table も渡せる（列名は API 参照名にしておく）
 
     rows = sf.report.get("00O000000000001")                # レポートは上限 2000 行
 

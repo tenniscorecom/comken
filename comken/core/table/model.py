@@ -354,6 +354,16 @@ class Table:
         logger.debug("Table select: %d 列, %d 行", len(result.columns), len(result))
         return result
 
+    def rename(self, names: Mapping[str, str]) -> Table:
+        """列の名前を変えた新しい Table を返す。``names`` は ``{今の名前: 新しい名前}``。
+
+        書かなかった列はそのまま残り、列の順も変わらない。
+        """
+        self._check_columns(names)
+        columns = [names.get(column, column) for column in self.columns]
+        # 新しい名前がほかの列と重なると、select() が「重複」で止める
+        return self.select(*columns, aliases=dict(zip(columns, self.columns, strict=True)))
+
     def filter(self, predicate: Callable[[Row], bool]) -> Table:
         """条件に一致する行だけを持つ新しいTableを返す。"""
         # predicate は利用者コードなので、渡すのはコピー（誤って行を書き換えても
@@ -465,6 +475,32 @@ class Table:
         logger.debug("Table lookup: %s → %s, %d 件", key, value, len(result))
         return result
 
+    def drop_duplicates(self, *keys: str) -> Table:
+        """``keys`` の列の値が同じ行のうち、最初の 1 行だけを残した新しい Table を返す。
+
+        値は ``normalize`` でそろえて比べる（``lookup()`` / ``match()`` と同じ）。新しい行を
+        残したいときは、先に ``sort_by("日付", desc=True)`` で並べる。
+        キーが全部空の行は、同じものと決められないので全部残す。
+        """
+        if not keys:
+            raise TableError(
+                "drop_duplicates() に、同じかどうかを見る列名が渡されていません。"
+                '\n対処: table.drop_duplicates("列名") のように 1 つ以上渡してください。'
+            )
+        self._check_columns(keys)
+        seen: set[tuple[str, ...]] = set()
+        rows: list[Row] = []
+        for row in self._rows:
+            value = tuple(normalize(row[key]) for key in keys)
+            if value in seen:
+                continue
+            if any(value):
+                seen.add(value)
+            rows.append(row)
+        result = Table._from_normalized_rows(self.columns, rows, types=self.types)
+        logger.debug("Table drop_duplicates: %d 行 → %d 行", len(self._rows), len(result))
+        return result
+
     def group_by(self, key: str) -> dict[Any, Table]:
         """指定列の値ごとにTableを分けて返す。"""
         self._check_columns([key])
@@ -543,14 +579,14 @@ class Table:
         logger.debug("Table sort_by: %s で %d 行を並べ替えた", list(columns), len(result))
         return result
 
-    def concat(self, other: Table) -> Table:
-        """同じ列定義の表を縦に連結する。
+    def concat(self, *others: Table) -> Table:
+        """同じ列定義の表を、渡した順に縦に連結する（``first.concat(*rest)``）。
 
         列の順番は異なっていても構わないが、列名の集合が異なる表は
         別のデータとして扱う。列不足を空欄で補うと、入力ミスに気づけず
         データ欠落につながるため、ここでは明示的にエラーにする。
 
-        結果の型定義は ``self.types``。``other`` の値は、``self.types`` に無い列は
+        結果の型定義は ``self.types``。つなぐ表（以下 ``other``）の値は、``self.types`` に無い列は
         変換せずそのまま使う（``_normalize_row`` と同じく types のある列だけが
         変換対象のため）。``self.types`` にある列は、``other.types`` に
         ``self.types`` と**同じ変換関数（``is`` で同一のオブジェクト）**が
@@ -558,6 +594,15 @@ class Table:
         （変換済みの値に同じ変換を二重にかけないため）。``other.types`` は
         結果に引き継がない。
         """
+        rows = [dict(row) for row in self._rows]
+        for other in others:
+            rows.extend(self._rows_to_concat(other))
+        result = Table._from_normalized_rows(self.columns, rows, types=self.types)
+        logger.debug("Table concat: %d 個の表をつないで %d 行", len(others) + 1, len(result))
+        return result
+
+    def _rows_to_concat(self, other: Table) -> list[Row]:
+        """``other`` の行を、この表の列の順と ``types`` にそろえて返す（``concat()`` 用）。"""
         if set(self.columns) != set(other.columns):
             only_self = [column for column in self.columns if column not in other.columns]
             only_other = [column for column in other.columns if column not in self.columns]
@@ -568,13 +613,11 @@ class Table:
                 "対処: 列名の綴りを直すか、select() で両方の列をそろえてからつないでください。"
             )
         columns = self.columns
-        # self 側の行は既に self.types で変換済みなので、再変換しない。
         # other 側の各列について、other.types に同じ変換関数が登録されていれば
         # 変換済みとみなしてそのまま使う（``is`` で同一判定する。非冪等な
         # converter を変換済みの値へ適用するのを避けるため）。
         # self.types に無い列は変換しない（types のない列は _normalize_row で
         # そのまま扱う方針と揃えるため）。それ以外の列は self.types で変換する。
-        self_rows = [{column: row[column] for column in columns} for row in self._rows]
         other_rows: list[Row] = []
         for row_number, row in enumerate(other._rows, 1):
             converted: Row = {}
@@ -590,14 +633,7 @@ class Table:
                     # other が未変換／別関数で変換済み → self.types で揃える
                     converted[column] = self._convert_one(column, value, row_number)
             other_rows.append(converted)
-        result = Table._from_normalized_rows(columns, [*self_rows, *other_rows], types=self.types)
-        logger.debug(
-            "Table concat: %d 行 + %d 行 = %d 行",
-            len(self._rows),
-            len(other._rows),
-            len(result),
-        )
-        return result
+        return other_rows
 
     def _check_columns(self, columns: Iterable[str]) -> None:
         """指定した列がすべて存在するか確かめる。無ければ ``TableColumnNotFoundError``。"""

@@ -6,6 +6,7 @@ import csv
 import io
 import logging
 from collections.abc import Iterator
+from itertools import chain
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -341,6 +342,9 @@ class CSV:
 
         ファイルを開くのは ``__enter__``。``with`` の外で操作すると ``TableError``。
         ``encoding=`` に使えない文字コードを渡すと ``CSVError``。
+
+        ``columns=`` は、見出しの無いファイルを読むときと、無ければ作って追記するときに使う。
+        1 行目が ``columns=`` と同じなら、見出しとして読む。
         """
         self.path = to_path(source)
         if self.path.suffix.lower() != ".csv":
@@ -434,10 +438,15 @@ class CSV:
         ``read()`` と ``iter_rows()`` が同じ規則で読むよう、ここに 1 か所にまとめる。
         """
         records = self._records(source)
-        # 列名が明示されていればそれを使う。無ければ 1 行目（見出し）を読む。
-        # 1 行目も無い（見出しの無い CSV）ときは空の列名になるので、
-        # ``_validate_columns()`` が「見出しが無い」で止まる。
-        columns = self._columns or next(records, (0, []))[1]
+        # 列名が明示されていなければ、1 行目を見出しとして読む。1 行目も無いときは
+        # 空の列名になるので、``_validate_columns()`` が「見出しが無い」で止まる。
+        first = next(records, (0, []))
+        columns = self._columns or first[1]
+        if first[1] != columns:
+            # 見出しの無いファイル。1 行目もデータなので戻す。
+            # 1 行目が列名と同じなら見出し（comken が書いたファイルには必ず付く）。
+            # データに数えると、追記のたびに見出しの行が増える
+            records = chain([first], records)
         self._validate_columns(columns)
         return columns, self._data_rows(columns, records)
 

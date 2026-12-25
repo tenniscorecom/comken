@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from comken import dry_run
+from comken.core.table import Table
 from comken.exceptions import (
     CredentialError,
     CredentialNotFoundError,
@@ -731,6 +732,18 @@ class TestSalesforceCrud:
         assert first_body["allOrNone"] is False
         assert len(first_body["records"]) == 200
         assert first_body["records"][0] == {"attributes": {"type": "Account"}, "Name": "取引先0"}
+
+    def test_insert_many_accepts_table(self):
+        table = Table(["Name"], [{"Name": "取引先"}])
+        with _salesforce([_response(json_body=[{"id": "A0", "success": True}])]) as (
+            client,
+            session,
+            _,
+        ):
+            assert client.insert_many("Account", table) == ["A0"]
+
+        sent = session.request.call_args[1]["json"]["records"]
+        assert sent == [{"attributes": {"type": "Account"}, "Name": "取引先"}]
 
     def test_insert_many_sends_all_batches_then_reports_failures(self):
         """失敗した行があっても残りの回も送り、最後に失敗した行と作れた Id を例外で渡す。"""

@@ -675,7 +675,7 @@ class SalesforceBase:
         return result["id"] if isinstance(result, dict) else ""
 
     @measure
-    def insert_many(self, object_name: str, records: list[dict[str, Any]]) -> list[str]:
+    def insert_many(self, object_name: str, records: list[dict[str, Any]] | Table) -> list[str]:
         """レコードをまとめて作成し、Id を入力と同じ順で返す。
 
         ``INSERT_BATCH_SIZE`` 件ずつ 1 回の要求で送る（sObject Collections API）。
@@ -691,7 +691,7 @@ class SalesforceBase:
 
         Args:
             object_name: オブジェクトの API 参照名。
-            records: 作成するレコードの項目と値の並び。
+            records: 作成するレコードの項目と値の並び。``Table`` なら、列名が項目の API 参照名。
 
         Raises:
             SalesforceInsertError: 作れなかった行があった場合（作れた行は残る）。
@@ -699,6 +699,8 @@ class SalesforceBase:
                 合わなかった場合。止まる前の回の結果と、止まった回が作れたか分からないかを持つ
                 （5xx・通信切れは送り直すと二重になるので、送り直さない）。
         """
+        if isinstance(records, Table):
+            records = records.to_rows()
         if not records:
             return []
         if is_dry_run():

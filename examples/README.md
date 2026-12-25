@@ -24,6 +24,21 @@ comken の使い方を「動くコード」で覚えるためのサンプル。
 
 成果物は `examples/output/` に出力される。
 
+## やりたいことから探す（recipes/）
+
+1 つの関数が 1 つのやり方で、すぐ下に実行した結果を書いてある。`python -m examples.recipes` で一覧が出る。
+
+| ファイル | 内容 |
+|---|---|
+| table_recipes.py | 表の絞り込み・列の加工・集計・突き合わせ |
+| csv_excel_recipes.py | CSV と Excel の読み書き・変換・まとめ |
+| file_date_recipes.py | ファイルの整理・営業日・前回の続き |
+| salesforce_access_recipes.py | Salesforce・Access とほかの表をつなぐ |
+| integration_recipes.py | Access・Salesforce・Excel・Outlook・Teams・Box などをつないだ、仕事 1 つ分の流れ |
+| pandas_recipes.py | pandas での分析（pandas が入っている PC だけ） |
+
+外部のシステムは見本用の代わり（`sample_data.py` の `Fake` で始まるもの）で動かしている。写すときは、各ファイルの先頭にある本物の書き方に変える。
+
 ## 実務シナリオ（advanced/）
 
 複数機能を組み合わせた実務の流れを知りたいときはこちらを読む。

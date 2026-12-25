@@ -9,6 +9,7 @@ import configparser
 import json
 import logging
 from pathlib import Path
+from typing import overload
 
 from comken.core.files.atomic import atomic_write
 from comken.core.files.ops import cleanup_stale_tmp, project_dir
@@ -45,6 +46,11 @@ class State:
         self._path = Path(path) if path is not None else project_dir() / "state.ini"
         self._values = self._read()
 
+    @overload
+    def get(self, key: str) -> StateValue | None: ...
+    @overload
+    def get[T: StateValue](self, key: str, default: T) -> T: ...
+    # default を渡したら、その型で返すとみなす（受け取るたびに型を確かめ直さずに済む）
     def get(self, key: str, default: StateValue | None = None) -> StateValue | None:
         """保存済みの値を返す。無い場合は default を返す。"""
         self._validate_key(key)

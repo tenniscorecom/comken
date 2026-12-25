@@ -234,6 +234,16 @@ class TestCSV:
             table = csv_file.read()
         assert table.to_rows() == [{"注文番号": "A001", "金額": "1000"}]
 
+    def test_append_with_columns_does_not_repeat_header(self, tmp_path) -> None:
+        path = tmp_path / "履歴.csv"
+        for result in ("成功", "失敗", "成功"):
+            with CSV(path, columns=["日付", "結果"]) as csv_file:
+                csv_file.append({"日付": "12/25", "結果": result})
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        assert lines == ["日付,結果", "12/25,成功", "12/25,失敗", "12/25,成功"]
+        with CSV(path, columns=["日付", "結果"], read_only=True) as csv_file:
+            assert [row["結果"] for row in csv_file.iter_rows()] == ["成功", "失敗", "成功"]
+
     def test_append_is_saved_only_on_normal_with_exit(self, tmp_path) -> None:
         path = tmp_path / "data.csv"
         path.write_text("id\n1\n", encoding="utf-8-sig")
