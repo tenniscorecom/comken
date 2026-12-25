@@ -95,8 +95,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "comken の場所（既定はこのパッケージのルート。"
-            "雛形の .vscode/settings.json へ書く。VS Code の補完用で、"
-            "実行時は PC の PYTHONPATH から読む）"
+            "雛形の .vscode/settings.json へ書く。VS Code の補完用）"
         ),
     )
     init.set_defaults(run=_run_init)
@@ -176,7 +175,7 @@ def _run_init(args: argparse.Namespace, remaining: list[str]) -> int:
             return 1
         name = name.strip()
 
-    # PYTHONPATH へ入れるのは comken パッケージの親（__main__.py は comken/ の中にある）
+    # import の起点になる、comken パッケージの親（__main__.py は comken/ の中にある）
     python_library = args.python_library or Path(__file__).resolve().parent.parent
     try:
         target = create_project(name, args.into, python_library)
@@ -207,7 +206,6 @@ def _run_init(args: argparse.Namespace, remaining: list[str]) -> int:
         "  （.vscode/settings.json に書きました。VS Code の補完用。"
         "違う場合はそこだけ直してください）"
     )
-    print("  （実行時は PC に配られている PYTHONPATH から comken を読む）")
     print()
     print("次にやること:")
     print("  1. 実行.bat を1度動かすか python main.py を実行すると config.ini が作られる")

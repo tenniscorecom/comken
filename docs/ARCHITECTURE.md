@@ -217,22 +217,22 @@ sequenceDiagram
 
 ### 参照方式: 共有サーバーを直接参照
 
-comken は共有サーバーの 1 か所に置き、各プロジェクトが `PYTHONPATH`（PC に設定済みで配られる）から直接 import する。
+comken は共有サーバーの 1 か所に置き、各プロジェクトが直接 import する。
 コピーも `pip install` もしない。
 
 ```mermaid
 flowchart LR
     dev["手元で開発"] -->|"リリース"| share["共有サーバーの comken<br/>（リリースした版だけを置く）"]
-    share -->|"PYTHONPATH で直接 import"| a["各プロジェクト"]
+    share -->|"直接 import"| a["各プロジェクト"]
 ```
 
 - **切り替えた瞬間に、次に import した全プロジェクトが新しい版になる。** 問題が出たら、前のタグへ戻せば全部戻る
 - **代償**: 起動のたびにネットワークを読むので遅く、共有サーバーが落ちると全プロジェクトが止まる
-- `comken/` はリポジトリの直下に置く（`src/` にしない）。`PYTHONPATH` がリポジトリのルートを指すため
+- `comken/` はリポジトリの直下に置く（`src/` にしない）。リポジトリのルートを import の起点にするため
 - `__pycache__` は `%LOCALAPPDATA%\comken-pycache` に作る（`comken/__init__.py`）。`PYTHONPYCACHEPREFIX` があれば、そちらを使う
 - 機能のパッケージどうしは独立させる。例外（`excel` → `windows` など）は遅延 import にし、片方が無くても動くようにする
 
-**comken の場所を変えたとき**は、PC に配る `PYTHONPATH` と、各プロジェクトの `.vscode/settings.json`（補完用。`\\` は `//`、`\` は `/` で書く）を直す。
+**comken の場所を変えたとき**は、各プロジェクトの `.vscode/settings.json`（補完用。`\\` は `//`、`\` は `/` で書く）も直す。
 
 ### 配置時に書き換える2ファイル
 

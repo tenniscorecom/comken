@@ -154,18 +154,7 @@ CSV の `encoding` は **`"cp932"` / `"utf-8-sig"` / `"utf-8"` などの Python 
 
 comken は共有サーバー上の1か所を**直接参照する**（ローカルへのコピー・同期はしない）。
 
-### `PYTHONPATH` は PC イメージ配布で設定済み
-
-会社の PC イメージ配布の時点で `PYTHONPATH` は既に設定されている。利用者が
-自分でセットアップする必要はない。
-
-**確認方法**: `python -c "import comken; print(comken.__version__)"` が通るか
-確かめる。通れば何もしなくてよい（次の「`python -m comken init` で何が作られるか」まで
-読み飛ばしてよい）。
-
-**通らないとき**: これは自分で直すセットアップの問題ではなく、PC の
-イメージ配布側の問題。情シス・PC 管理担当へお問い合わせください。
-`setup_comken.bat` のような自己解決の手段は無くなった。
+`python -c "import comken; print(comken.__version__)"` でバージョンが出れば、そのまま使える。
 
 ### `python -m comken init` で何が作られるか
 
@@ -176,7 +165,7 @@ comken は共有サーバー上の1か所を**直接参照する**（ローカ�
 | 埋まるもの | 入るファイル |
 |---|---|
 | **プロジェクト名** | `main.py`（社内 RPA 基盤へ渡す名前）・`docs/仕様書.md`・`docs/使い方.md` |
-| **comken の場所** | `.vscode/settings.json`（補完と定義ジャンプ。実行時は PC の `PYTHONPATH` から読む） |
+| **comken の場所** | `.vscode/settings.json`（補完と定義ジャンプ用） |
 | — | `README.md` から、ひな形の説明（作り終えたら消す節）が取り除かれる |
 
 作る場所は `--into フォルダ`、雛形に書く comken の場所は `--python-library フォルダ` で変えられる
@@ -209,15 +198,14 @@ example からコピーされ、**そこで終了コード 1 で止まる**（�
 3. **`src/run.py` の `run()` に処理を書く**
 4. **`docs/使い方.md`・`docs/仕様書.md` の「（ここを書く）」を埋める**
 
-**comken の場所を後から変えたくなったら**、PC の `PYTHONPATH` と `.vscode/settings.json`
-（VS Code の補完用）を直す。`実行.bat` は場所を持たない。
+**comken の場所を後から変えたくなったら**、`.vscode/settings.json`（VS Code の補完用）も直す。
+`実行.bat` は場所を持たない。
 共有サーバーの配置・更新の詳細は [ARCHITECTURE.md「10. パッケージ構成と配置・運用」](docs/ARCHITECTURE.md#10-パッケージ構成と配置運用)を参照。
 
 ### bat が何をしているか
 
 `実行.bat` は、bat のあるフォルダへ移って `python main.py` を動かし、終了コードを**そのまま返す**だけ
 （スケジューラや RPA 基盤が成否を判断できる。RPA が絶対パスで起動する運用もあるので、`pause` を入れていない）。
-comken は PC に配られている `PYTHONPATH` から読む。見つからないときは
-`ModuleNotFoundError: No module named 'comken'` で止まる（情シスへ `PYTHONPATH` の配布を確認する）。
+comken が見つからないときは `ModuleNotFoundError: No module named 'comken'` で止まる。
 `認証情報の登録.bat` も同じく、`python -m comken cred gui` を呼ぶだけ。
 

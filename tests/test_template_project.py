@@ -40,7 +40,7 @@ def _read(path: Path, encoding: str = "utf-8") -> str:
 def _generated(tmp_path: Path, project_name: str = "売上集計") -> Path:
     """テンプレートを tmp_path に展開する（create() の呼び出し）。
 
-    python_library には **comken パッケージの親**（＝ PYTHONPATH へ入れる場所）を渡す。
+    python_library には **comken パッケージの親**を渡す。
     create() の既定値と同じで、生成物の注入ロジックを本番と同じ経路で動かす。
     """
     return new_project_mod.create(project_name, tmp_path, _ROOT)
@@ -321,7 +321,7 @@ def test_python_library_is_importable(generated: Path) -> None:
 
 
 def test_bat_does_not_hold_python_library(generated: Path) -> None:
-    """実行.bat は comken の場所を持たない（PC に配られている PYTHONPATH から読む）。"""
+    """実行.bat は comken の場所を持たない。"""
     text = _read(generated / "実行.bat", encoding="cp932")
     assert "set PYTHONPATH" not in text
     assert 'set "PYTHONPATH' not in text
