@@ -210,6 +210,21 @@ result.only_other  # 売上が 1 件も無い顧客の行
 
 左（`sales`）のキーは重複してよい。キー以外に同じ名前の列があると `TableError` になるので、`select()` で外すか名前を変える。
 
+### pandas で分析する
+
+pandas が入っている PC だけで使える（業務のツールは `Table` のままでよい）。
+
+```python
+df = table.to_dataframe()
+summary = df.groupby("支店")["金額"].sum().reset_index()   # reset_index() で支店を列に戻す
+result = Table.from_dataframe(summary)
+```
+
+- 空欄は `to_dataframe()` では `""` のまま、`from_dataframe()` では `NaN` を `""` に戻す。
+  空欄のある列は `pd.to_numeric(df["金額"])` で数にしてから計算する
+- 空欄のある整数の列は、pandas の中で `5.0` のような小数になる。整数に戻す列は `types=` で指定する
+- `reset_index()` を忘れると `TableError` で止まる
+
 ### `Table.lookup()`（マスタから値を引く辞書）
 
 ```python

@@ -28,6 +28,8 @@ from comken.exceptions.tables import (
 )
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from comken.core.table.diff import DiffResult
     from comken.core.table.match import MatchResult
     from comken.core.table.transfer import TransferResult
@@ -157,6 +159,43 @@ class Table:
     def to_rows(self) -> list[Row]:
         """現在の行をコピーして返す。元のTableは変更しない。"""
         return [dict(row) for row in self._rows]
+
+    def to_dataframe(self) -> pd.DataFrame:
+        """分析用に、pandas の ``DataFrame`` にする。
+
+        値は変えずに渡す。空欄は ``""`` のままなので、空欄のある列を計算に使うときは
+        ``pd.to_numeric(df["金額"])`` で数にする。
+        """
+        # pandas は分析する人の PC にしか無いので、呼ばれたときだけ読み込む
+        import pandas as pd
+
+        return pd.DataFrame(self.to_rows(), columns=pd.Index(self.columns))
+
+    @classmethod
+    def from_dataframe(cls, df: pd.DataFrame, *, types: TypeMap | None = None) -> Table:
+        """pandas の ``DataFrame`` から表を作る。
+
+        空欄（``NaN`` / ``NaT`` / ``None``）は ``""`` にそろえる。列名は文字列にする。
+        空欄のある整数の列は pandas の中で小数（``5.0``）になっているので、整数に戻す列は
+        ``types=`` で指定する。
+
+        名前の付いた index（``groupby()`` のキーなど）があれば ``TableError`` で止める。
+        ``Table`` に index は無く、黙って捨てるとどの行か分からなくなるため。
+        """
+        index_names = [str(name) for name in df.index.names if name is not None]
+        if index_names:
+            raise TableError(
+                f"DataFrame の index に列があります: {index_names}\n"
+                "対処: df.reset_index() で列に戻してから渡してください。"
+            )
+        columns = [str(column) for column in df.columns]
+        # 先に object にする。数値や日時の列のままでは "" を入れられない
+        values = df.astype(object).where(df.notna(), "")
+        rows = [
+            dict(zip(columns, row, strict=True))
+            for row in values.itertuples(index=False, name=None)
+        ]
+        return cls(columns, rows, types=types)
 
     def __getitem__(self, index: int) -> Row:
         """指定位置の行をコピーして返す。

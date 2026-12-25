@@ -26,6 +26,8 @@ jobs:
           # 状態になる（実際 0.15 と 0.16 の差で 12 ファイルが不一致になった）。
           # 上げるときは手元でも同じ版に上げ、ruff format をかけ直してから変更する。
           pip install pytest==9.1.1 ruff==0.15.21 pyright==1.1.411
+          # pandas は comken の必須ではない（分析する人だけが入れる）。変換のテストと型の確認に使う
+          pip install pandas==3.1.2 pandas-stubs==3.1.2.261202
 
       - name: Ruff lint
         run: ruff check .
