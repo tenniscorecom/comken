@@ -23,12 +23,15 @@ with AccessDatabase(r"C:\作業\顧客.accdb") as db:
 
 ## 元の DB を更新するとき
 
-**既定ではローカルにコピーして開くので、変更は元の DB に残らない。** 更新するときは `local_copy=False` を付ける。
+**既定では元の DB を直接開くので、変更はそのまま元の DB に残る。**
 
 ```python
-with AccessDatabase(r"\\server\share\顧客.accdb", local_copy=False, backup=True) as db:
+with AccessDatabase(r"\\server\share\顧客.accdb", backup=True) as db:
     db.run_macro("M_日次")
 ```
+
+読むだけで、ネットワーク越しの遅さや排他を避けたいときは `local_copy=True` を付ける。一時フォルダにコピーして開き、閉じたら消す。
+コピーへの変更は元の DB に残らない。
 
 - **控えは `backup=True` のときだけ作る。** 作らずに途中で落ちると、元の DB が壊れたままになることがある
 - 残るのは最新の 1 個。世代を残すなら `backup_days=7`、置き場所を変えるなら `backup_dir=`

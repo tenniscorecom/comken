@@ -940,6 +940,44 @@ class TestSalesforceCrud:
         assert "001xx" in lines[2]
         assert "ExternalId__c" in lines[3]
 
+    def test_debug_log_shows_sent_soql_and_values(self, caplog):
+        """送った SOQL（読める形）と、送った値が DEBUG に出る。INFO には出ない。"""
+        caplog.set_level(logging.DEBUG, logger="comken.toolbox.salesforce.client")
+        soql = "SELECT Id FROM Account WHERE Name LIKE '%山田%'"
+        with _salesforce([_response(json_body={"records": [], "done": True}), _response(204)]) as (
+            client,
+            _session,
+            _,
+        ):
+            client.query(soql)
+            client.update("Account", "001xx", {"Name": "山田太郎"})
+
+        sent = [
+            record for record in caplog.records if "Salesforce へ送ります" in record.getMessage()
+        ]
+        assert len(sent) == 2
+        assert all(record.levelno == logging.DEBUG for record in sent)
+        assert soql in sent[0].getMessage()
+        assert "PATCH" in sent[1].getMessage()
+        assert "山田太郎" in sent[1].getMessage()
+
+    def test_dry_run_debug_log_shows_unsent_values(self, caplog):
+        """dry-run で送らなかった値は、DEBUG のときだけ出る。"""
+        caplog.set_level(logging.DEBUG, logger="comken.toolbox.salesforce.client")
+        data = {"Name": "山田太郎"}
+        with _salesforce([]) as (client, _session, _), dry_run():
+            client.insert("Account", data)
+            client.insert_many("Account", [data, {"Name": "鈴木花子"}])
+            client.update("Account", "001xx", data)
+            client.upsert("Account", "ExternalId__c", {"ExternalId__c": "A1", **data})
+
+        unsent = [record for record in caplog.records if "送らなかった中身" in record.getMessage()]
+        assert len(unsent) == 4
+        assert all(record.levelno == logging.DEBUG for record in unsent)
+        assert all("山田太郎" in record.getMessage() for record in unsent)
+        assert "鈴木花子" in unsent[1].getMessage()
+        assert "A1" in unsent[3].getMessage()
+
     def test_dry_run_still_allows_reads(self):
         """dry-run でも読み取りは通常どおり実行する。"""
         with (

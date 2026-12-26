@@ -67,6 +67,15 @@ def _insert_error_text(errors: object) -> str:
     return " / ".join(texts)
 
 
+def _log_unsent(data: object) -> None:
+    """dry-run で送らなかった中身を、``with debug():`` のときだけ出す。
+
+    ふだんのログ（INFO）には項目名だけを出す。値は顧客情報のことがあるので、
+    中身を確かめたいときにだけ DEBUG で見る。
+    """
+    logger.debug("dry-run なので送らなかった中身: %s", data)
+
+
 def _dry_run_field_names(data: dict[str, Any]) -> str:
     """dry-run のログに出す項目名（キー）の一覧を組み立てる。
 
@@ -668,6 +677,7 @@ class SalesforceBase:
             dry_run_log(
                 "Salesforce %s に insert（項目: %s）", object_name, _dry_run_field_names(data)
             )
+            _log_unsent(data)
             return DRY_RUN_RECORD_ID
         result, _ = self.request(
             "POST", self.data_path(f"/sobjects/{object_name}"), body=data, component="crud"
@@ -710,6 +720,7 @@ class SalesforceBase:
                 len(records),
                 _dry_run_field_names(records[0]),
             )
+            _log_unsent(records)
             return [DRY_RUN_RECORD_ID] * len(records)
         record_ids: list[str] = []
         failures: list[tuple[int, str]] = []
@@ -777,6 +788,7 @@ class SalesforceBase:
                 record_id,
                 _dry_run_field_names(data),
             )
+            _log_unsent(data)
             return
         self.request(
             "PATCH",
@@ -804,6 +816,7 @@ class SalesforceBase:
                 external_id_field,
                 _dry_run_field_names(data),
             )
+            _log_unsent(data)
             return
         if external_id_field not in data:
             raise _external_id_missing_error(object_name, external_id_field)
@@ -866,6 +879,15 @@ class SalesforceBase:
             SalesforceRequestError: API がエラーを返した場合。
             SalesforceError: ネットワークの問題で接続できない場合。
         """
+        # 送る中身（SOQL・作る値・変える値）は、with debug(): のときだけ出る DEBUG にする。
+        # 顧客情報が入ることがあるので、ふだんのログ（INFO）には出さない。
+        # SOQL は URL に載せるため符号化してあるので、読める形に戻して出す
+        logger.debug(
+            "Salesforce へ送ります: %s %s 本文: %s",
+            method,
+            urllib.parse.unquote(path),
+            body if data is None else f"（{len(data)} 文字）",
+        )
         start = time.perf_counter()
         # 初回送信をバックオフの外で行い、response を必ず束縛する。下のループは
         # 5xx/429 の一時障害だけを拾うので、初回送信と合計で最大 MAX_ATTEMPTS 回

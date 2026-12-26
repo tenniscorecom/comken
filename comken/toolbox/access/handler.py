@@ -48,9 +48,9 @@ TempVarValue = str | int | float | bool | date | datetime
 class AccessDatabase(FileBase):
     """Access データベースを COM で操作する。
 
-    既定ではネットワーク越しの遅延・排他・破損を避けるため、一時フォルダへコピーして開く。
-    コピー上の変更は元ファイルへ反映されない。元データベースを更新するマクロを実行する場合は
-    ``local_copy=False`` を指定する。
+    既定では元のファイルを直接開く。ネットワーク越しの遅延・排他・破損を避けたいときは
+    ``local_copy=True`` を指定すると、一時フォルダへコピーして開く。コピー上の変更は元ファイルへ
+    反映されないので、元データベースを更新するマクロを実行する場合は ``local_copy=True`` にしない。
 
     **控え（バックアップ）は作らない。** 控えが要るときだけ ``backup=True`` を指定する。
     控えを作らない場合、途中で落ちると元データベースが壊れたままになりうる。
@@ -82,7 +82,7 @@ class AccessDatabase(FileBase):
     def __init__(
         self,
         path: str | Path,
-        local_copy: bool = True,
+        local_copy: bool = False,
         backup: bool = False,
         backup_days: int = DEFAULT_BACKUP_DAYS,
         backup_dir: str | Path | None = None,
@@ -157,7 +157,7 @@ class AccessDatabase(FileBase):
     def run_macro(self, name: str) -> None:
         """Access マクロを実行する。
 
-        元データベースを更新するマクロの場合は、初期化時に ``local_copy=False`` を指定する。
+        元データベースを更新するマクロなら、``local_copy=True`` にしない（変更はコピーにだけ入る）。
         VBA のプロシージャ／関数を実行する場合は ``run_function()`` を使う。
         """
         if is_dry_run():
@@ -172,7 +172,7 @@ class AccessDatabase(FileBase):
     def run_function(self, name: str, *args: object) -> object | None:
         """VBA のプロシージャ／関数を実行する。
 
-        元データベースを更新する処理の場合は、初期化時に ``local_copy=False`` を指定する。
+        元データベースを更新する処理なら、``local_copy=True`` にしない（変更はコピーにだけ入る）。
         Access のマクロは別の仕組みなので、マクロには ``run_macro()`` を使う。
         dry-run 時は実行せず ``None`` を返す。
         """
@@ -189,7 +189,7 @@ class AccessDatabase(FileBase):
         """保存済みのアクションクエリを名前で実行する。
 
         UPDATE・INSERT・DELETE・テーブル作成など、データを変更するクエリ向け。
-        元データベースへ変更を反映する場合は、初期化時に ``local_copy=False`` を指定する。
+        元データベースへ変更を反映するなら、``local_copy=True`` にしない（変更はコピーにだけ入る）。
         SELECT クエリの結果を読む場合は ``iter_rows()``、CSVへ出す場合は ``export_csv()`` を使う。
         クエリが値を必要とする場合は、先に ``set_temp_vars()`` で設定する。
         """

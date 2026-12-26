@@ -126,16 +126,16 @@ VBA の業務を置き換えるのが主な用途なので、VBA と共存する
 
 ### Access
 
-- **既定は `local_copy=True`。** ネットワーク越しに直接開くと遅く、排他に阻まれ、切断で壊れることがある
-- **元の DB を更新するときは `local_copy=False` で直接開く。** ローカルコピーを書き戻さない（[HISTORY.md](HISTORY.md) 2 章）
+- **既定は元の DB を直接開く（`local_copy=False`）。** コピーは、削除の頃合いで失敗することがあり、直すまで指定したときだけにする（[HISTORY.md](HISTORY.md) 87 章）
+- **読むだけで、ネットワーク越しの遅さ・排他・切断を避けたいときは `local_copy=True`。** ローカルコピーは書き戻さない（[HISTORY.md](HISTORY.md) 2 章）
 - **控えは `backup=True` のときだけ作る。** 作らないときは、控えのフォルダに触らない
 - 大量の出力は、Access 自身に CSV を書かせる `export_csv()` を使う
 
 ```mermaid
 flowchart TD
     q{"元 DB を更新する？"}
-    q -- いいえ --> copy["local_copy=True（既定）<br/>ローカルにコピーして開く"]
-    q -- はい --> direct["local_copy=False<br/>元 DB を直接開く"]
+    q -- いいえ --> copy["local_copy=True も選べる<br/>ローカルにコピーして開く"]
+    q -- はい --> direct["local_copy=False（既定）<br/>元 DB を直接開く"]
     direct --> make{"backup=True ？"}
     make -- いいえ --> none["控えは作らない"]
     make -- はい --> same{"前回の控えと<br/>サイズ・更新日時が同じ？"}

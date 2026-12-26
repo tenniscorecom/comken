@@ -62,14 +62,27 @@ def _set_sources(access: MagicMock, tables: list[str], queries: list[str] | None
 
 
 class TestAccessDatabase:
-    def test_default_opens_local_copy_and_removes_it(self, tmp_path):
+    def test_default_opens_original_without_copy(self, tmp_path):
+        path = tmp_path / "顧客.accdb"
+        path.touch()
+        access = MagicMock()
+
+        with (
+            patch("comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=access),
+            AccessDatabase(path),
+        ):
+            pass
+
+        access.OpenCurrentDatabase.assert_called_once_with(str(path.resolve()))
+
+    def test_local_copy_opens_copy_and_removes_it(self, tmp_path):
         path = tmp_path / "顧客.accdb"
         path.write_bytes(b"database")
         access = MagicMock()
 
         with (
             patch("comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=access),
-            AccessDatabase(path) as database,
+            AccessDatabase(path, local_copy=True) as database,
         ):
             opened_path = Path(access.OpenCurrentDatabase.call_args.args[0])
             assert opened_path != path.resolve()
@@ -95,7 +108,7 @@ class TestAccessDatabase:
                     return_value=access,
                 ),
                 pytest.raises(RuntimeError),
-                AccessDatabase(path),
+                AccessDatabase(path, local_copy=True),
             ):
                 opened_path = Path(access.OpenCurrentDatabase.call_args.args[0])
                 lock_path = opened_path.with_suffix(".laccdb")
@@ -155,7 +168,7 @@ class TestAccessDatabase:
             pass
         assert not (tmp_path / "backup").exists()
 
-    def test_default_local_copy_does_not_back_up(self, tmp_path):
+    def test_local_copy_does_not_back_up(self, tmp_path):
         path = tmp_path / "顧客.accdb"
         path.touch()
         backup_folder = tmp_path / "backup"
@@ -163,7 +176,7 @@ class TestAccessDatabase:
             patch(
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
-            AccessDatabase(path),
+            AccessDatabase(path, local_copy=True),
         ):
             pass
         assert not backup_folder.exists()
@@ -472,7 +485,7 @@ class TestAccessDatabase:
                 "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
             ),
             caplog.at_level(logging.INFO, logger="comken.toolbox.access.handler"),
-            AccessDatabase(path),
+            AccessDatabase(path, local_copy=True),
         ):
             pass
 
@@ -488,7 +501,7 @@ class TestAccessDatabase:
             ),
             pytest.raises(AccessError, match="読み取り権限"),
         ):
-            AccessDatabase(path)
+            AccessDatabase(path, local_copy=True)
 
     def test_run_macro_calls_do_cmd(self, tmp_path):
         database, access = _database(tmp_path)
@@ -743,7 +756,7 @@ class TestAccessLocalCopyCleanup:
                     "comken.toolbox.access.handler.win32com.client.DispatchEx",
                     return_value=access,
                 ),
-                AccessDatabase(path),
+                AccessDatabase(path, local_copy=True),
             ):
                 opened_path = Path(access.OpenCurrentDatabase.call_args.args[0])
                 assert opened_path.stat().st_mode & stat.S_IWRITE
@@ -762,7 +775,7 @@ class TestAccessLocalCopyCleanup:
 
         with (
             patch("comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=access),
-            AccessDatabase(path),
+            AccessDatabase(path, local_copy=True),
         ):
             local_copy_folder = Path(access.OpenCurrentDatabase.call_args.args[0]).parent
 
@@ -784,7 +797,7 @@ class TestAccessLocalCopyCleanup:
                     return_value=access,
                 ),
                 caplog.at_level(logging.WARNING, logger="comken.core.files.ops"),
-                AccessDatabase(path),
+                AccessDatabase(path, local_copy=True),
             ):
                 pass
         finally:
@@ -806,7 +819,7 @@ class TestAccessLocalCopyCleanup:
         with patch(
             "comken.toolbox.access.handler.win32com.client.DispatchEx", return_value=MagicMock()
         ):
-            AccessDatabase(path)._close()
+            AccessDatabase(path, local_copy=True)._close()
 
         assert not stale_folder.exists()
         assert running_folder.exists()
