@@ -33,16 +33,14 @@ if __name__ == "__main__":
     # debug(False)   … debug() にすると、DEBUG のログも画面とファイルに出す
     # dry_run(False) … dry_run() にすると、書き込み・削除・送信をしない（試すとき）
     #
-    # debug はログの準備より先に入る（準備のときに、出す細かさが決まる）。
-    # dry_run はログの準備より後に入る（「dry-run で動かしています」をログに残すため）
-    with debug(False):
+    # ログの準備はこの中でする（debug は準備のときに、出す細かさが決まるため）
+    with debug(False), dry_run(False):
         # 単体で動かすので、ログの出力先をここで用意する（コンソールと logs/local-YYYY-MM-DD.log）。
         comken_logger.setup_local_logging()
         try:
             # config.ini の項目が足りない場合は src/run.py 内で `config.XXX.YYY` を
             # 参照した時点で ConfigKeyNotFoundError が出る（事前チェック不要）。
-            with dry_run(False):
-                main()
+            main()
         except ConfigCreatedError as e:
             # 初回実行（config.ini が example から作られた直後）は、案内だけ出して
             # 終了コード 1 で止まる。トレースバックは出さない（正常な手順なので）。
@@ -66,7 +64,7 @@ if __name__ == "__main__":
 # 上の `if __name__ == "__main__":` の中を、次の形に差し替える。
 # 基盤が設定の初期化・時間計測・ログ設定をしてから main を呼ぶので、
 # setup_local_logging() は呼ばない（基盤のログと二重設定になるため）。
-# dry-run は、上と同じく `with dry_run(...)` で backoffice(...) を囲んで決める
+# dry-run・debug は、上と同じく `with debug(...), dry_run(...)` で backoffice(...) を囲んで決める
 # （プロセス全体への setter は用意していない）。
 #
 #     from comken.run import backoffice   # イントラネットのツールなら intranet に変える
@@ -75,7 +73,7 @@ if __name__ == "__main__":
 #
 #     if __name__ == "__main__":
 #         try:
-#             with dry_run(False):   # 試すときは dry_run()
+#             with debug(False), dry_run(False):   # 試すときは dry_run()
 #                 backoffice(main, PROJECT_NAME)
 #         except ConfigCreatedError as e:
 #             logger.warning("%s", e)

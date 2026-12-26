@@ -21,6 +21,7 @@ from comken.exceptions import (
     LoggingConflictError,
     LogRootNotConfiguredError,
 )
+from comken.runtime import log_waiting_dry_run_notice
 
 LOG_FORMAT = "%(asctime)s %(levelname)s [pid=%(pid)s] %(name)s: %(message)s"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -200,6 +201,7 @@ def setup_logging(site: type[LoggerSite], *, allow_existing: bool = False) -> No
     # 出力先が無い段階で出すと、その行は捨てられてフラグだけ立ち、
     # あとでログを設定しても 1 行も出ない（cf. HISTORY.md 27 章）。
     log_version_once()
+    log_waiting_dry_run_notice()
 
 
 def compute_root_level(handlers: list[logging.Handler]) -> int:

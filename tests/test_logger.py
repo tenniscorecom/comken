@@ -31,6 +31,7 @@ from comken.exceptions import (
     LogRootNotConfiguredError,
     SiteOwnerRequiredError,
 )
+from comken.runtime import dry_run
 from tests.state_reset import reset_version_log
 
 local_module = importlib.import_module("comken.core.logger.local")
@@ -425,6 +426,51 @@ class TestLocal:
         custom_path = tmp_path / "custom" / "logs"
         setup_local_logging(path=custom_path)
         assert (custom_path / "local-2026-08-21.log").exists()
+
+    def test_dry_run_entered_before_setup_is_logged_to_file(
+        self, isolated_logging, tmp_path, monkeypatch
+    ):
+        """ログの準備の前に dry-run に入っても、「dry-run で動かしています」がファイルに 1 行残る。
+
+        ``with debug(False), dry_run():`` と 1 行で入ってから準備する書き方のため。
+        """
+        self._prepare(monkeypatch, tmp_path)
+        with dry_run():
+            setup_local_logging()
+            with dry_run():  # 中で入り直しても増えない
+                pass
+
+        text = (tmp_path / "logs" / "local-2026-08-21.log").read_text(encoding="utf-8")
+        assert text.count("dry-run で動かしています") == 1
+
+    def test_dry_run_left_before_setup_is_not_logged(self, isolated_logging, tmp_path, monkeypatch):
+        """準備の前に dry-run を抜けていたら、あとの準備で知らせを出さない（もう dry-run でない）。
+
+        ここで出すと、本番で動いたログに「dry-run で動かしています」が残り、見誤る。
+        """
+        self._prepare(monkeypatch, tmp_path)
+        with dry_run():
+            pass
+        setup_local_logging()
+
+        text = (tmp_path / "logs" / "local-2026-08-21.log").read_text(encoding="utf-8")
+        assert "dry-run で動かしています" not in text
+
+    def test_dry_run_notice_once_with_both_setups(self, isolated_logging, tmp_path, monkeypatch):
+        """基盤のログと手元のログの両方を準備しても、知らせは 1 回だけ（基盤のログに残る）。"""
+        _prepare_site(monkeypatch, tmp_path)
+        monkeypatch.setattr(local_module, "today", lambda: date(2026, 8, 21))
+        with dry_run():
+            setup_logging(Backoffice)
+            setup_local_logging(path=tmp_path / "local")
+
+        for handler in isolated_logging.handlers:
+            handler.flush()
+        counts = [
+            path.read_text(encoding="utf-8").count("dry-run で動かしています")
+            for path in sorted(tmp_path.rglob("*.log"))
+        ]
+        assert sorted(counts) == [0, 1]
 
     def test_relative_path_uses_project_dir(self, isolated_logging, tmp_path, monkeypatch):
         self._prepare(monkeypatch, tmp_path)

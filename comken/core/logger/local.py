@@ -23,7 +23,7 @@ from comken.core.logger.environment import (
     log_version_once,
     warn_external_handlers_allowed,
 )
-from comken.runtime import is_debug
+from comken.runtime import is_debug, log_waiting_dry_run_notice
 
 
 def setup_local_logging(
@@ -113,3 +113,4 @@ def setup_local_logging(
     # ``setup_logging()`` と ``setup_local_logging()`` のどちらから先に呼んでも
     # 1 回しか出ない（cf. HISTORY.md 27 章）。
     log_version_once()
+    log_waiting_dry_run_notice()
