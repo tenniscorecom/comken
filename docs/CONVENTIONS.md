@@ -78,8 +78,9 @@ self.click(self.LOGIN_BTN)
 | ファイル・フォルダの場所、接続先（サンドボックスか本番か）、業務側が文面を変えたい値（件名の言葉など） | `config.ini` |
 | めったに変えない名前や値（API 名・列名・マスタ名・件数の上限・閾値）、列の対応表 | **使うファイルの先頭の定数** |
 
-- **dry-run は config.ini に置かず、起動の引数で選ぶ。** 何も付けなければ dry-run、`python main.py --execute` のときだけ本当に書き込む。
-  `main.py` で引数を見て `with dry_run(...)` に渡す。知らない引数は、動かさずに止める（理由は [HISTORY 1 章](HISTORY.md#1-設定の置き場所)）
+- **dry-run と debug は、config.ini にも起動の引数にも置かず、`main.py` の `with dry_run():` / `with debug():` で切り替える。**
+  コードを見れば、どちらで動くかが分かるようにする。`debug` はログの準備（`setup_local_logging()`）より先に、`dry_run` は後に入る
+  （書き方はひな形の `main.py`。理由は [HISTORY 1 章](HISTORY.md#1-設定の置き場所)）
 - **`constants.py` に定数を集めない。** よく直す値は config.ini に出ているので、残りは使う場所の近くにあるほうが読みやすい。
   どこを直すかは、README の「直すところ」の表から引けるようにする
 - **`settings.py` のような自前の設定読み込みを作らない。** `from comken import config` で `config.SECTION.KEY` を直接読む。
